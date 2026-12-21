@@ -18,7 +18,7 @@ if (Array.isArray(route) ? route.join('/') === 'admin/dashboard'
 				var tile = label.closest('.vt-ext-tile');
 				if (!tile || attached.has(tile) || !tile.querySelector('.vt-ext')) return;
 				attached.add(tile);
-				L.require('tpac_charts').then(function (mod) {
+				L.require('tpac_topology').then(function (mod) {
 					if (tile.isConnected) mod.attach(tile);
 				}).catch(function () { /* Native summary remains available. */ });
 			});

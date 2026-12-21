@@ -18,7 +18,7 @@ function count(clients) {
 	return {total:clients.length, bands:bands, signal:signal};
 }
 
-function collect(devices) {
+function collect(devices, detailed) {
 	var seen = new Map(), list = [], pending = 0;
 	devices.forEach(function (d) {
 		if (d.status !== 'adopted') { pending++; return; }
@@ -33,6 +33,16 @@ function collect(devices) {
 			var i = band({slot:slot});
 			if (i < 2) ap.radios[i] = true;
 		});
+		if (detailed) {
+			ap.networks = [[],[]];
+			ap.delivery = d.apply_status || '';
+			var slots = d.apply_slots || {};
+			Object.keys(slots).sort().forEach(function (name) {
+				var i = band({slot:name}), slot = slots[name];
+				if (i === 2 || !slot.ssid || slot.op === 'delete') return;
+				ap.networks[i].push({ssid:slot.ssid, vlan:(d.assigned_vlans || {})[name] || 0});
+			});
+		}
 		list.push(ap);
 		if (!ap.online) return;
 		(d.stations || []).forEach(function (station) {

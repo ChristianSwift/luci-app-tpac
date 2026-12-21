@@ -4,96 +4,112 @@
 'require ui';
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
+'require tpac_topology as charts';
 'require poll';
 'require dom';
 
 var callStatus = rpc.declare({ object: 'tpac', method: 'status', expect: {} });
-var callDiscovery = rpc.declare({ object: 'tpac', method: 'discovery', expect: {} });
 var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: {} });
 var callEvents = rpc.declare({ object: 'tpac', method: 'events', params: ['history'], expect: {} });
-var callClients = rpc.declare({ object: 'tpac', method: 'clients', expect: {} });
 var callAdopt = rpc.declare({ object: 'tpac', method: 'adopt', params: ['identity'], expect: {} });
-var callForget = rpc.declare({ object: 'tpac', method: 'forget', params: ['identity'], expect: {} });
 
-function metric(icon, color, title, value, target) {
-	return E(target ? 'a' : 'div', { 'class': 'tp-card tp-metric', 'href': !target || target[0] === '#' ? target : L.url('admin', 'services', 'tpac', target) }, [
-		cards.box('tile tp-' + color, [cards.icon(icon)]),
-		cards.box('stack', [cards.box('muted', [title]), cards.box('count', value)]),
-		target ? cards.icon('arrow') : ''
-	]);
-}
+function unavailable() { return {ok:false}; }
 
 return view.extend({
 	load: function () {
-		return Promise.all([callStatus(), callDiscovery(), callAps(), callEvents(5), callClients()]);
+		return Promise.all([callStatus().catch(unavailable), callAps().catch(unavailable), callEvents(5).catch(unavailable)]);
 	},
 
 	render: function (data) {
-		var self = this, box = cards.box, root = cards.root('overview');
-		var body = box('stack tp-body'), health = box('row');
-		var seq = 0;
+		// LuCI caches the navigation tree for the lifetime of each browser tab.
+		// Expire only a tree still advertising the retired standalone view.
+		if (ui.menu && ui.menu.flushCache) ui.menu.load().then(function (tree) {
+			var old = tree?.children?.admin?.children?.services?.children?.tpac?.children?.topology;
+			if (old?.action?.path === 'tpac/topology') ui.menu.flushCache();
+		}).catch(function () { /* The current view can render without the menu. */ });
+
+		var self = this, box = cards.box, root = cards.root('overview'), chart = charts.attach(null);
+		var health = box('row'), profiles = cards.link('profiles', _('Profiles'));
+		var count = E('span', {'class':'tp-profile-count'});
+		profiles.insertBefore(count,profiles.lastChild);
+		var pending = box('column tp-discovery'), feed = box('card tp-feed');
+		pending.id = 'tpac-discovery';
+		var updated = E('time', {'class':'tp-number'}), loading, stopped = false, lastPending, lastEvents;
+		var refreshButton = E('button', {type:'button', 'class':'btn cbi-button tp-refresh',
+			click:ui.createHandlerFn(self, refresh)}, [cards.icon('refresh'), _('Refresh')]);
+
 		function refresh() {
-			var ticket = ++seq;
-			return self.load().then(function (payload) {
-				if (ticket === seq) paint(payload);
-			}).catch(function () {
-				if (ticket === seq) dom.content(health, [cards.badge(_('Unreachable'), 'bad')]);
-			});
+			if (loading || stopped) return loading;
+			loading = self.load().then(function (payload) {
+				if (!stopped && root.isConnected) paint(payload);
+			}).finally(function () { loading = null; });
+			return loading;
 		}
-		function action(dev, adopt) {
+
+		function candidate(dev) {
 			var id = dev.identity || dev.base_mac || '';
-			return E('button', {
-				'class': 'btn cbi-button ' + (adopt ? 'cbi-button-action' : 'tp-forget'),
-				'disabled': id ? null : 'disabled',
-				'click': ui.createHandlerFn(self, function () {
-					if (!adopt && !confirm(_('Forget access point %s?').format(id))) return;
-					return (adopt ? callAdopt(id) : callForget(id)).then(function (res) {
-						if (res.ok === false) throw new Error(tr.error(res, adopt ? _('Adopt failed') : _('Forget failed')));
-						return refresh();
+			var adopt = E('button', {
+				'class':'btn cbi-button cbi-button-action', type:'button', disabled:id ? null : 'disabled',
+				click:ui.createHandlerFn(self, function () {
+					return callAdopt(id).then(function (res) {
+						if (res.ok === false) throw new Error(tr.error(res, _('Adopt failed')));
+						// A poll started before adoption may still contain the old candidate.
+						return Promise.resolve(loading).then(refresh);
 					}).catch(function (err) { ui.addNotification(null, E('p', {}, [err.message])); });
 				})
-			}, [adopt ? _('Adopt') : _('Forget')]);
-		}
-		dom.content(root, [
-			box('row tp-between tp-header', [
-				box('row', [box('title', [_('TPAC Overview')]), health]),
-				box('row', [E('button', { 'class': 'btn cbi-button tp-refresh', 'click': ui.createHandlerFn(self, refresh) },
-					[cards.icon('refresh'), _('Refresh')])])
-			]), body
-		]);
-
-		function paint(payload) {
-			var status = payload[0], pending = (payload[1].devices || []).filter(function (d) { return d.status !== 'adopted'; });
-			var aps = (payload[2].devices || []).filter(function (d) { return d.status === 'adopted'; });
-			var error = payload.find(function (r) { return r.ok === false; });
-			var items = pending.map(function (dev) {
-				return box('card tp-row tp-between', [
-					box('row', [cards.productImage(dev), box('stack', [box('name', [dev.model || dev.identity]), box('meta', [[dev.source_ip, dev.model && (dev.identity || dev.base_mac)].filter(Boolean).join(' · ')])])]),
-					box('row', [action(dev, true)])
-				]);
-			});
-			var list = aps.map(function (d) { return cards.device(d, [action(d, false), cards.link('aps', _('Manage'))]); });
-			dom.content(health, [error ? cards.badge(tr.error(error, _('Unreachable')), 'bad') : cards.badge(_('Running'), 'good')]);
-			dom.content(body, [
-				box('metrics', [
-					metric('ap', 'lime', _('Online access points'), [status.connected ?? '—', E('small', {}, [' / ' + (status.adopted ?? '—')])], 'aps'),
-					metric('clients', 'blue', _('Clients'), [payload[4].clients ? payload[4].clients.length : '—'], 'clients'),
-					metric('wifi', 'green', _('Profiles'), [status.profiles ?? '—'], 'profiles'),
-					metric('scan', pending.length ? 'warn' : 'neutral', _('Pending adoption'), [payload[1].devices ? pending.length : '—'], pending.length ? '#tpac-discovery' : null)
-				]),
-				items.length ? E('div', { id: 'tpac-discovery', 'class': 'tp-column' }, [cards.heading(_('Pending adoption'))].concat(items)) : '',
-				box('layout', [
-					box('column', [cards.heading(_('Adopted access points'), cards.link('profiles', _('Wi-Fi profiles')))].concat(list.length ? list :
-						[box('card tp-empty', [cards.icon('ap'), _('No adopted access points')])])),
-					box('column', [cards.heading(_('Recent events'), cards.link('logs', _('View all'))),
-						box('card tp-feed', [payload[3].ok === false ? box('empty', [tr.error(payload[3], _('Log unavailable'))]) : cards.events(payload[3].events || [], 5)])])
-				])
+			}, [_('Adopt')]);
+			return box('card tp-row tp-between', [
+				box('row', [cards.productImage(dev), box('stack', [box('name', [dev.model || id]),
+					box('meta', [[dev.source_ip, dev.model && id].filter(Boolean).join(' · ')])])]),
+				box('row', [adopt])
 			]);
 		}
+
+		function paint(payload) {
+			var status = payload[0], aps = payload[1], events = payload[2];
+			var devices = aps.ok !== false && Array.isArray(aps.devices) ? aps.devices : null;
+			var ok = devices && status.ok !== false;
+			dom.content(health, [ok ? cards.badge(_('Running'),'good') :
+				cards.badge(tr.error(devices ? status : aps, _('Unreachable')), 'bad')]);
+			count.textContent = status.profiles ?? '—';
+			var now = new Date();
+			updated.dateTime = now.toISOString();
+			updated.textContent = devices ? now.toTimeString().slice(0,8) : '';
+			chart.update(devices);
+			var found = (devices || []).filter(function (d) { return d.status !== 'adopted'; });
+			var key = JSON.stringify(found.map(function (d) { return [d.identity,d.base_mac,d.model,d.source_ip]; }));
+			if (key !== lastPending) {
+				dom.content(pending, found.length ? [cards.heading(_('Pending adoption'))].concat(found.map(candidate)) : []);
+				lastPending = key;
+			}
+			key = JSON.stringify(events);
+			if (key !== lastEvents) {
+				dom.content(feed, [events.ok === false || !Array.isArray(events.events) ?
+					box('empty', [tr.error(events, _('Log unavailable'))]) : cards.events(events.events, 5)]);
+				lastEvents = key;
+			}
+		}
+
+		root.append(box('row tp-between tp-header', [
+			box('row', [box('title', [_('TPAC Overview')]), health]),
+			box('row tp-overview-tools', [profiles,chart.picker,updated,refreshButton])
+		]), pending, chart.root, box('column', [cards.heading(_('Recent events'), cards.link('logs', _('View all'))),feed]));
 		paint(data);
-		poll.add(function () {
-			if (root.isConnected && !body.contains(document.activeElement)) return refresh();
-		}, 15);
+		function tick() {
+			if (!root.isConnected) {
+				stopped = true;
+				chart.destroy();
+				document.removeEventListener('visibilitychange',tick);
+				poll.remove(tick);
+				return;
+			}
+			if (!document.hidden) return refresh();
+		}
+		requestAnimationFrame(function () {
+			if (!root.isConnected) { tick(); return; }
+			document.addEventListener('visibilitychange',tick);
+			poll.add(tick,10);
+		});
 		return root;
 	},
 	handleSaveApply: null, handleSave: null, handleReset: null

@@ -18,6 +18,12 @@
 			"path": "tpac/overview"
 		}
 	},
+	"admin/services/tpac/topology": {
+		"action": {
+			"type": "alias",
+			"path": "admin/services/tpac/overview"
+		}
+	},
 	"admin/services/tpac/profiles": {
 		"title": "Profiles",
 		"order": 20,

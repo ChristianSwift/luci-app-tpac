@@ -4,7 +4,7 @@
 #
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=TPAC wireless topology and Vantage charts
+LUCI_TITLE:=TPAC charts for the Vantage dashboard
 LUCI_DEPENDS:=+luci-app-tpac
 PKG_CONFLICTS:=luci-app-tpac-dashboard
 PKG_REPLACES:=luci-app-tpac-dashboard

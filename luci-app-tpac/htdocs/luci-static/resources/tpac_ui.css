@@ -20,7 +20,6 @@
 .tpac .tp-row, .tpac .tp-meta, .tpac .tp-link, .tpac .tp-refresh, .tpac .tp-badge { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .tpac .tp-between { justify-content: space-between; }
 .tpac .tp-stack, .tpac .tp-column, .tpac .tp-card, .tpac .tp-form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.tpac .tp-body { gap: 22px; }
 .tpac .tp-column { gap: 13px; }
 .tpac .tp-card { background: var(--surface); border: 1px solid var(--edge); border-radius: var(--r-lg, 10px); padding: 20px; gap: 18px; }
 .tpac .tp-header { gap: 14px; }
@@ -41,17 +40,10 @@
 .tpac .tp-badge, .tpac .tp-tile { color: var(--ink); background: var(--tint); }
 .tpac .tp-badge { display: inline-flex; flex-wrap: nowrap; gap: 6px; font-size: .85em; font-weight: 550; border-radius: 999px; padding: 3px 9px; width: fit-content; }
 .tpac .tp-badge::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.tpac .tp-metrics, .tpac .tp-facts, .tpac .tp-layout, .tpac .tp-grid, .tpac .tp-bands, .tpac .tp-fields { display: grid; gap: var(--gap); grid-template-columns: repeat(2,minmax(0,1fr)); }
-.tpac .tp-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.tpac .tp-facts, .tpac .tp-grid, .tpac .tp-bands, .tpac .tp-fields { display: grid; gap: var(--gap); grid-template-columns: repeat(2,minmax(0,1fr)); }
 .tpac .tp-facts { grid-template-columns: 2fr repeat(3,1fr); gap: 12px; }
 .tpac .tp-fact { display: grid; gap: 5px; align-content: start; }
 .tpac .tp-value { font-size: .93em; }
-.tpac .tp-layout { grid-template-columns: minmax(0,1.85fr) minmax(315px,1fr); gap: 22px; align-items: start; }
-.tpac .tp-metric { display: flex; flex-direction: row; align-items: center; gap: 15px; padding: 19px; color: inherit; text-decoration: none; }
-.tpac a.tp-metric:hover, .tpac a.tp-metric:focus-visible { border-color: var(--accent-line, #6896d2); }
-.tpac .tp-metric > .tp-icon { margin-left: auto; align-self: flex-start; width: 15px; color: var(--secondary); transform: rotate(-45deg); }
-.tpac .tp-count { font: 600 1.95em/1.2 var(--fixed); letter-spacing: -.04em; }
-.tpac .tp-count small { color: var(--secondary); font-size: .57em; font-weight: 400; }
 .tpac .tp-tile { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: var(--r-xl, 12px); }
 .tpac .tp-tile .tp-icon { width: 24px; height: 24px; }
 .tpac .tp-bands { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
@@ -59,8 +51,6 @@
 .tpac .tp-band-label { gap: 7px; font: 600 .96em var(--fixed); color: var(--ink); }
 .tpac .tp-ssid { font-size: 1.19em; font-weight: 600; }
 .tpac .tp-foot { border-top: 1px solid var(--edge); padding-top: 15px; }
-.tpac .tp-forget { color: var(--secondary); }
-.tpac .tp-forget:hover { color: var(--err, #ad3030); }
 .tpac .tp-feed { padding: 0 18px; }
 .tpac .tp-event { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 13px 0; }
 .tpac .tp-event + .tp-event { border-top: 1px solid var(--edge); }
@@ -77,19 +67,14 @@
 .tpac .tp-card summary { cursor: pointer; font-weight: 600; padding: 5px 0; }
 .tpac details[open] > summary { margin-bottom: 10px; }
 @media (max-width: 1100px) {
-	.tpac .tp-layout { grid-template-columns: minmax(0,1fr); }
-	.tpac .tp-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
 	.tpac .tp-grid { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 680px) {
 	.tpac { --gap: 10px; font-size: 13px; }
 	.tpac .tp-card { padding: 14px; gap: 14px; }
 	.tpac .tp-feed { padding: 0 14px; }
-	.tpac .tp-metric { gap: 9px; padding: 13px 10px; }
-	.tpac .tp-metric > .tp-icon { display: none; }
 	.tpac .tp-tile { width: 32px; height: 32px; border-radius: 8px; }
 	.tpac .tp-tile .tp-icon { width: 18px; height: 18px; }
-	.tpac .tp-count { font-size: 1.55em; }
 	.tpac .tp-facts { grid-template-columns: repeat(2,minmax(0,1fr)); }
 	.tpac .tp-fields { grid-template-columns: minmax(0,1fr); }
 	.tpac .tp-meta { flex-direction: column; align-items: start; }

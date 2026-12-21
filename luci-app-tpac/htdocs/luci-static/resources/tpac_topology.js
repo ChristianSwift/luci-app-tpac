@@ -4,7 +4,8 @@
 'require poll';
 'require dom';
 'require tpac_ui as cards';
-'require tpac_stats as stats';
+'require tpac_counts as stats';
+'require tpac_i18n as tr';
 
 var query = rpc.declare({object:'tpac', method:'aps', expect:{}});
 var air = ['2.4 GHz','5 GHz',_('Unreported')];
@@ -93,24 +94,31 @@ function linkWires(map) {
 	return function () { resize.disconnect(); };
 }
 
-function topology(data, selected) {
+function topology(data, selected, embedded) {
 	var online = data.aps.filter(function (a) { return a.online; }).length;
 	var summary = el('inline', [dot(online ? 'on':'off'),text('muted',_('%d of %d online').format(online,data.aps.length))]);
-	var title = head('pulse',_('Wireless topology'),summary);
-	if (!data.aps.length) return el('top',[title,el('empty',[_('No adopted access points'),go('overview',_('Pending adoption'))])]);
+	var title = head('pulse',_('Wireless topology'),embedded ? summary :
+		el('go',[summary,cards.icon('arrow')],'a',{href:L.url('admin','services','tpac','aps')}));
+	if (!data.aps.length) return el('top',[title,el('empty',[_('No adopted access points'),embedded ? go('overview',_('Pending adoption')) : ''])]);
 	var hub = el('hub', [el('source',[cards.icon('server')]),el('info',[text('strong','TPAC'),text('sub','OpenWrt')])]);
 	var branches = data.aps.map(function (a) {
 		var radios = air.slice(0,2).map(function (label,i) {
 			var active = a.online && (a.radios[i] || a.counts.bands[i]);
-			return el('radio', [dot(active ? colors[i] : 'off'),text('freq',label),
-				text('num',active ? a.counts.bands[i] : '—')], 'div', {
-					'data-color':active ? colors[i] : 'off',
-					title:active ? _('Wireless clients') : _('Offline or unassigned')
-				});
+			var line = el('frequency',[dot(active ? colors[i] : 'off'),text('freq',label),
+				el('inline',[embedded ? '' : cards.icon('clients'),text('num',active ? a.counts.bands[i] : '—')])]);
+			var names = embedded ? [] : a.networks[i].map(function (net) {
+				return el('ssid',[text('network',net.ssid),net.vlan ? cards.vlanBadge(net.vlan) : '']);
+			});
+			return el('radio',[line].concat(names), 'div', {
+				'data-color':active ? colors[i] : 'off',
+				title:active ? _('Wireless clients') : _('Offline or unassigned')
+			});
 		});
 		var card = el('ap', [photo(a),el('info',[
 			text('strong',a.alias || a.model || a.id),text('sub',a.ip || a.id),
-			el('status',[el('inline',[dot(tone(a)),state(a)]),go('aps',_('Manage'),a.id)])
+			el('status',[el('inline',[dot(tone(a)),state(a)]),
+				a.online && a.delivery && !a.syncing && !a.problem ? text('delivery',tr.state(a.delivery,'apply')) : '',
+				go('aps',_('Manage'),a.id)])
 		])]);
 		return el('branch',[card,el('radios',radios)],'div',{'data-tone':tone(a),'data-selected':selected === a.id ? 'yes':'no'});
 	});
@@ -118,7 +126,7 @@ function topology(data, selected) {
 	return el('top',[title,el('viewport',[map])]);
 }
 
-function distribution(c) {
+function distribution(c, embedded) {
 	var from = 0, stops = [], labels = [];
 	c.bands.forEach(function (n,i) {
 		if (i === 2 && !n) return;
@@ -129,7 +137,7 @@ function distribution(c) {
 	});
 	var donut = el('donut',[el('core',[text('total',c.total),text('muted',_('Clients'))])]);
 	if (stops.length) donut.style.background = 'conic-gradient('+stops.join(',')+')';
-	return el('chart',[head('wifi',_('Band distribution')),el('dist',[donut,el('keys',labels)])]);
+	return el('chart',[head('wifi',_('Band distribution'),embedded ? null : go('clients',_('Clients'))),el('dist',[donut,el('keys',labels)])]);
 }
 
 function signals(c) {
@@ -173,7 +181,7 @@ function loadChart(data, selected, choose) {
 
 function attach(tile) {
 	if (!document.getElementById('tpac-charts-style'))
-		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_charts.css')+'?v=29'}));
+		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_topology.css')+'?v=34.1'}));
 	var root = cards.root(tile ? 'embedded' : 'topology');
 	root.classList.add('td-root');
 	var selected = '', current, previous, fetching, dispose, summary = false;
@@ -188,26 +196,25 @@ function attach(tile) {
 		if (current && previous != null) paint();
 	}
 	var tools = el('tools',[]), content = el('content',[]), notice = el('notice',[],'div',{'role':'status'});
-	var updated = el('sub',[], 'time');
+
 	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
-	var toggle = btn('toggle',[_('Summary')],function () {
-		summary = !summary;
-		tile.classList.toggle('td-rich',!summary);
-		content.hidden = summary;
-		picker.hidden = summary;
-		toggle.textContent = summary ? _('Charts') : _('Summary');
-		toggle.setAttribute('aria-label',toggle.textContent);
-		toggle.title = toggle.textContent;
-		if (!summary) refresh();
-	},_('Summary'));
-	tools.append(picker);
-	if (tile) tools.append(toggle,go('topology',_('Expand')));
-	else tools.append(go('clients',_('Clients')),el('inline',[updated,
-		btn('toggle',[cards.icon('refresh')],refresh,_('Refresh'))]));
-	root.append(tools,notice,content);
+	if (tile) {
+		var toggle = btn('toggle',[_('Summary')],function () {
+			summary = !summary;
+			tile.classList.toggle('td-rich',!summary);
+			content.hidden = picker.hidden = summary;
+			toggle.textContent = summary ? _('Charts') : _('Summary');
+			toggle.setAttribute('aria-label',toggle.textContent);
+			toggle.title = toggle.textContent;
+			if (!summary) refresh();
+		},_('Summary'));
+		tools.append(picker,toggle,go('overview',_('Expand')));
+		root.append(tools);
+		root.hidden = true;
+		tile.append(root);
+	}
+	root.append(notice,content);
 	picker.hidden = true;
-	if (tile) { root.hidden = true; tile.append(root); }
-	else notice.textContent = _('Loading…');
 	function choose(id) {
 		if (!current) return;
 		selected = id;
@@ -226,10 +233,11 @@ function attach(tile) {
 		picker.value = selected;
 		var c = filtered ? filtered.counts : current.all;
 		var old = root.querySelector('.td-viewport'), scroll = old ? old.scrollTop : 0;
-		var top = topology(current,selected);
+		var top = topology(current,selected,!!tile);
 		var sections = [top];
 		if (layout === 'signal') sections.push(signals(c));
-		if (layout === 'full') sections.push(el('charts',[distribution(c),signals(c),loadChart(current,selected,choose)]));
+		if (layout === 'full' && (tile || current.aps.length))
+			sections.push(el('charts',[distribution(c,!!tile),signals(c),loadChart(current,selected,choose)]));
 		content.setAttribute('data-layout',layout);
 		dom.content(content,sections);
 		var map = top.querySelector('.td-map');
@@ -237,30 +245,39 @@ function attach(tile) {
 		if (map) map.parentElement.scrollTop = scroll;
 		if (focus) Array.from(root.querySelectorAll('.td-loadrow')).find(function (b) {return b.dataset.ap === focus;})?.focus({preventScroll:true});
 	}
+	function update(devices) {
+		if (!devices) {
+			if (dispose) dispose();
+			dispose = previous = current = null;
+			picker.hidden = true;
+			dom.content(content,[]);
+			notice.textContent = _('Controller unavailable');
+			return;
+		}
+		var next = stats.collect(devices,!tile), key = JSON.stringify(next);
+		if (key !== previous) {
+			current = next;
+			paint();
+			previous = key;
+		}
+		notice.textContent = '';
+		picker.hidden = summary || !current.aps.length;
+	}
+	// The overview owns the AP snapshot and the only polling timer on its page.
+	if (!tile) return {root:root, picker:picker, update:update, destroy:function () { if (dispose) dispose(); }};
+
 	function refresh() {
-		if (fetching || summary || document.hidden || (tile && !tile.getClientRects().length)) return fetching;
+		if (fetching || summary || document.hidden || !tile.getClientRects().length) return fetching;
 		fetching = query().then(function (res) {
 			if (res.ok === false || !Array.isArray(res.devices)) throw Error('unavailable');
-			current = stats.collect(res.devices);
-			var key = JSON.stringify(current);
-			if (key !== previous) { paint(); previous = key; }
+			update(res.devices);
 			root.hidden = false;
-			if (tile && !summary) tile.classList.add('td-rich');
-			notice.textContent = '';
-			var now = new Date();
-			updated.dateTime = now.toISOString();
-			updated.textContent = now.toTimeString().slice(0,8);
+			if (!summary) tile.classList.add('td-rich');
 		}).catch(function () {
-			if (tile) { tile.classList.remove('td-rich'); root.hidden = true; }
-			else {
-				if (dispose) dispose();
-				current = null;
-				notice.textContent = _('Controller unavailable');
-				dom.content(content,[]);
-				picker.hidden = true;
-			}
+			tile.classList.remove('td-rich');
+			root.hidden = true;
 			previous = null;
-		}).finally(function () { fetching = null; if (!summary && current) picker.hidden = false; });
+		}).finally(function () { fetching = null; });
 		return fetching;
 	}
 	// LuCI may call the first poll synchronously. A view's render() result
@@ -277,11 +294,9 @@ function attach(tile) {
 	}
 	requestAnimationFrame(function () {
 		if (!root.isConnected) return;
-		if (tile) {
-			gridObserver = new MutationObserver(syncLayout);
-			gridObserver.observe(tile,{attributes:true,attributeFilter:['style']});
-			syncLayout();
-		}
+		gridObserver = new MutationObserver(syncLayout);
+		gridObserver.observe(tile,{attributes:true,attributeFilter:['style']});
+		syncLayout();
 		document.addEventListener('visibilitychange', tick);
 		poll.add(tick,10);
 		refresh();

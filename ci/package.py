@@ -96,12 +96,11 @@ def verify(path):
             elif name == 'luci-app-tpac':
                 assert data.getmember('./usr/libexec/rpcd/vantage.tile.tpac').mode == 0o755
                 data.getmember('./www/luci-static/resources/tpac_advanced.js')
+                for asset in ('tpac_counts.js', 'tpac_topology.js', 'tpac_topology.css', 'view/tpac/overview.js'):
+                    data.getmember('./www/luci-static/resources/' + asset)
             elif name == 'luci-app-tpac-vantage-dashboard':
-                assert data.getmember('./www/luci-static/resources/preload').isdir()
-                for name_js in ('tpac_stats', 'tpac_charts', 'view/tpac/topology', 'preload/tpacdash'):
-                    data.getmember('./www/luci-static/resources/' + name_js + '.js')
-                data.getmember('./www/luci-static/resources/tpac_charts.css')
-                data.getmember('./usr/share/luci/menu.d/luci-app-tpac-vantage-dashboard.json')
+                data.getmember('./www/luci-static/resources/preload/tpacdash.js')
+                assert not any('/menu.d/' in path or '/view/tpac/' in path for path in data.getnames())
             else:
                 data.getmember('./usr/lib/lua/luci/i18n/tpac.zh-cn.lmo')
     return name
@@ -111,7 +110,7 @@ package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
 package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',
-        [('luci-app-tpac-vantage-dashboard/root', ''), ('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
+        [('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
 assert len(packages) == 4 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
 bundle = OUT/f'TPAC-{VERSION}-zh-cn.zip'

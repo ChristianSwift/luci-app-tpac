@@ -6,6 +6,7 @@
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
 
+var callForget = rpc.declare({ object: 'tpac', method: 'forget', params: ['identity'], expect: {} });
 var callAlias = rpc.declare({ object: 'tpac', method: 'ap_alias', params: ['identity', 'alias'], expect: {} });
 var callPorts = rpc.declare({ object: 'tpac', method: 'port_vlans', params: ['identity', 'vlans'], expect: {} });
 var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: { } });
@@ -275,6 +276,19 @@ return view.extend({
 								}).catch(notifyError);
 							})
 						}, _('Factory reset')),
+						E('button', {
+							'class': 'btn cbi-button cbi-button-negative',
+							'disabled': id ? null : 'disabled',
+							'click': ui.createHandlerFn(viewSelf, function () {
+								if (!confirm(_('Forget access point %s?').format(id))) return;
+								return callForget(id).then(function (res) {
+									ensureOk(res, _('Forget failed'));
+									byId.delete(id);
+									deviceCard.remove();
+									if (!byId.size) root.append(box('card tp-empty', [cards.icon('ap'), _('No adopted access points')]));
+								}).catch(notifyError);
+							})
+						}, _('Forget')),
 					])
 				]),
 				dev.radio_admin_only ? '' : box('row', [
