@@ -2,7 +2,11 @@
 'require baseclass';
 
 // Only enhance our own provider. Do not replace the host view or its polling.
-if (/\/admin\/dashboard\/?$/.test(location.pathname)) {
+// LuCI may serve the dashboard at /admin or the login URL without a
+// redirect. dispatchpath includes the resolved first child in either case.
+var route = L.env.dispatchpath;
+if (Array.isArray(route) ? route.join('/') === 'admin/dashboard'
+                         : /\/admin\/dashboard\/?$/.test(location.pathname)) {
 	var start = function () {
 		var view = document.getElementById('view');
 		if (!view) return;

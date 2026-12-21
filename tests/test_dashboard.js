@@ -63,3 +63,37 @@ console.log('TPAC charts: band, RSSI, load, roaming and translations OK');
     assert.equal(active,null);
     console.log('Standalone polling starts after mount and stops after detaching');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// LuCI resolves the login page and /admin to its first eligible child
+// without changing the address bar. Only enhance TPAC on the dashboard.
+function checkPreload(pathname, dispatchpath, dashboard) {
+    const provider = fs.readFileSync(path+'preload/tpacdash.js', 'utf8');
+    let watcher, loaded = 0, attached = 0;
+    const tile = { isConnected:true, querySelector: s=>s==='.vt-ext' };
+    const view = { querySelectorAll: () => ['other','tpac'].map(textContent => ({
+        textContent, closest: () => textContent === 'tpac' ? tile : {...tile}
+    })) };
+    class Observer {
+        constructor(scan) { watcher = scan; }
+        observe(root) { assert.equal(root,view); }
+    }
+    const L = {loaded:true, env:{dispatchpath}, require(name) {
+        assert.equal(name,'tpac_charts');
+        loaded++;
+        return Promise.resolve({attach(node) {assert.equal(node,tile); attached++;}});
+    }};
+    new Function('baseclass','L','location','document','MutationObserver','requestAnimationFrame',provider)(
+        {extend:x=>x},L,{pathname},{getElementById:()=>view},Observer,fn=>fn());
+    if (watcher) watcher();
+    assert.equal(loaded,Number(dashboard),pathname);
+    return Promise.resolve().then(()=>assert.equal(attached,Number(dashboard),pathname));
+}
+Promise.all([
+    checkPreload('/cgi-bin/luci/admin',['admin','dashboard'],true),
+    checkPreload('/cgi-bin/luci/',['admin','dashboard'],true),
+    checkPreload('/cgi-bin/luci/admin/dashboard',['admin','dashboard'],true),
+    checkPreload('/cgi-bin/luci/admin/dashboard/',undefined,true),
+    checkPreload('/cgi-bin/luci/admin',['admin','status','overview'],false),
+    checkPreload('/cgi-bin/luci/admin/services/tpac/aps',['admin','services','tpac','aps'],false)
+]).then(()=>console.log('Vantage dashboard entry points and provider isolation OK'))
+  .catch(err=>{console.error(err);process.exitCode=1;});
