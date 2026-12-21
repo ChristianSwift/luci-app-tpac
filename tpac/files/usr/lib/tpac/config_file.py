@@ -244,6 +244,7 @@ def _percent(text: str) -> str:
 
 
 def wlan_serv(slot: wp.Slot, network: wp.WifiNetwork) -> dict:
+    up, down = network.limits_kbytes()
     index = slot.wlan_id - 1
     serv_id = (slot.radio_id - 1) * 8 + index + 1
     auth = "0" if network.auth == "auto" else str(wp.AUTH_CODES[network.auth])
@@ -256,7 +257,7 @@ def wlan_serv(slot: wp.Slot, network: wp.WifiNetwork) -> dict:
         "key_update_intv": str(network.rekey), "max_sta": str(network.max_clients),
         "bw_ctrl_enable": str(int(network.bandwidth != "off")),
         "bw_ctrl_mode": "0" if network.bandwidth == "shared" else "1",
-        "up_limit": str(network.upstream // 8 or 1), "down_limit": str(network.downstream // 8 or 1),
+        "up_limit": str(up or 1), "down_limit": str(down or 1),
         **({"radius_ip": network.radius_ip, "radius_port": str(network.radius_port),
             "radius_pwd": network.password} if network.security == "radius" else {}),
     }}

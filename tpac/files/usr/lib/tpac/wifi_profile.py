@@ -95,6 +95,14 @@ class WifiNetwork:
     radius_ip: str = ""
     radius_port: int = 1812
 
+    def limits_kbytes(self) -> tuple[int, int]:
+        """LuCI and saved profiles use Kbit/s. Both AP transports use KB/s."""
+        if self.bandwidth == "off":
+            return 0, 0
+        if any(v < 8 or v % 8 for v in (self.upstream, self.downstream)):
+            raise ValueError("Use positive multiples of 8 Kbit/s for both limits")
+        return self.upstream // 8, self.downstream // 8
+
 
 BANDS = ("2.4GHz", "5GHz")
 STANDARD_PAIR = ("radio1_wlan1", "radio2_wlan2")
@@ -216,8 +224,6 @@ def network_from_json(fields: dict) -> WifiNetwork:
     if bandwidth not in ("off", "shared", "individual"):
         raise ValueError("Invalid bandwidth mode")
     up, down = (_number(fields.get(k, 0), 0, 1048576000) for k in ("upstream", "downstream"))
-    if bandwidth != "off" and any(v < 8 or v % 8 for v in (up, down)):
-        raise ValueError("Use positive multiples of 8 Kbit/s for both limits")
     radius_ip = ""
     if security == "open":
         password = ""
@@ -250,6 +256,7 @@ def network_from_json(fields: dict) -> WifiNetwork:
     )
     # Fail early with the same encode constraints used on push.
     _suite(network)
+    network.limits_kbytes()
     return network
 
 
@@ -288,7 +295,7 @@ def encode(slot: Slot, txid: int, network: WifiNetwork, *, clear_limits=False) -
     if network.bandwidth != "off" or clear_limits:
         # Vendor 69: mode, upload, download, radio and WLAN.
         mode = {"off": 1, "shared": 2, "individual": 3}[network.bandwidth]
-        limits = struct.pack(">BIIBB", mode, network.upstream, network.downstream, slot.radio_id, slot.wlan_id)
+        limits = struct.pack(">BIIBB", mode, *network.limits_kbytes(), slot.radio_id, slot.wlan_id)
         body += _tlv(ELEMENT_VENDOR, struct.pack(">IHHH", 0, 0, 69, len(limits)) + limits)
     header = bytearray(cc.CONTROL_HEADER)
     header[0:4] = b"\x00\x10\x43\x00"
@@ -344,8 +351,10 @@ def decode(reply: bytes) -> WifiNetwork | None:
             return None
         net.password = rest[off+2:off+2+size].decode("utf-8", "replace")
     if len(limits) == 11 and limits[9:] == rest[:2]:
-        mode, net.upstream, net.downstream = struct.unpack(">BII", limits[:9])
+        mode, up, down = struct.unpack(">BII", limits[:9])
         net.bandwidth = {2: "shared", 3: "individual"}.get(mode, "off")
+        if net.bandwidth != "off":
+            net.upstream, net.downstream = up * 8, down * 8
     return net
 
 

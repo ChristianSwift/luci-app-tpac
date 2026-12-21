@@ -59,11 +59,27 @@ class WifiProfileTests(unittest.TestCase):
                 self.assertEqual(wp.decode(msg), net)
                 service, limits = cc.elements(msg)[1:]
                 self.assertEqual(service[1][10:19], bytes([1, 2, 0, 208, 0, 23, 3, 1, wp.SECURITY_SUITE[security]]))
-                self.assertEqual(limits[1][6:], bytes.fromhex('0045000b0200000080000004000102'))
+                self.assertEqual(limits[1][6:], bytes.fromhex('0045000b0200000010000000800102'))
         ordinary = wp.encode(slot, 1, wp.WifiNetwork('Test','testpass'))
         self.assertEqual(cc.elements(ordinary)[1][1][16:25], bytes.fromhex('030001030200015180'))
         self.assertEqual(len(cc.elements(ordinary)), 2)
         self.assertEqual(wp.decode(wp.encode(slot, 2, wp.WifiNetwork('New','testpass',rekey=30))).rekey, 30)
+
+    def test_limit_units_and_directions_match_both_transports(self):
+        from tpac import config_file
+        slot = wp.SLOT_BY_NAME['radio2_wlan1']
+        for label, mode in (('shared', 2), ('individual', 3)):
+            for up, down in ((8000, 16000), (24000, 4000), (8, 1048576000)):
+                net = wp.network_from_json(dict(ssid='Office', bandwidth=label, upstream=up, downstream=down))
+                msg = wp.encode(slot, 1, net)
+                raw = cc.elements(msg)[-1][1][10:]
+                self.assertEqual(raw[0], mode)
+                self.assertEqual(raw[9:], bytes([2, 1]))
+                file = config_file.wlan_serv(slot, net)['wlan_serv_9']
+                self.assertEqual(int.from_bytes(raw[1:5], 'big'), up // 8)
+                self.assertEqual(int.from_bytes(raw[5:9], 'big'), down // 8)
+                self.assertEqual((file['up_limit'], file['down_limit']), (str(up // 8), str(down // 8)))
+                self.assertEqual(wp.decode(msg), net)
 
     def test_disable_limit_on_update(self):
         from tpac import control, config_file
