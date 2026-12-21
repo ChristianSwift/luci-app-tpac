@@ -134,6 +134,7 @@ html[data-darkmode="true"] .tpac.td-root {
  .td-root .td-chart { padding:14px; }
  .td-root .td-top > .td-head { padding:14px 12px 0; }
  .td-root .td-tools { gap:6px; }
+ .td-root .td-tools time { display:none; }
  .td-root .td-tools .td-select { max-width:46%; }
 }
 @container td (max-width:295px) {

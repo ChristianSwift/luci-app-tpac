@@ -29,3 +29,33 @@ for(const file of ['tpac_charts.js','view/tpac/topology.js']) {
         assert.ok(po.includes('msgid "'+label+'"\nmsgstr "'),label);
 }
 console.log('TPAC charts: band, RSSI, load, roaming and translations OK');
+
+// A standalone LuCI view can be the first poll on that page. In that case
+// poll.add immediately calls its callback before returning.
+(async () => {
+    let frame, active, queries = 0, paints = 0;
+    String.prototype.format = function(...args) { return this.replace(/%d/g,()=>args.shift()); };
+    const baseclass = { extend: x=>x };
+    const E = () => ({style:{},append(){}, querySelector:()=>null, contains:()=>false, classList:{add(){}}, setAttribute(){}, isConnected:false});
+    const document = {getElementById:()=>true, addEventListener(){}, removeEventListener(){}};
+    const cards = {root:E, icon:E};
+    const rpc = {declare:()=>async()=>{ queries++; return {devices:[]}; }};
+    const poll = {add(fn) { active = fn; fn(); },remove(fn){ if (active===fn) active=null; }};
+    const dom = {content(node,items){ if (items.length===2) paints++; }};
+    const mod = new Function('baseclass','rpc','poll','dom','cards','stats','E','_','document','L','requestAnimationFrame',
+        fs.readFileSync(path+'tpac_charts.js','utf8'))(baseclass,rpc,poll,dom,cards,stats,E,x=>x,document,{url:()=>''},fn=>{frame=fn;});
+    const root = mod.attach(null);
+    assert.equal(queries,0);
+    root.isConnected = true;
+    frame();
+    assert.equal(typeof active,'function');
+    await active();
+    assert.equal(queries,1);
+    await active();
+    assert.equal(queries,2);
+    assert.equal(paints,1); // unchanged data preserves the DOM and wire animation
+    root.isConnected = false;
+    active();
+    assert.equal(active,null);
+    console.log('Standalone polling starts after mount and stops after detaching');
+})().catch(err=>{console.error(err);process.exitCode=1;});

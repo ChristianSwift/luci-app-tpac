@@ -178,6 +178,7 @@ function attach(tile) {
 	root.classList.add('td-root');
 	var selected = '', current, previous, fetching, dispose, summary = false;
 	var tools = el('tools',[]), content = el('content',[]), notice = el('notice',[],'div',{'role':'status'});
+	var updated = el('sub',[], 'time');
 	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
 	var toggle = btn('toggle',[_('Summary')],function () {
 		summary = !summary;
@@ -191,7 +192,8 @@ function attach(tile) {
 	},_('Summary'));
 	tools.append(picker);
 	if (tile) tools.append(toggle,go('topology',_('Expand')));
-	else tools.append(go('clients',_('Clients')),btn('toggle',[cards.icon('refresh')],refresh,_('Refresh')));
+	else tools.append(go('clients',_('Clients')),el('inline',[updated,
+		btn('toggle',[cards.icon('refresh')],refresh,_('Refresh'))]));
 	root.append(tools,notice,content);
 	picker.hidden = true;
 	if (tile) { root.hidden = true; tile.append(root); }
@@ -231,6 +233,9 @@ function attach(tile) {
 			root.hidden = false;
 			if (tile && !summary) tile.classList.add('td-rich');
 			notice.textContent = '';
+			var now = new Date();
+			updated.dateTime = now.toISOString();
+			updated.textContent = now.toTimeString().slice(0,8);
 		}).catch(function () {
 			if (tile) { tile.classList.remove('td-rich'); root.hidden = true; }
 			else {
@@ -244,12 +249,23 @@ function attach(tile) {
 		}).finally(function () { fetching = null; if (!summary && current) picker.hidden = false; });
 		return fetching;
 	}
+	// LuCI may call the first poll synchronously. A view's render() result
+	// is only mounted in the following promise continuation.
 	function tick() {
-		if (!root.isConnected) { if (dispose) dispose(); poll.remove(tick); return; }
+		if (!root.isConnected) {
+			if (dispose) dispose();
+			document.removeEventListener('visibilitychange', tick);
+			poll.remove(tick);
+			return;
+		}
 		return refresh();
 	}
-	poll.add(tick,10);
-	refresh();
+	requestAnimationFrame(function () {
+		if (!root.isConnected) return;
+		document.addEventListener('visibilitychange', tick);
+		poll.add(tick,10);
+		refresh();
+	});
 	return root;
 }
 return baseclass.extend({attach:attach});
