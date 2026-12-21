@@ -1,26 +1,33 @@
 # luci-app-tpac
 
-[![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载测试版](https://github.com/ChristianSwift/luci-app-tpac/releases)
+[![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载测试版](https://github.com/ChristianSwift/luci-app-tpac/releases) · [下载主分支构建（Actions）](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [ISAPI 开发指南](docs/isapi.md)
 
-在 OpenWrt 上运行的 **TP-LINK AP 软件控制器**：`tpacd`（CAPWAP/DTLS + ISAPI）与 `luci-app-tpac`（LuCI）。
+在 OpenWrt 的 LuCI 中集中管理 **TP-LINK AP**，分配双频 Wi-Fi 和绑定 VLAN。协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)。
 
-协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)（GPL-3.0），已剥离 Home Assistant 实体/面板；衍生作品同为 **GPL-3.0**。上游对照提交见 `tpac/UPSTREAM_COMMIT`。
+[![TPAC 概览，在线 AP、双频 SSID、VLAN 和最近的配置下发事件](docs/screenshots/overview.png)](docs/screenshots/overview.png)
 
-[简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [ISAPI](docs/isapi.md)
+| 无线配置 · 分配 AP 与 VLAN | Vantage 仪表盘 · 无线拓扑与信号质量 |
+| :---: | :---: |
+| [![按频段配置 SSID，按需分配给指定 AP](docs/screenshots/wireless.png)](docs/screenshots/wireless.png) | [![Vantage 中占两列的无线控制器卡片，含 AP 产品图和信号分布](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) |
+
+**实机截图** · OpenWrt 24.10.8 / Vantage 1.4.1 / TL-AP1308GI-PoE。点击图片查看原图。
+
+图中的仪表盘需要**主分支构建**中的 `luci-app-tpac-vantage-dashboard` 扩展。在最近一次成功构建的 **Artifacts** 中下载 `luci-app-tpac-openwrt-24.10`。早期测试版 `v0.1.0-beta.1` 未包含此扩展。
+
+[简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
 
 ## 功能
 
 - 按 AP 型号从官方规格书读取产品图，离线时显示本地示意图
 - 每个无线配置都有「常规」与「高级」选项卡，支持按 SSID 设置隔离、最大客户端数、认证、组密钥更新及带宽控制
 - 可选择自动绑定所有已收养及未来新收养的 AP
-
 - 发现并收养 TP-LINK AP（伪装 AC：`TL-R470GP-AC`，UDP 5246）
 - Wi-Fi profile CRUD、导入/导出、下发到 AP
 - AP / SSID / 客户端状态与漫游事件
 - LED、重启、恢复出厂、国家码
 - 固件检查与实验性上传
 - OpenWrt DHCP 深度集成：写入 `/etc/config/dhcp` 的 `dhcp_option` `138,<AC_IP>` 与 `60,TP-LINK`，支持按客户端标签筛选
-- 完整 **ISAPI V1**（默认 `127.0.0.1:8746`）；LuCI/rpcd 薄封装  
+- [ISAPI V1](docs/isapi.md) 提供 HTTP JSON 接口，默认监听 `127.0.0.1:8746`
 - 本仓库**不包含** Home Assistant 集成本体（后期可直连 ISAPI）
 
 ## 仓库结构
@@ -99,7 +106,7 @@ LuCI：`服务 → TPAC`（总览/收养、Profiles、AP、客户端、设置）
 
 ## ISAPI
 
-见 [docs/isapi.md](docs/isapi.md)。快速检查：
+[ISAPI V1 开发指南](docs/isapi.md) 包含鉴权、36 个接口、错误处理和调用示例。在路由器上运行以下命令可检查服务状态。
 
 ```bash
 curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
@@ -145,15 +152,15 @@ opkg install ./luci-app-tpac-vantage-dashboard_*.ipk  # 可选
 
 从早期手工测试包升级时，若旧进程仍在运行，执行一次 `/etc/init.d/tpac restart`。AP 会短暂重新连接控制器。
 
-## 许可与归属
+## 致谢与许可
 
-- 本项目：GPL-3.0（见 `LICENSE`）
-- 协议实现基于 **janlay/tpac** © 其作者，GPL-3.0  
-- 上游：https://github.com/janlay/tpac
+感谢 [janlay](https://github.com/janlay) 和 [janlay/tpac](https://github.com/janlay/tpac) 的贡献者开源 TP-LINK AP 软件控制器。上游为 Home Assistant 实现了 AP 发现、CAPWAP/DTLS 会话、收养和无线配置下发，为本项目的 OpenWrt 移植提供了协议基础。
+
+本项目沿用上游协议核心，在 OpenWrt 上通过 `tpacd`、UCI、rpcd 和 LuCI 提供管理界面及 ISAPI。移植所依据的[上游提交 `bd8bc5507`](https://github.com/janlay/tpac/commit/bd8bc55070f711c19e475862bbf3e75a522577d4) 记录在 [UPSTREAM_COMMIT](tpac/UPSTREAM_COMMIT) 中。上游代码版权归原作者及贡献者所有，本项目按 [GPL-3.0](LICENSE) 发布。
 
 ## 本地开发
 
-源码可用本地 git 维护；远程推送按需操作。
+参见[请求链路与本地验证](开发文档.md#4-isapi-v1-开发与调试)。
 
 ### 旧款 AP 的配置确认
 

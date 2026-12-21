@@ -1,135 +1,150 @@
-# TPAC ISAPI V1
+# TPAC ISAPI V1 开发指南
 
-机器可读控制面。默认仅监听 `127.0.0.1`（UCI `isapi_bind` / `isapi_port`，默认端口 `8746`）。  
-本阶段实现完整 API；**不做** Home Assistant 集成本体（后期可直连同一套接口）。
+在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。V1 共有 36 个方法与路径组合。
 
-## 鉴权
+[快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
 
-- UCI `option isapi_token` 非空时要求（请求头名大小写不敏感）：
-  - `X-TPAC-Token: <token>`，或
-  - `Authorization: Bearer <token>`
-- 开放局域网绑定（非 `127.0.0.1` / `::1`）时**必须**配置 token；`tpacd` 启动时强制检查。
+## 快速接入
 
-## 约定
+在运行 TPAC 的 OpenWrt 上执行。下面的命令仅读取状态。默认地址是 `http://127.0.0.1:8746/ISAPI/TPAC/V1`，其中 `V1` 区分大小写。下文路径均相对于此地址。
 
-- Base：`http://<bind>:<port>/ISAPI/TPAC/V1`
-- 请求/响应：`application/json; charset=utf-8`
-- 成功：HTTP 2xx + JSON 对象
-- 失败：
+```sh
+BASE='http://127.0.0.1:8746/ISAPI/TPAC/V1'
+curl -sS -i "$BASE/status"
+curl -sS "$BASE/discovery"
+curl -sS "$BASE/aps"
+```
+
+[UCI 配置](../tpac/files/etc/config/tpac) 中的 `tpac.main.isapi_bind`、`isapi_port`、`isapi_token` 分别控制监听地址、端口和令牌。令牌默认为空。设置令牌后，所有端点均需以下两种请求头之一。示例假定调用环境已提供变量 `TPAC_TOKEN`。
+
+```sh
+curl -sS -H "X-TPAC-Token: $TPAC_TOKEN" "$BASE/status"
+curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
+```
+
+- 非回环地址必须设置非空令牌，否则 `tpacd` 拒绝启动。直接调用 HTTP 接口使用同一个令牌，无法按方法区分读写权限。服务自身提供明文 HTTP。跨主机调用可保留回环监听，通过 SSH 转发或带 TLS 和访问控制的代理接入。不要把令牌放进 URL、日志或前端代码。
+- 使用 UTF-8 JSON 对象，设置 `Content-Type: application/json` 并发送 `Content-Length`。空请求体按 `{}` 处理。布尔值用 `true`、`false`，例如 `"on":"false"` 会被当作开启。路径中的名称按 UTF-8 百分号编码，查询参数单独编码。
+- 除 `POST /port_vlans` 返回 202 外，成功状态码均为 200。读取接口常直接返回数据，没有统一的 `ok` 字段。检查 HTTP 状态码、`ok === false` 和各设备的执行结果。响应含 `Cache-Control: no-store`。
+- 所有 ID、密码和网段示例仅供说明。写入前先从本机读取真实标识，备份配置。收养、绑定、重启和升级可能中断客户端连接。
+
+## 状态与客户端
+
+| 方法 | 路径 | 响应及用途 |
+| --- | --- | --- |
+| GET | `/status` | `ok`、`version`（固定 `V1`）、`devices`、`adopted`、`connected`、`profiles` 四项计数，另有 `counters` 和 `last_request_at`（最近发现请求的 UTC 时间，可为空） |
+| GET | `/discovery` | `devices[]`，仅含尚未收养的设备 |
+| GET | `/aps` | `devices[]` 及本机 `vlan_devices[]` |
+| GET | `/aps/{identity}` | `device`，可按 `identity` 或 `base_mac` 查找。找不到返回 404 |
+| GET | `/sessions` | `counters` 和 `sessions[]`，每项含 `remote`、`records_in`、`records_out`、`idle_seconds` |
+| GET | `/dashboard` | Vantage v1 摘要，含 `v`、`title`、`icon`、`state`、`page`、`every`、`items[]` 及可选 `note` |
+| POST | `/product_photo` | 发送 `{"model":"TL-AP1308GI-PoE"}`，返回 `{"png":"…"}`。值是无前缀的 Base64 PNG，无法识别或获取失败时为空字符串 |
+| GET | `/ssids` | `ssids[]`，每项含 `ssid`、首个同名 `wlan`、应用此名称的已收养 AP 数 `access_points` 及去重客户端数 `clients` |
+| GET | `/clients` | `clients[]`，按小写 MAC 去重，附带 `ap`、`ap_alias`、`ap_model`、`name` |
+| GET | `/clients/names` | `names`，以小写客户端 MAC 为键的名称表 |
+| PUT | `/clients/names` | 发送 `{"mac":"02:00:00:00:00:02","name":"客厅平板"}`，返回 `ok` 和更新后的 `names`。空名称清除记录 |
+
+**AP 字段**。下面是 `GET /aps/{identity}` 响应节选。写操作使用控制器返回的 `identity`。别名、型号和管理 IP 都可能变化，不能用作唯一键。
 
 ```json
-{ "ok": false, "error": "<code>", "message": "<human readable>" }
+{
+  "device": {
+    "identity": "02:00:00:00:00:01", "alias": "会议室",
+    "model": "TL-AP1308GI-PoE", "source_ip": "192.0.2.8",
+    "status": "adopted", "connected": true,
+    "profiles": ["default", "Office"], "apply_status": "confirmed",
+    "assigned_slots": ["radio1_wlan1", "radio2_wlan2"],
+    "assigned_vlans": {"radio1_wlan1": 208, "radio2_wlan2": 208},
+    "port_vlan_supported": true, "port_vlans": null, "port_vlan_status": null,
+    "stations": []
+  }
+}
 ```
 
-| HTTP | error | 含义 |
-|------|-------|------|
-| 400 | `bad_request` / `bad_json` / `bad_image` | 参数或正文错误 |
-| 401 | `unauthorized` | token 无效 |
-| 404 | `not_found` | 路由或资源不存在 |
-| 409 | `not_ready` / `refused` | AP 未收养/未连接，或拒绝操作 |
-| 500 | `internal` / `dhcp_sync_failed` | 服务端错误 |
+- `status` 表示收养状态，`connected` 表示控制会话。已收养 AP 也可能离线。型号、`hardware`、`firmware`、`led`、`country` 和射频信息依赖设备上报，缺失或 `null` 时显示未知。
+- `stations[]` 中关注 `mac`、`radio`、`wlan`、`rssi`（dBm，可为空）、`slot`、`ssid`、`vlan`、`ip`、`ip_source`。`radio` 为 1、2 时分别对应 2.4 和 5 GHz。IP 来源为 `ap`、`dhcp`、`arp` 或 `null`。没有可靠匹配时地址留空。`clients` 是无线客户端快照，不含纯有线终端。
+- `dashboard.items` 依次为在线 AP、离线 AP、待收养 AP、无线客户端、2.4 GHz 客户端、5 GHz 客户端、启用的配置、已确认无线配置的 AP。仅统计在线 AP 的客户端，按 MAC 去重，频段未知只计入总数。摘要不含设备明细。拓扑、负载和信号图使用 `/aps`，产品图失败时可回退到本地图标。
 
-破坏性变更将升为 `/ISAPI/TPAC/V2`；V1 保留兼容期说明。
+## 事件轮询
 
-## 端点
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/events?since=0` | `since` 为整数，默认 0。立即返回 `id > since` 的 `events[]` 和最新序号 `last` |
 
-### 状态与发现
-
-| Method | Path | 说明 |
-|--------|------|------|
-| GET | `/status` | 守护进程摘要（adopted/connected/profiles/counters） |
-| GET | `/discovery` | 未收养设备 |
-| GET | `/sessions` | DTLS 会话与计数器 |
-
-### AP / SSID / 客户端
-
-| Method | Path | 说明 |
-|--------|------|------|
-| GET | `/aps` | 全部 AP（含 stations、LED、country、apply 状态） |
-| GET | `/aps/{identity}` | 单个 AP |
-| GET | `/ssids` | 聚合 SSID 与客户端计数 |
-| GET | `/clients` | 当前客户端（含友好名称） |
-| GET | `/clients/names` | 客户端命名表 |
-| PUT | `/clients/names` | body: `{ "mac", "name" }` |
-| GET | `/events?since=N` | 事件流（join/leave/roam 等），`since` 为序号 |
-
-### Profiles
-
-| Method | Path | Body / 说明 |
-|--------|------|-------------|
-| GET | `/profiles` | 列表，双频配置的 `dual_mode` 为 `unified` 或 `split`，其他为 null |
-| POST | `/profiles` | `{ "name", "wlans": { slot: {...} }, "replace"?, "push"? }` |
-| PUT | `/profiles/{name}` | 同上 |
-| DELETE | `/profiles/{name}` | 删除（不可删 `default`） |
-| GET | `/profiles/export` | `tpac-profiles` 格式（含明文密码） |
-| POST | `/profiles/import` | 导入 JSON（同名覆盖） |
-
-WLAN 字段对齐上游：`ssid`, `password`, `vlan`, `security`, `auth`, `cipher`, `hidden`, `enabled`。
-
-### 控制（对齐上游 services）
-
-| Method | Path | Body |
-|--------|------|------|
-| POST | `/adopt` | `{ "identity" }` |
-| POST | `/forget` | `{ "identity" }` |
-| POST | `/assign_profiles` | `{ "identity", "names": ["default", ...] }` |
-| POST | `/reboot` | `{ "identity" }` |
-| POST | `/factory_reset` | `{ "identity" }` |
-| POST | `/set_country` | `{ "identity", "country" }` （如 `CN`） |
-| POST | `/led` | `{ "identity", "on": true\|false }` |
-| POST | `/check_ap_update` | `{ "device"\|"identity" }` |
-| POST | `/upgrade_ap` | `{ "device", "package", "identifier"? }` |
-| GET | `/upgrade_status?identity=` | 升级进度 |
-
-固件包目录：`/etc/tpac/firmware/`。`package` 只能是该目录下的文件名（禁止 `..`/绝对路径）。
-`check_ap_update` 会从 TP-LINK 资源中心检索并下载 zip，校验签名，并写入 `<zip>.meta.json`（model/hardware）。
-`upgrade_ap` 要求包与目标 AP 的 model/hardware 匹配；无元数据时拒绝上传。
-
-### DHCP
-
-| Method | Path | 说明 |
-|--------|------|------|
-| GET | `/dhcp/status` | 当前 UCI dhcp 视图 + TPAC 所有权记录 |
-| POST | `/dhcp/sync` | 幂等写入 `138,<ip>` 与 `60,<vendor>`；只管理本应用写入项 |
-| POST | `/dhcp/cleanup` | 手动清理本应用写入项 |
-
-关闭 `dhcp_assist` 时 `sync` 会撤销此前登记的托管项。`dhcp_scope` 默认为 `network`。设为 `tag` 后，仅向选定网络中厂商标识为 TP-LINK 且请求选项 138 的客户端下发发现参数。状态中的 `scope` 表示所选模式，`applied` 表示规则已同步。
-
-## 示例
-
-```bash
-curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
-curl -s -X POST http://127.0.0.1:8746/ISAPI/TPAC/V1/adopt \
-  -H 'Content-Type: application/json' \
-  -d '{"identity":"80:ae:54:81:86:60"}'
+```json
+{
+  "events": [{
+    "id": 8, "identity": "02:00:00:00:00:02", "event": "client_connect",
+    "title": "Connected", "data": {"ap":"02:00:00:00:00:01","ssid":"Office-5"},
+    "ap_alias": "", "client_ap_alias": "会议室"
+  }],
+  "last": 8
+}
 ```
 
-带 token：
+处理完本批后保存 `last`，下一次请求 `/events?since=8`。按 `event` 和 `data` 分支，`title` 只用于展示。客户端事件的 `identity` 可能是终端 MAC。`ap_alias` 按当前 `identity` 查找，`client_ap_alias` 按 `data.ap` 查找，均取读取时的别名。
 
-```bash
-curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/aps \
-  -H 'X-TPAC-Token: secret'
+事件缓冲区仅保留最近 500 条，进程重启后序号从 0 开始。若 `last` 小于本地游标或首条 `id` 跳号，重新拉取 `/aps` 和 `/clients` 校准快照并更新游标。定期全量校准可覆盖重启后序号再次增长的情况。V1 使用普通 HTTP 轮询。
+
+## 接入点控制
+
+以下请求体均为 JSON 对象，`identity` 必填。先从 `/discovery` 获取待收养 AP，收养后轮询 `/aps/{identity}`，依次检查 `status`、`connected` 和 `apply_status`。
+
+| 方法 | 路径 | 其余输入与结果 |
+| --- | --- | --- |
+| POST | `/adopt` | 仅已发现的 AP。返回 `ok, identity`。可能应用默认配置及自动绑定配置 |
+| POST | `/forget` | 解除收养，移除控制器保存的别名、分配及网口状态。返回 `ok, identity` |
+| POST | `/ap_alias` | `alias` 必填，去除首尾空格后最多 32 个可显示字符，空串清除。已收养 AP 可用。返回 `ok, alias`，不触发无线下发 |
+| POST | `/led` | `on` 为布尔值，省略时为 `true`。返回 `ok, on`。离线时即使返回 409 也可能已保存目标值 |
+| POST | `/set_country` | `country` 取 `CN HK TW SG JP US DE FR` 中与所在地相符的代码。旧版 `radio_admin_only` 设备拒绝此操作。返回 `ok` |
+| POST | `/reboot` | 需在线并通过控制器状态检查。返回 `ok`，后续观察会话断开和重连 |
+| POST | `/factory_reset` | **恢复出厂设置**，可能丢失设备配置。返回 `ok`，只在明确要求重置时调用 |
+
+设置别名的请求体示例
+
+```json
+{"identity":"02:00:00:00:00:01","alias":"会议室"}
 ```
 
-## LuCI / rpcd
+## 无线配置
 
-`luci-app-tpac` 的 rpcd 插件 `/usr/libexec/rpcd/tpac` 将 ubus 方法转发到上述 ISAPI，不重复实现业务逻辑。
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| GET | `/profiles` | `profiles[]`，每项含 `name`、`builtin`、`auto_bind`、`dual_mode` 和以槽位为键的 `wlans`。不返回密码 |
+| POST | `/profiles` | 创建或更新。提交 `name` 和 `wlans`，可选 `push`、`replace`、`edit_band`。返回 `ok, profile, push` |
+| PUT | `/profiles/{name}` | 与 POST 共用保存逻辑，路径名覆盖正文中的 `name` |
+| DELETE | `/profiles/{name}` | 移除绑定并删除自定义配置，返回 `ok`。不存在返回 404，删除 `default` 返回 400 |
+| POST | `/profile_options` | 提交 `name` 和 `options`，按槽位局部修改并应用到成员。返回 `ok, push` |
 
-## 后期 Home Assistant
+### 创建双频配置
 
-HA 可使用 REST / RESTful / 自定义集成直连 ISAPI；勿再嵌入 CAPWAP。建议：
+下面是写操作。在测试环境替换两个示例密码，先用 `/profiles` 确认没有同名配置。示例使用默认回环地址，设置了令牌时加上前文的鉴权请求头。
 
-1. 将 `isapi_bind` 设为局域网地址并配置强 token；或
-2. 经反向代理做 TLS 终结。
+```sh
+curl -sS -X POST "$BASE/profiles" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{
+  "name": "Office",
+  "push": false,
+  "wlans": {
+    "2.4GHz": {"ssid":"Office-24","password":"Replace-Example-24","vlan":208},
+    "5GHz":   {"ssid":"Office-5","password":"Replace-Example-5","vlan":208}
+  }
+}
+JSON
+```
 
+响应为 `{"ok":true,"profile":"Office","push":null}`。新建配置后再用 `/profile_members` 指定 AP。`push` 默认关闭，开启后只向已有成员下发。
 
-### 双频无线配置
+**频段模式**。键必须严格写成 `2.4GHz` 和 `5GHz`，两者都要提供。适用于自定义双频 PSK 配置，每个频段只接受 `ssid`、`password`、`vlan`。更新时空密码沿用原密码，省略 VLAN 沿用原 VLAN。相同 SSID、密钥、VLAN 及兼容的高级参数组成 `unified`，不同 SSID 组成 `split`。其余配置的 `dual_mode` 可能是 `null`。
 
-POST /profiles 允许以 `2.4GHz` 和 `5GHz` 作为 wlans 的键，各自包含 ssid、password 和可选的 vlan。两个 SSID 相同即为双频合一。单频编辑仅对分开的双频配置开放，设置 `edit_band=true` 并只提交一个频段的 ssid 和可选的 password。更新时未填写密码和 VLAN 会沿用各频段原值。设置 `push=true` 向已绑定 AP 下发。物理槽位由控制器逐台分配，旧版槽位请求仍可使用。
+仅编辑 `split` 的一个频段时发送 `{"name":"Office","edit_band":true,"push":true,"wlans":{"5GHz":{"ssid":"Office-Fast"}}}`。只允许 `ssid` 和可选 `password`，两个名称仍须不同。
 
-### 无线高级设置和产品图
+**槽位模式**。使用 `radio1_wlan1` 至 `radio1_wlan7` 和 `radio2_wlan1` 至 `radio2_wlan7`。每个值是一个 WLAN 对象。实际 AP 容量受固件限制。指定已有槽位时先读取配置，避免把配置槽位和 AP 上实际分配的槽位混用。
 
-`POST /profile_options` 接受局部更新。槽位名来自 `GET /profiles`。同名双频应同时提交一致的安全参数。留空保留同类型密钥，切换认证模式需要新密钥。配置列表不返回密钥，导出文件包含密钥，须妥善保管。
+> 自定义配置用槽位模式保存时，遗漏的 WLAN 会被删除，即使 `replace=false` 也一样。默认合并逻辑可沿用同槽位同安全模式的旧密码，`replace=true` 不保留旧密码。内置 `default` 只能合并编辑已有槽位。要局部更新，请使用 `/profile_options`。
+
+### 高级选项与字段
+
+`POST /profile_options` 的 `options` 只接受 `auto_bind` 和 `wlans`。后者的键须来自 `GET /profiles`。以下示例针对上面新建的独立双频，单独修改 5 GHz。双频合一时，应同时提交两个槽位一致的安全、隔离和限速参数。
 
 ```json
 {
@@ -137,7 +152,7 @@ POST /profiles 允许以 `2.4GHz` 和 `5GHz` 作为 wlans 的键，各自包含 
   "options": {
     "auto_bind": false,
     "wlans": {
-      "radio1_wlan2": {
+      "radio2_wlan2": {
         "isolate": true, "max_clients": 32, "rekey": 3600,
         "bandwidth": "shared", "upstream": 8000, "downstream": 16000
       }
@@ -146,16 +161,165 @@ POST /profiles 允许以 `2.4GHz` 和 `5GHz` 作为 wlans 的键，各自包含 
 }
 ```
 
-`extend_band: true` 将已有单频网络复制到另一频段。可用字段及硬件限制见[无线配置对照](wireless-advanced.md)。自动绑定属于控制器的 AP 分配状态，导入配置文件不会启用自动绑定。
+| WLAN 字段 | 类型与范围 | 说明 |
+| --- | --- | --- |
+| `ssid` | 字符串，非空，最多 32 个 UTF-8 字节 | 创建必填，禁止控制字符 |
+| `description` | 字符串，最多 50 字符 | 默认空串 |
+| `enabled`、`hidden`、`isolate` | 布尔 | 分别默认为 `true`、`false`、`false` |
+| `vlan` | 整数 0–4094 | 0 不打标签 |
+| `security` | `open`、`psk`、`radius`、`sae` | 默认 `psk`。`sae` 表示 WPA2/WPA3 过渡模式，需 `auto` 和 `aes`，受 AP 型号限制 |
+| `auth` / `cipher` | `auto`、`wpa`、`wpa2` / `auto`、`tkip`、`aes` | 槽位默认 `auto` / `aes`。新建双频简写使用 `wpa2` / `aes` |
+| `password` | PSK 通常为 8–63 个 UTF-8 字节，也接受 64 位十六进制字符串。SAE 为 8–63 字节 | 开放网络清空。RADIUS 使用共享密钥。局部更新同安全类型可留空，切换到有密钥的类型时重新提供 |
+| `radius_ip`、`radius_port` | IPv4 字符串、整数 1–65535 | 企业认证须提供服务器地址及非空密钥，默认端口 1812 |
+| `rekey` | 0 或 30–604800 秒 | 0 关闭更新，默认 86400 |
+| `max_clients` | 整数 1–255 | 每 WLAN，默认 100 |
+| `bandwidth` | `off`、`shared`、`individual` | 分别关闭、共享、独享，默认关闭 |
+| `upstream`、`downstream` | 整数，单位 Kbit/s | 开启限速时两项均须是 8 的正整数倍，最大 1048576000。关闭时归零 |
+| `extend_band` | 布尔，仅用于 `profile_options` 内的槽位 | 在另一频段的空槽位复制并启用该 WLAN，内置配置不支持 |
 
-`POST /product_photo` 接受 `{"model":"TL-AP1308GI-PoE"}`，返回 Base64 编码的 PNG 字段 `png`，无法匹配时返回空字符串。只查询内置产品目录。
+详见[高级功能和硬件限制](wireless-advanced.md)及[字段校验实现](../tpac/files/usr/lib/tpac/wifi_profile.py)。
 
-## 仪表盘
+## 分配与下发
 
-`GET /dashboard` 返回 Vantage v1 只读状态卡，鉴权规则同上。`items` 包含在线、离线、待收养 AP 数量，无线客户端总数、2.4 GHz 和 5 GHz 客户端数、已启用配置数和已确认无线配置的 AP 数量。客户端只统计在线 AP，按 MAC 去重，频段未知时仅计入总数。已启用配置包括至少有一个启用 WLAN 的配置。确认数以在线 AP 为分母，表示控制器收到的确认，无法证明实际广播。响应不含地址、设备清单或无线配置。
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| POST | `/profile_members` | 对一份自定义配置增减 AP。`name` 必填，`add` 和 `remove` 默认空数组。返回 `ok, members, results` |
+| POST | `/assign_profiles` | 替换一台 AP 的自定义配置列表。传 `identity` 和完整 `names` 数组。返回 `ok` |
 
-## 接入点别名
+**只给指定 AP 添加 Office** 时优先使用以下请求体。`add` 和 `remove` 不得相交，成员必须已收养。控制器先预检整组变更，重复添加不会重复下发。
 
-`POST /ap_alias` 接受 `{"identity":"02:00:00:00:00:01","alias":"会议室"}`，成功返回 `{"ok":true,"alias":"会议室"}`。仅适用于已收养 AP。名称去除首尾空格后最多 32 个可显示字符。发送空字符串清除别名，缺失字段返回 400。LuCI 使用仅写权限下的 `tpac.ap_alias`。
+```json
+{"name":"Office","add":["02:00:00:00:00:01"],"remove":[]}
+```
 
-`GET /aps` 和 `GET /aps/<identity>` 提供 `alias`。`GET /clients` 的 `ap_alias` 对应客户端所属 AP。`GET /events` 中 `ap_alias` 与 `client_ap_alias` 分别对应事件标识和 `data.ap`，读取时取当前名称。设备标识、型号、客户端名称和摘要接口不变。
+离线 AP 的响应示例
+
+```json
+{"ok":true,"members":["02:00:00:00:00:01"],"results":{"02:00:00:00:00:01":"next_join"}}
+```
+
+- `members` 是变更后的成员，`results` 仅含本次变化。`next_join` 表示下次加入时应用。在线 AP 读取当前下发状态。
+- `assign_profiles` 示例为 `{"identity":"02:00:00:00:00:01","names":["Office","Guest"]}`。`default` 自动包含。**省略 names 或传空数组会请求清空自定义分配**。如有自动绑定，完整列表必须保留这些配置。
+- `POST /profile_options` 发送 `{"name":"Office","options":{"auto_bind":true}}` 会绑定所有当前和未来收养的 AP。关闭自动绑定后保留现有成员，此时才可手动移除。
+- 保存返回的 `push` 在未请求下发时为 `null`，否则为以 AP 标识为键的对象。无成员时为 `{}`。逐项判断是否严格等于 `true`，`false` 或错误文本应单独处理。`true` 仅说明控制器接受了分配。
+
+### 如何确认生效
+
+1. 请求 `/aps/{identity}`，先核对 `connected`、`profiles`、`assigned_slots` 和 `assigned_vlans`。离线设备等到重连后再检查。
+2. 每隔数秒读取 `apply_status`，给轮询设置截止时间。`null` 表示暂无记录，`pending` 为处理中，`confirmed` 表示 AP 已确认，`failed` 或 `timed_out` 时查看 `apply_slots` 及 `/events`。
+3. `apply_slots` 按槽位返回 `ssid`、`op`、`state`、`code`、`message`。例如 `succeeded` 表示已成功，`unchanged` 表示复用，`failed` 为失败，`timeout` 为等待超时，`skipped` 为未执行。状态反映最近一轮下发，避免多次并发覆盖。
+4. `confirmed` 只代表控制面确认。验收时还要用终端检查广播、关联、DHCP 地址和业务连通性。
+
+## VLAN
+
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| POST | `/profile_vlans` | 发送 `{"name":"Office","vlans":{"radio2_wlan2":208}}`。返回 `ok, push`，自动触发成员下发 |
+| POST | `/port_vlans` | 发送 `{"identity":"02:00:00:00:00:01","vlans":[208,0,0,0]}`。返回 HTTP 202 和 `{"ok":true,"status":"pending","transaction":160}`，事务号为示例 |
+
+**无线 VLAN** 使用配置的槽位名。`vlans` 必须是非空对象。同一配置内的同名 SSID 会同步使用相同 VID，同时传入不同 VID 会被拒绝。`GET /aps` 的 `vlan_devices` 来自 `/proc/net/vlan/config`，每项含 `device, vid, parent`，只能证明本机存在该接口。
+
+**网口 VLAN** 按 LAN 1 到 LAN 4 提交完整的四个整数，取值 0–4094。示例会把其余三个口全部设为不打标签。先读 `port_vlans` 并保留未修改项。当前实现只允许 TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831，仍需满足 `port_vlan_supported`、`radio_admin_only`、在线、无线已确认及无在途变更等条件。
+
+轮询 `GET /aps/{identity}` 的 `port_vlan_status`，可能为 `null`、`pending`、`confirmed`、`failed` 或 `timed_out`，并核对 `port_vlans`。配置成功不会自动创建交换机 VLAN、OpenWrt 接口、DHCP 池或防火墙规则。
+
+## 导入与导出
+
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| GET | `/profiles/export` | 导出 `format`、`version` 和 `profiles`，包含**明文无线密码与 RADIUS 共享密钥**。避免记录到日志或提交仓库 |
+| POST | `/profiles/import` | 接收导出对象本身，或以 `{"data":…}` 包装。成功返回 `{"imported":["Office"]}` |
+
+导出格式按配置名、SSID 两层索引。`2.4G` 和 `5G` 是布尔标志，与保存时的频段键不同。至少一个为 `true`。`per_band` 可按启用的标志覆盖字段。下例只展示格式，导入同名配置会覆盖内容并触发下发。
+
+```json
+{
+  "format": "tpac-profiles",
+  "version": 1,
+  "profiles": {
+    "Office": {
+      "Office-5": {
+        "2.4G": false, "5G": true, "security": "psk",
+        "password": "Replace-Example-5", "vlan": 208
+      }
+    }
+  }
+}
+```
+
+自定义配置按名称替换，`default` 合并，未列出的其他配置保留。导入不恢复 AP 绑定关系、自动绑定策略、别名或网口配置。恢复后请另行核对成员。
+
+## DHCP
+
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| GET | `/dhcp/status` | `ok, dhcp_assist, scope, vendor_class, applied, controller_ip, managed, networks`。HTTP 200 仍可能含 `ok:false`，脚本输出异常时可能返回 `raw` |
+| POST | `/dhcp/sync` | 空对象。根据 UCI 同步 TPAC 托管规则。关闭 `dhcp_assist` 后同步会撤回托管项 |
+| POST | `/dhcp/cleanup` | 空对象。清理 TPAC 托管项，不关闭辅助开关，后续同步可能重新添加 |
+
+`scope=network` 默认针对整个所选网络。`scope=tag` 仅匹配厂商标识为 TP-LINK 且请求选项 138 的客户端。`applied` 反映规则已同步，不表示终端已经续租。`managed[]` 含 `section, key, value`，`networks[]` 含 `section, dhcp_option`。写操作返回 `ok, action, returncode, stdout, stderr`。状态脚本超时为 15 秒，写操作为 30 秒。调用方需为脚本执行预留时间。
+
+## 固件
+
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| POST | `/check_ap_update` | 发送 `{"identity":"02:00:00:00:00:01"}`，也可用 `device`。查询厂商资源，发现新版时会下载并检查固件 |
+| POST | `/upgrade_ap` | `device` 或 `identity`，加 `package`。成功返回 `ok, identity, package`。**实验性操作，可能导致 AP 重启或离线** |
+| GET | `/upgrade_status?identity={identity}` | `status` 为 `null` 或含 `phase, percent, error` 的对象。按 AP 查询，省略参数不会列举所有 AP |
+
+先读 `model, hardware, current, latest, update_available`。无新版时 `latest` 可为空。有新版时再检查 `verified, installable, reason, package`，仅在确认目标和兼容性后使用返回的文件名。两个写接口同时提供 `device` 与 `identity` 时优先非空 `device`。
+
+包名限定为默认目录 `/etc/tpac/firmware/` 下的文件名，不接受路径或 `..`。服务端会核验配套元数据、型号、硬件版本与镜像签名。可选的 `identifier` 为偶数长度十六进制字符串，仅适用于已明确掌握厂商标识的情形。不要猜测或自动重试升级。`phase` 可为 `uploading`、`installing`、`done`，`percent` 为上传块确认比例。完成后再次读取 AP 的 `firmware` 和在线状态。
+
+## 错误处理
+
+```json
+{"ok":false,"error":"bad_request","message":"since must be an integer"}
+```
+
+| HTTP | error | 处理方式 |
+| --- | --- | --- |
+| 400 | `bad_json` | 检查 UTF-8、JSON 语法和顶层对象 |
+| 400 | `bad_request` | 检查字段、成员冲突、固件能力和设备忙状态。未发现的 AP 无法收养 |
+| 400 | `bad_image` | 停止升级，核对镜像与硬件版本 |
+| 401 | `unauthorized` | 检查令牌和请求头 |
+| 404 | `not_found` | 检查路径、方法、AP 标识、配置名或固件文件 |
+| 409 | `not_ready`、`refused` | 检查收养、在线状态和操作前提，查看返回原因 |
+| 500 | `internal`、`dhcp_sync_failed` | 检查服务日志或 DHCP 脚本。先回读状态，再决定是否重试 |
+
+客户端按 HTTP 状态与 `error` 判断，`message` 用于排障。已处理的四种方法访问未知路由返回 JSON 404，其他 HTTP 方法可能由底层服务器返回非 JSON 的 501。写请求超时可能已经生效，先读取实际状态。
+
+## LuCI 与自动化
+
+LuCI 通过 [rpcd 插件](../luci-app-tpac/root/usr/libexec/rpcd/tpac) 转发请求。HTTP 路由和 ubus 方法并非逐一对应。以下命令读取本机实际可用的方法和状态。
+
+```sh
+ubus -v list tpac
+ubus call tpac aps '{}'
+ubus call tpac events '{"since":0}'
+```
+
+`profile_save` 对应 `POST /profiles`，`profile_delete` 接收 `name`，`profiles_import` 接收 `data`，`client_name` 对应 `PUT /clients/names`。`ap_alias` 需要写权限。仪表盘只读摘要通过 `vantage.tile.tpac` 提供。请按 [ACL](../luci-app-tpac/root/usr/share/rpcd/acl.d/luci-app-tpac.json) 分配权限。
+
+Home Assistant 或其他客户端可用 `/status`、`/aps`、`/clients` 建立初始快照，再用 `/events` 增量轮询。以下 Python 3 示例只使用标准库。默认在路由器本机运行，若使用本地 SSH 转发，可通过 `TPAC_BASE` 指向转发后的地址。
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+base = os.environ.get("TPAC_BASE", "http://127.0.0.1:8746/ISAPI/TPAC/V1").rstrip("/")
+token = os.environ.get("TPAC_TOKEN")
+
+def get(path):
+    headers = {"X-TPAC-Token": token} if token else {}
+    with urlopen(Request(base + path, headers=headers), timeout=10) as response:
+        data = json.load(response)
+    if data.get("ok") is False:
+        raise RuntimeError(data.get("error", "TPAC request failed"))
+    return data
+
+for ap in get("/aps")["devices"]:
+    label = ap.get("alias") or ap.get("model") or ap["identity"]
+    print(label, ap.get("connected"), ap.get("apply_status"))
+```
