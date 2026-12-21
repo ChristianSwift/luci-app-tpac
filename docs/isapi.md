@@ -152,6 +152,10 @@ JSON
 
 ### 高级选项与字段
 
+`GET /profiles` 返回的每个配置包含 `resume_slots`。停用整组时，将所有当前启用的槽位通过 `options.wlans` 设为 `{"enabled":false}`，其他字段保持不变。控制器在本机保存原先启用的槽位。重新启用时，仅对 `resume_slots` 中的槽位发送 `{"enabled":true}`。已启用的配置返回空列表。全停用且列表为空时，请用户选择网络，对 `needs_password=true` 的 WLAN 同时提供密码。恢复选择保存在本机，不随 V1 导出文件传递。
+
+新安装的 `default` 仅含 `radio1_wlan1`、`radio2_wlan2`。旧版 `radio1_wlan2` 上未改动的访客模板迁移至 `guest`。已定制的旧网络仍可原位编辑，请按实际返回的槽位操作。
+
 `POST /profile_options` 的 `options` 只接受 `auto_bind` 和 `wlans`。后者的键须来自 `GET /profiles`。以下示例针对上面新建的独立双频，单独修改 5 GHz。双频合一时，应同时提交两个槽位一致的安全、隔离和限速参数。
 
 ```json

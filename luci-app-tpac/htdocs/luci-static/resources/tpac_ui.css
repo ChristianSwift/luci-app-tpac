@@ -277,3 +277,24 @@ html[data-darkmode="true"] .tpac .tp-photo {
 }
 
 .tpac .tp-log-filters { scroll-margin-top:90px; }
+
+.tpac .tp-profile button.tp-power {
+	display:inline-flex; align-items:center; justify-content:center; flex:none;
+	padding:5px 2px; min-width:44px; min-height:34px; height:auto; margin:0;
+	border:0; border-radius:18px; background:transparent; box-shadow:none; cursor:pointer;
+}
+.tpac .tp-power .tp-track {
+	display:flex; align-items:center; width:38px; height:22px; padding:3px;
+	border-radius:20px; background:var(--secondary); transition:background .16s;
+}
+.tpac .tp-power .tp-track::before {
+	content:''; width:16px; height:16px; border-radius:50%; background:#fff;
+	box-shadow:0 1px 3px #0003; transition:transform .16s;
+}
+.tpac .tp-power[aria-checked=true] .tp-track { background:var(--accent,#087e67); }
+.tpac .tp-power[aria-checked=true] .tp-track::before { transform:translateX(16px); background:var(--accent-ink,#fff); }
+.tpac .tp-power:focus-visible { outline:2px solid var(--accent-text,#087e67); outline-offset:2px; }
+.tpac .tp-power:disabled { opacity:.55; cursor:wait; }
+@media (prefers-reduced-motion: reduce) {
+	.tpac .tp-power .tp-track, .tpac .tp-power .tp-track::before { transition:none; }
+}

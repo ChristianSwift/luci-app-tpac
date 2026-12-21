@@ -792,7 +792,7 @@ class Controller:
     @staticmethod
     def _slot_order(name: str) -> list[str]:
         if name == wp.DEFAULT_PROFILE:
-            return list(wp.DEFAULT_SLOTS)
+            return list(wp.LEGACY_DEFAULT_SLOTS)
         return [slot.name for slot in wp.SLOTS]
 
     def check_new_profile(self, name: str, networks: dict[str, wp.WifiNetwork]) -> None:
@@ -867,6 +867,7 @@ class Controller:
                     except TypeError as error:
                         raise ValueError(f"profile {name!r} network {ssid!r}: {error}") from error
             incoming[name] = networks
+        wp.migrate_guest(incoming)
         for identity in self._adopted:
             names = self._device_profile.get(identity, [])
             self._apply(identity, names, self._device_country.get(identity),
@@ -874,7 +875,7 @@ class Controller:
         written = []
         for name, networks in incoming.items():
             if name == wp.DEFAULT_PROFILE:
-                self.profiles.merge(name, networks)
+                self.profiles.merge(name, networks, legacy_import=True)
             else:
                 self.profiles.save(name, networks)
             written.append(name)

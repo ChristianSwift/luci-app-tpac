@@ -85,6 +85,27 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
         ['default', 'Office', 'Lab', 'guest']);
     assert.deepEqual(profiles.map(p => p.name), ['Office', 'Lab', 'default', 'guest']);
     fields.length = 0;
+    // A partial configuration resumes only the previously active WLAN.
+    const power = new Function('rpc', 'E', '_', 'cards', 'tr', 'confirm',
+        profileSource.slice(0,profileSource.indexOf('return view.extend')) + '\nreturn profileSwitch;')(
+            rpc, E, x => x, cards, tr, () => false);
+    const mixed = {name:'Mixed', wlans:{low:{enabled:true}, high:{enabled:false}}};
+    let refreshed = 0;
+    calls.length = 0;
+    const off = power(mixed, () => refreshed++);
+    assert.equal(off['aria-checked'], 'true');
+    await Promise.all([off.click(), off.click()]);
+    assert.deepEqual(calls, [['profile_options','Mixed',{wlans:{low:{enabled:false}}}]]);
+    mixed.wlans.low.enabled = false;
+    mixed.resume_slots = ['low'];
+    const on = power(mixed, () => refreshed++);
+    assert.equal(on['aria-checked'], 'false');
+    await on.click();
+    assert.deepEqual(calls[1], ['profile_options','Mixed',{wlans:{low:{enabled:true}}}]);
+    mixed.wlans.low.security = 'open';
+    await power(mixed, () => refreshed++).click();
+    assert.equal(calls.length, 2);
+    assert.equal(refreshed, 2);
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
         read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
     clientView.render({clients: [

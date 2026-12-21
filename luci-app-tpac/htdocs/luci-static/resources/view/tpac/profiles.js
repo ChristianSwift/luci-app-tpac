@@ -6,6 +6,7 @@
 'require tpac_ui as cards';
 'require tpac_advanced as advanced';
 
+var callOptions = rpc.declare({ object: 'tpac', method: 'profile_options', params: ['name', 'options'], expect: {} });
 var callVlans = rpc.declare({ object: 'tpac', method: 'profile_vlans', params: ['name', 'vlans'], expect: {} });
 var callProfiles = rpc.declare({ object: 'tpac', method: 'profiles', expect: { } });
 var callProfileSave = rpc.declare({
@@ -33,6 +34,84 @@ function ensureOk(res, fallback) {
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, document.createTextNode(err.message || String(err))), 5000);
+}
+
+function profileSwitch(p, refresh) {
+	var box = cards.box, wlans = p.wlans || {}, keys = Object.keys(wlans);
+	var active = keys.filter(function (k) { return wlans[k].enabled; });
+	var on = active.length > 0, targets = on ? active : (p.resume_slots || []);
+	var label = (on ? _('Disable %s') : _('Enable %s')).format(tr.profile(p));
+	var button = E('button', {
+		'class':'tp-power', type:'button', role:'switch', 'aria-checked':String(on),
+		'aria-label':label, title:label, click:function () {
+			if (!targets.length) return setup();
+			return submit(targets);
+		}
+	}, [E('span', {'class':'tp-track', 'aria-hidden':'true'})]);
+	button.disabled = !keys.length;
+
+	function submit(slots, password, modal) {
+		if (button.disabled || !slots.length) return;
+		if (!on && slots.some(function (k) { return wlans[k].security === 'open'; }) &&
+			!confirm(_('Allow connections without a password?'))) return;
+		var changes = {};
+		slots.forEach(function (k) {
+			changes[k] = {enabled: !on};
+			if (!on && wlans[k].needs_password) changes[k].password = password;
+		});
+		button.disabled = true;
+		button.setAttribute('aria-busy', 'true');
+		if (modal) modal.save.disabled = modal.cancel.disabled = true;
+		return callOptions(p.name, {wlans:changes}).then(function (res) {
+			ensureOk(res, _('Save failed'));
+			button.setAttribute('aria-checked', String(!on));
+			if (modal) ui.hideModal();
+			return refresh();
+		}).catch(function (err) {
+			if (modal) {
+				modal.error.textContent = err.message;
+				modal.save.disabled = modal.cancel.disabled = false;
+			} else notifyError(err);
+		}).finally(function () {
+			button.disabled = false;
+			button.setAttribute('aria-busy', 'false');
+		});
+	}
+
+	function setup() {
+		var modal = {error:E('div', {'class':'tp-problem', role:'alert'})};
+		var password = E('input', {type:'password', autocomplete:'new-password', maxlength:64, placeholder:_('8–63 bytes')});
+		var field = E('label', {'class':'tp-stack'}, [_('Wi-Fi password'), password]);
+		var checks = keys.map(function () {
+			var check = E('input', {type:'checkbox', change:sync});
+			check.checked = keys.length === 1;
+			return check;
+		});
+		function selected() { return keys.filter(function (_, i) { return checks[i].checked; }); }
+		function sync() {
+			var slots = selected();
+			field.hidden = !slots.some(function (k) { return wlans[k].needs_password; });
+			modal.save.disabled = !slots.length || (!field.hidden && !password.value);
+			modal.error.textContent = '';
+		}
+		password.addEventListener('input', sync);
+		modal.cancel = E('button', {'class':'btn', type:'button', click:ui.hideModal}, _('Cancel'));
+		modal.save = E('button', {'class':'btn cbi-button-positive', type:'button', click:function () {
+			return submit(selected(), password.value, modal);
+		}}, _('Save and apply'));
+		sync();
+		ui.showModal(label, [box('stack tp-editor tp-options tpac', [
+			box('choices', keys.map(function (k, i) {
+				var w = wlans[k];
+				return E('label', {'class':'tp-choice tp-row'}, [
+					checks[i], box('stack', [E('span', {}, [w.ssid]), box('muted', [w.band.replace(/\s*GHz$/, ' GHz')])]),
+					box('row', [w.vlan ? cards.badge('VLAN ' + w.vlan, 'blue') : '',
+						w.security === 'open' ? cards.badge(_('Open network'), 'warn') : ''])
+				]);
+			})), field, modal.error, box('row tp-modal-actions', [modal.cancel, modal.save])
+		])]);
+	}
+	return button;
 }
 
 function vlanButton(viewSelf, profile, devices) {
@@ -267,7 +346,8 @@ return view.extend({
 		var ordered = profiles.slice().sort(function (a, b) {
 			return Number(!!b.builtin) - Number(!!a.builtin);
 		});
-		var rows = ordered.map(function (p) {
+		var root;
+		var rows = ordered.map(function (p, index) {
 			var wlans = p.wlans || {}, actions = [];
 			var assignment = box('row');
 			function updateCount() {
@@ -279,7 +359,11 @@ return view.extend({
 				counts.push(updateCount);
 				updateCount();
 			}
-			var unified = p.dual_mode === 'unified';
+			var networks = Object.values(wlans);
+			var anyOn = networks.some(function (w) { return w.enabled; });
+			var unified = p.dual_mode === 'unified' || (!anyOn && networks.length === 2 &&
+				networks[0].band !== networks[1].band && networks[0].ssid === networks[1].ssid &&
+				networks[0].vlan === networks[1].vlan && networks[0].hidden === networks[1].hidden);
 			var ssids = Object.keys(wlans).slice(0, unified ? 1 : undefined).map(function (slot) {
 				var w = wlans[slot];
 				var five = w.band && w.band.indexOf('5') === 0;
@@ -290,7 +374,7 @@ return view.extend({
 						E('span', {}, [w.ssid || slot])
 					]),
 					box('row', [w.vlan ? cards.badge('VLAN ' + w.vlan, 'blue') : '', w.hidden ? cards.badge(_('Hidden')) : '',
-						w.enabled === false ? cards.badge(_('Disabled')) : '',
+						anyOn && w.enabled === false ? cards.badge(_('Disabled')) : '',
 						p.dual_mode === 'split' ? bandButton(viewSelf, p, w, five ? _('Edit 5 GHz') : _('Edit 2.4 GHz')) : ''])
 				]);
 			});
@@ -324,9 +408,20 @@ return view.extend({
 					})
 				}, _('Manage APs')));
 			}
+			var toggle = profileSwitch(p, function () {
+				return viewSelf.load().then(function (next) {
+					ensureOk(next[0], _('Unreachable'));
+					ensureOk(next[1], _('Unreachable'));
+					var fresh = viewSelf.render(next);
+					root.replaceWith(fresh);
+					var current = fresh.querySelectorAll('.tp-power')[index];
+					if (current) current.focus({preventScroll:true});
+				}).catch(function () { location.reload(); });
+			});
 			return box('card tp-profile', [
-				cards.heading(tr.profile(p), p.builtin || p.auto_bind ? cards.badge(_('All APs')) :
-					assignment),
+				cards.heading(tr.profile(p), box('row', [
+					p.builtin || p.auto_bind ? cards.badge(_('All APs')) : assignment, toggle
+				])),
 				box('stack', ssids),
 				box('row tp-foot', actions)
 			]);
@@ -334,7 +429,7 @@ return view.extend({
 
 		var importArea = E('textarea', { 'style': 'width:100%;min-height:8em', 'placeholder': _('TPAC profiles (JSON)') });
 
-		return cards.root('profiles', [
+		root = cards.root('profiles', [
 			box('row tp-between', [box('title', [_('Wi-Fi profiles')]),
 				E('button', { 'class': 'btn cbi-button cbi-button-action',
 					'click': function () { editProfile(viewSelf, profiles, null); }
@@ -369,6 +464,7 @@ return view.extend({
 				importArea
 			])
 		]);
+		return root;
 	},
 
 	handleSaveApply: null,

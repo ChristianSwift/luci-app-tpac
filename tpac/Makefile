@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=tpac
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=32
+PKG_RELEASE:=33
 
 PKG_MAINTAINER:=OpenWrt TPAC contributors
 PKG_LICENSE:=GPL-3.0-only

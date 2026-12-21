@@ -404,8 +404,23 @@ def seed_networks() -> dict[str, WifiNetwork]:
 
 
 DEFAULT_PROFILE = "default"
-DEFAULT_SLOTS = {"radio1_wlan1": 0, "radio1_wlan2": 4084, "radio2_wlan2": 0}
-SEEDED_PROFILES = {"iot": "radio1_wlan3", "guest": "radio2_wlan1"}
+DEFAULT_SLOTS = ("radio1_wlan1", "radio2_wlan2")
+GUEST_LOW = "radio1_wlan2"
+LEGACY_DEFAULT_SLOTS = (DEFAULT_SLOTS[0], GUEST_LOW, DEFAULT_SLOTS[1])
+SEEDED_PROFILES = {"iot": ("radio1_wlan3",), "guest": (GUEST_LOW, "radio2_wlan1")}
+
+
+def migrate_guest(profiles):
+    """Move the untouched, disabled factory example only. Never recreate a deleted profile."""
+    default = profiles.get(DEFAULT_PROFILE, {})
+    old = default.get(GUEST_LOW)
+    # Description is excluded from WifiNetwork.__eq__ but is still a user edit.
+    if old is None or vars(old) != vars(seed_networks()[GUEST_LOW]):
+        return
+    guest = profiles.get("guest")
+    if guest is not None and not any(k.startswith("radio1_") for k in guest):
+        profiles["guest"] = {GUEST_LOW: old, **guest}
+    del default[GUEST_LOW]
 
 
 class ProfileStore:
@@ -414,6 +429,7 @@ class ProfileStore:
         self._path = path
         self._lock = RLock()  # capacity validation reads sibling profiles
         self._profiles: dict[str, dict[str, WifiNetwork]] = {}
+        self._paused: dict[str, list[str]] = {}
         first_run = not path.exists()
         self._load()
         self._ensure_builtin(first_run)
@@ -438,21 +454,34 @@ class ProfileStore:
                 slot_name: network_from_json(fields) for slot_name, fields in slots.items()
             }
 
+        paused = raw.get("paused") if "profiles" in raw else None
+        if isinstance(paused, dict):
+            for name, keys in paused.items():
+                slots = self._profiles.get(name, {})
+                if (isinstance(keys, list) and keys and all(isinstance(k, str) and k in slots for k in keys)
+                        and not any(n.enabled for n in slots.values())):
+                    self._paused[name] = list(dict.fromkeys(keys))
+
     def _ensure_builtin(self, first_run: bool) -> None:
         seeds = seed_networks()
+        migrate_guest(self._profiles)
         existing = self._profiles.get(DEFAULT_PROFILE, {})
-        default: dict[str, WifiNetwork] = {}
-        for slot, vlan in DEFAULT_SLOTS.items():
-            network = existing.get(slot) or seeds.get(slot)
-            if network is None:
-                network = WifiNetwork(ssid="TPAC", vlan=vlan, enabled=False)
-            default[slot] = network
-        self._profiles[DEFAULT_PROFILE] = default
-        # Optional examples are user-owned after first launch.
+        self._profiles[DEFAULT_PROFILE] = {
+            k: existing.get(k, seeds[k]) for k in LEGACY_DEFAULT_SLOTS if k in DEFAULT_SLOTS or k in existing
+        }
         if first_run:
-            for name, slot in SEEDED_PROFILES.items():
-                self._profiles[name] = {slot: seeds[slot]}
+            for name, keys in SEEDED_PROFILES.items():
+                self._profiles[name] = {k: seeds[k] for k in keys}
         self._save()
+
+    def _resume_slots(self, name, slots):
+        if any(n.enabled for n in slots.values()):
+            return []
+        keys = self._paused.get(name, list(slots) if len(slots) == 1 else [])
+        if any(k not in slots or (slots[k].security in ("psk", "sae")
+                                  and len(slots[k].password.encode()) < 8) for k in keys):
+            return []
+        return list(keys)
 
     def _save(self) -> None:
         raw = {
@@ -461,6 +490,8 @@ class ProfileStore:
                 for name, slots in self._profiles.items()
             },
         }
+        if self._paused:
+            raw["paused"] = self._paused
         atomic_write_json(self._path, raw)
 
     def list(self) -> list[dict]:
@@ -469,6 +500,7 @@ class ProfileStore:
                 {
                     "name": name,
                     "builtin": name == DEFAULT_PROFILE,
+                    "resume_slots": self._resume_slots(name, slots),
                     "dual_mode": dual_mode(slots) if name != DEFAULT_PROFILE else None,
                     "wlans": {
                         slot_name: {
@@ -483,6 +515,7 @@ class ProfileStore:
                             "cipher": n.cipher,
                             "hidden": n.hidden,
                             "enabled": n.enabled,
+                            "needs_password": n.security in ("psk", "sae") and len(n.password.encode()) < 8,
                             "band": SLOT_BY_NAME[slot_name].band if slot_name in SLOT_BY_NAME else None,
                         }
                         for slot_name, n in slots.items()
@@ -507,6 +540,7 @@ class ProfileStore:
         with self._lock:
             if validate:
                 validate(dict(networks))
+            self._paused.pop(name, None)
             self._profiles[name] = dict(networks)
             self._save()
 
@@ -530,21 +564,30 @@ class ProfileStore:
             self._profiles[name] = {**current, slot: updated}
             self._save()
 
-    def merge(self, name: str, networks: dict[str, WifiNetwork], *, validate=None) -> None:
+    def merge(self, name: str, networks: dict[str, WifiNetwork], *, validate=None, legacy_import=False) -> None:
         if not name or not all(slot in SLOT_BY_NAME for slot in networks):
             raise ValueError("invalid profile name or slot")
         with self._lock:
             existing = self._profiles.get(name, {})
             merged = dict(networks)
             if name == DEFAULT_PROFILE:
-                if not set(merged) <= set(DEFAULT_SLOTS):
-                    raise ValueError("the default profile has only its three built-in networks")
+                allowed = LEGACY_DEFAULT_SLOTS if legacy_import or GUEST_LOW in existing else DEFAULT_SLOTS
+                if not set(merged) <= set(allowed):
+                    raise ValueError("Only existing networks in the default profile can be edited")
                 merged = {**{k: replace(v) for k, v in existing.items()}, **merged}
             for slot, network in merged.items():
                 if not network.password and slot in existing and network.security == existing[slot].security != "open":
                     network.password = existing[slot].password
             if validate:
                 validate(merged)
+            # Store the previous active subset in the same atomic file as the WLANs.
+            # A replacement or change of identity must not inherit a stale selection.
+            if (any(n.enabled for n in merged.values()) or merged.keys() != existing.keys()
+                    or any((n.ssid, n.security) != (existing[k].ssid, existing[k].security)
+                           for k, n in merged.items())):
+                self._paused.pop(name, None)
+            elif active := [k for k, n in existing.items() if n.enabled]:
+                self._paused[name] = active
             self._profiles[name] = merged
             self._save()
 
@@ -555,6 +598,7 @@ class ProfileStore:
             networks = self._profiles.get(name)
             if networks is None:
                 return False
+            self._paused.pop(new_name, None)
             self._profiles[new_name] = dict(networks)
             self._save()
             return True
@@ -565,6 +609,7 @@ class ProfileStore:
         with self._lock:
             if name not in self._profiles:
                 return False
+            self._paused.pop(name, None)
             del self._profiles[name]
             self._save()
             return True

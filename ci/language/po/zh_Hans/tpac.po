@@ -1638,3 +1638,9 @@ msgstr "历史条数须为 1 至 500，不能同时传入 since"
 
 msgid "Controller time"
 msgstr "控制器时间"
+
+msgid "Disable %s"
+msgstr "停用 %s"
+
+msgid "Only existing networks in the default profile can be edited"
+msgstr "只能编辑默认配置中已有的无线网络"

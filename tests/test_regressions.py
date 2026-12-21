@@ -517,6 +517,72 @@ class MembershipTests(unittest.TestCase):
     def post(self, **data):
         return self.app.handle("POST", "/ISAPI/TPAC/V1/profile_members", json.dumps(data).encode(), {})[1]
 
+    def test_guest_template_migration(self):
+        path = self.path / "migrate.json"
+        seeds = wp.seed_networks()
+        def old(**edits):
+            profiles = {"default": {k: vars(seeds[k]).copy() for k in wp.LEGACY_DEFAULT_SLOTS},
+                        "guest": {"radio2_wlan1": vars(seeds["radio2_wlan1"])}}
+            profiles["default"][wp.GUEST_LOW].update(edits)
+            path.write_text(json.dumps({"profiles": profiles}))
+            return wp.ProfileStore(path)
+
+        for store in [wp.ProfileStore(path), old(), wp.ProfileStore(path)]:
+            self.assertEqual(set(store.get("default")), set(wp.DEFAULT_SLOTS))
+            self.assertEqual(set(store.get("guest")), {wp.GUEST_LOW, "radio2_wlan1"})
+            self.assertEqual(store.get("guest")[wp.GUEST_LOW].vlan, 4084)
+            self.assertFalse(store.get("guest")[wp.GUEST_LOW].enabled)
+        for change in (dict(description="Edited"), dict(password="existing-key"), dict(ssid="Custom"),
+                       dict(vlan=208), dict(enabled=True)):
+            with self.subTest(change=change):
+                store = old(**change)
+                self.assertNotIn(wp.GUEST_LOW, store.get("guest"))
+                self.assertIn(wp.GUEST_LOW, wp.ProfileStore(path).get("default"))
+        self.assertTrue(old().delete("guest"))
+        self.assertIsNone(wp.ProfileStore(path).get("guest"))
+
+    def test_import_legacy_default(self):
+        data = self.c.export_profiles()
+        low = data["profiles"]["guest"].pop("TPAC_Guest_2.4G")
+        data["profiles"]["default"]["TPAC_Guest_2.4G"] = low
+        self.c.import_profiles(data)
+        self.assertNotIn(wp.GUEST_LOW, self.c.profiles.get("default"))
+        self.assertEqual(self.c.profiles.get("guest")[wp.GUEST_LOW].vlan, 4084)
+        low["description"] = "Custom"
+        self.c.import_profiles(data)
+        self.assertEqual(self.c.profiles.get("default")[wp.GUEST_LOW].description, "Custom")
+        self.assertIn("TPAC_Guest_2.4G", self.c.export_profiles()["profiles"]["default"])
+
+    def test_switch_retains_only_active_subset_across_restart(self):
+        a, b = wp.DEFAULT_SLOTS
+        self.c.profiles.save("Mixed", {a: wp.WifiNetwork("Main", "testpass", vlan=208),
+                                      b: wp.WifiNetwork("Off", "otherpass", enabled=False)})
+        self.post(name="Mixed", add=["a"])
+        self.c.profile_options("Mixed", {"wlans": {a: {"enabled": False}}})
+        self.assertFalse(self.c._networks_for_identity("a"))
+        c = make_controller(self.path)
+        profile = next(p for p in c.profile_list() if p["name"] == "Mixed")
+        self.assertEqual(profile["resume_slots"], [a])
+        self.assertNotIn("password", profile["wlans"][a])
+        c.profile_options("Mixed", {"wlans": {k: {"enabled": True} for k in profile["resume_slots"]}})
+        self.assertEqual(c._members("Mixed"), ["a"])
+        self.assertEqual(c.profiles.get("Mixed")[a], wp.WifiNetwork("Main", "testpass", vlan=208))
+        self.assertFalse(c.profiles.get("Mixed")[b].enabled)
+
+    def test_switch_password_and_dual_band(self):
+        profiles = {p["name"]: p for p in self.c.profile_list()}
+        self.assertEqual(profiles["default"]["resume_slots"], [])
+        self.assertTrue(all(w["needs_password"] for w in profiles["default"]["wlans"].values()))
+        with self.assertRaises(ValueError):
+            self.c.profile_options("default", {"wlans":{"radio1_wlan1":{"enabled":True}}})
+        self.c.save_bands("Both", {band:dict(ssid="Lab",password="testpass") for band in wp.BANDS})
+        for value in (False, True):
+            self.c.profile_options("Both", {"wlans": {k: {"enabled":value} for k in wp.DEFAULT_SLOTS}})
+            item = next(p for p in self.c.profile_list() if p["name"] == "Both")
+            self.assertEqual(set(item["resume_slots"]), set() if value else set(wp.DEFAULT_SLOTS))
+            self.assertEqual(item["dual_mode"], "unified" if value else None)
+        self.assertFalse(any(w.enabled for w in self.c.profiles.get("guest").values()))
+
     def test_deleted_examples_stay_deleted_on_restart(self):
         path = self.path / "profile-test.json"
         store = wp.ProfileStore(path)
@@ -791,9 +857,9 @@ class VlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.c.set_profile_vlans("Lab", bad)
         self.c.set_profile_vlans("Lab", {a: 3208})
-        self.c.set_profile_vlans("default", {"radio1_wlan2": 77})
+        self.c.set_profile_vlans("default", {"radio1_wlan1": 77})
         ctrl = make_controller(self.path)
-        self.assertEqual(ctrl.profiles.get("default")["radio1_wlan2"].vlan, 77)
+        self.assertEqual(ctrl.profiles.get("default")["radio1_wlan1"].vlan, 77)
         for k in (a, b):
             wlan = ctrl.profiles.get("Lab")[k]
             self.assertEqual(wlan.password, "passwordtest")
