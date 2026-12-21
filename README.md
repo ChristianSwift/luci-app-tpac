@@ -32,7 +32,8 @@ luci-app-tpac/          # 本地 feed / git root
 ├── README.md
 ├── docs/isapi.md
 ├── tpac/               # 守护进程包
-└── luci-app-tpac/      # LuCI 包
+├── luci-app-tpac/      # LuCI 包
+└── luci-app-tpac-dashboard/  # 可选的无线拓扑和仪表盘图表
 ```
 
 ## 依赖
@@ -106,21 +107,29 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 非 loopback 绑定（例如 `0.0.0.0`）时必须配置 `tpac.main.isapi_token`，否则 `tpacd` 拒绝启动。
 
-## Vantage 仪表盘
+## 无线拓扑和 Vantage 仪表盘
 
-安装可选的 `luci-app-vantage` 后，进入 **仪表盘 → 自定义 → 无线控制器**。已在 Vantage 1.4.1 测试。卡片每 10 秒刷新在线、离线和待收养 AP 数量，无线客户端总数及双频分布，已启用配置和已确认无线配置的 AP 数量。条形图表示各项占比。确认超时、配置拒绝和离线会在卡片中提示。点击“概览”进入 TPAC。卡片只读取汇总数据，无需修改 Vantage，也不依赖外部服务。
+安装 `luci-app-tpac-dashboard` 后，进入 **服务 → TPAC → 无线拓扑**。独立页面不依赖特定主题。使用 Vantage 1.4.1 时，在 **仪表盘 → 自定义 → 无线控制器** 中启用卡片。新安装后若原标签页只显示摘要，请在新标签页打开 LuCI，让它重新扫描预加载模块。
+
+- 拓扑按控制器、AP、频段展示。连线动画表示管理连接和频段分配状态，不代表实际流量或无线信号强度。点击「管理」定位对应 AP。无法取得产品图时使用本地图形。
+- 频段环形图和信号条形图统计在线 AP 的客户端，按 MAC 去重。点击负载行或选择 AP 可筛选这两张图。没有上报的值单列，离线 AP 不计入客户端。
+- 信号质量按 RSSI 分为优秀（≥ −55 dBm）、良好（−67 至 −56）、一般（−75 至 −68）和弱（< −75）。这是界面分档，实际吞吐量还受信道和终端影响。
+- AP 负载按连接数降序排列，条长相对于当前客户端最多的 AP，颜色表示频段。它不测量 CPU 占用或信道利用率。
+
+图表每 10 秒刷新一次。Vantage 内可切回原生八项摘要。图表使用现有 TPAC 读取权限，不修改主题文件，不扩展摘要 ACL。没有设备读取权限或插件接口不可用时保留原生卡片。卸载可选包并重新打开 LuCI 即可恢复。
 
 ## 测试和发布
 
 GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并编译随仓库固定的中文包源码。两个平台均可独立构建。更新中文包后，在主仓库根目录执行 `sh ci/sync-language.sh ../luci-i18n-tpac-zh-cn`，核对 `ci/language` 的差异后一起提交。
 
-`artifacts/` 下包含 OpenWrt 24.10 的三个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
+`artifacts/` 下包含 OpenWrt 24.10 的四个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
 
 解压完整包后，在路由器上进入 IPK 所在目录执行以下命令。
 
 ```sh
 opkg update
 opkg install ./tpac_*.ipk ./luci-app-tpac_*.ipk ./luci-i18n-tpac-zh-cn_*.ipk
+opkg install ./luci-app-tpac-dashboard_*.ipk  # 可选
 ```
 
 从早期手工测试包升级时，若旧进程仍在运行，执行一次 `/etc/init.d/tpac restart`。AP 会短暂重新连接控制器。

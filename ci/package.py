@@ -34,6 +34,12 @@ def archive(entries):
     buf = io.BytesIO()
     with gzip.GzipFile(fileobj=buf, mode='wb', mtime=0, compresslevel=9) as stream:
         with tarfile.open(fileobj=stream, mode='w', format=tarfile.GNU_FORMAT) as tar:
+            # opkg needs explicit directories on a clean installation.
+            parents = {d.as_posix() for key in entries for d in Path(key).parents if d != Path('.')}
+            for directory in sorted(parents):
+                info = tarfile.TarInfo('./' + directory + '/')
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
             for path, (raw, mode) in sorted(entries.items()):
                 info = tarfile.TarInfo('./' + path)
                 info.size, info.mode = len(raw), mode
@@ -80,7 +86,7 @@ def verify(path):
             name = control.splitlines()[0].split()[1]
             assert 'Architecture: all' in control and 'Depends:' in control
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
-            assert all(i.isfile() and i.name.startswith('./') and '..' not in i.name for i in data)
+            assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
             if name == 'tpac':
                 assert data.getmember('./etc/config/tpac').mode == 0o600
                 assert data.getmember('./usr/sbin/tpacd').mode == 0o755
@@ -88,6 +94,12 @@ def verify(path):
             elif name == 'luci-app-tpac':
                 assert data.getmember('./usr/libexec/rpcd/vantage.tile.tpac').mode == 0o755
                 data.getmember('./www/luci-static/resources/tpac_advanced.js')
+            elif name == 'luci-app-tpac-dashboard':
+                assert data.getmember('./www/luci-static/resources/preload').isdir()
+                for name_js in ('tpac_stats', 'tpac_charts', 'view/tpac/topology', 'preload/tpacdash'):
+                    data.getmember('./www/luci-static/resources/' + name_js + '.js')
+                data.getmember('./www/luci-static/resources/tpac_charts.css')
+                data.getmember('./usr/share/luci/menu.d/luci-app-tpac-dashboard.json')
             else:
                 data.getmember('./usr/lib/lua/luci/i18n/tpac.zh-cn.lmo')
     return name
@@ -96,8 +108,10 @@ def verify(path):
 package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
+package('luci-app-tpac-dashboard', 'luci-app-tpac',
+        [('luci-app-tpac-dashboard/root', ''), ('luci-app-tpac-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
-assert len(packages) == 3 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-i18n-tpac-zh-cn'}
+assert len(packages) == 4 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-app-tpac-dashboard', 'luci-i18n-tpac-zh-cn'}
 bundle = OUT/f'TPAC-{VERSION}-zh-cn.zip'
 with zipfile.ZipFile(bundle, 'w') as z:
     for path in packages:

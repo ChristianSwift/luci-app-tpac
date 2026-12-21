@@ -1,0 +1,16 @@
+#
+# Copyright (C) 2026 OpenWrt TPAC packaging
+# Derived from janlay/tpac (GPL-3.0)
+#
+include $(TOPDIR)/rules.mk
+
+LUCI_TITLE:=TPAC wireless topology and Vantage charts
+LUCI_DEPENDS:=+luci-app-tpac
+LUCI_PKGARCH:=all
+
+PKG_LICENSE:=GPL-3.0-only
+PKG_MAINTAINER:=OpenWrt TPAC contributors
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature

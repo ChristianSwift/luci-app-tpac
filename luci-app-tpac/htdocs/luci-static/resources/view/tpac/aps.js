@@ -94,7 +94,7 @@ return view.extend({
 			var pkgInput = E('input', { 'type': 'text', 'placeholder': _('firmware zip name') });
 			var updateBox = E('pre', { 'style': 'white-space:pre-wrap' }, '');
 
-			blocks.push(cards.device(dev, [], [
+			var deviceCard = cards.device(dev, [], [
 				portPanel(viewSelf, dev, data.vlan_devices),
 				E('details', { 'class': 'tp-foot' }, [
 					E('summary', {}, [_('Maintenance')]),
@@ -185,7 +185,16 @@ return view.extend({
 					]),
 					updateBox
 				])
-			]));
+			]);
+			deviceCard.id = 'ap-' + encodeURIComponent(id);
+			deviceCard.style.scrollMarginTop = '6rem';
+			blocks.push(deviceCard);
+			if (location.hash === '#' + deviceCard.id)
+				requestAnimationFrame(function () {
+					deviceCard.tabIndex = -1;
+					deviceCard.focus({preventScroll:true});
+					deviceCard.scrollIntoView({block:'start'});
+				});
 		});
 
 		if (blocks.length === 1)

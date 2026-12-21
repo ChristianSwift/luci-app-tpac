@@ -39,7 +39,7 @@ for asset in sorted(Path('artifacts').iterdir()):
     upload(path, 'PUT', asset.read_bytes(), 'application/octet-stream')
     links.append(dict(name=asset.name, url=base + path, link_type='package'))
 
-body = dict(name=title, tag_name=tag, description='OpenWrt 24.10 · TPAC 控制器、LuCI 插件和简体中文语言包。支持 Vantage 状态卡、双频及 VLAN 管理。请下载 ZIP 完整包并使用 SHA256SUMS 校验。', assets=dict(links=links))
+body = dict(name=title, tag_name=tag, description='OpenWrt 24.10 · TPAC 控制器、LuCI 插件、无线拓扑扩展和简体中文语言包。支持 Vantage 状态卡、双频及 VLAN 管理。请下载 ZIP 完整包并使用 SHA256SUMS 校验。', assets=dict(links=links))
 try:
     upload('/releases', 'POST', json.dumps(body).encode(), 'application/json')
 except HTTPError as error:

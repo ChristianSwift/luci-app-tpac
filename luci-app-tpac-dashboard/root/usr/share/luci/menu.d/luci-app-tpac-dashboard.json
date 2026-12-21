@@ -1,0 +1,8 @@
+{
+  "admin/services/tpac/topology": {
+    "title": "Wireless topology",
+    "order": 15,
+    "action": { "type": "view", "path": "tpac/topology" },
+    "depends": { "acl": ["luci-app-tpac"] }
+  }
+}

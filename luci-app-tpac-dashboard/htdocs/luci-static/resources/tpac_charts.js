@@ -1,0 +1,255 @@
+'use strict';
+'require baseclass';
+'require rpc';
+'require poll';
+'require dom';
+'require tpac_ui as cards';
+'require tpac_stats as stats';
+
+var query = rpc.declare({object:'tpac', method:'aps', expect:{}});
+var air = ['2.4 GHz','5 GHz',_('Unreported')];
+var grades = [_('Excellent'), _('Good'), _('Fair'), _('Weak'), _('Unreported')];
+var ranges = ['≥ −55', '−67 … −56', '−75 … −68', '< −75', '—'];
+var colors = ['low','high','unknown'];
+function el(cls, children, tag, attrs) {
+	return E(tag || 'div', Object.assign({'class':'td-' + cls}, attrs || {}), children);
+}
+function text(cls, value) { return el(cls, [String(value)], 'span'); }
+function btn(cls, body, action, title) {
+	return el(cls, body, 'button', {type:'button',click:action,title:title,'aria-label':title});
+}
+function go(page, label, id) {
+	return el('go', [label,cards.icon('arrow')], 'a', {
+		href:L.url('admin','services','tpac',page) + (id ? '#ap-' + encodeURIComponent(id) : '')
+	});
+}
+function head(icon, label, end) {
+	return el('head', [el('title',[cards.icon(icon), label]), end || '']);
+}
+function state(a) {
+	return !a.online ? _('Offline') : a.problem ? _('Configuration error') :
+		a.syncing ? _('Applying settings') : _('Online');
+}
+function tone(a) { return !a.online ? 'off' : a.problem || a.syncing ? 'warn' : 'on'; }
+function dot(c) { return el('dot td-' + c, [], 'i', {'aria-hidden':'true'}); }
+function photo(ap) {
+	var img = cards.productImage(ap);
+	img.querySelector('img').loading = 'eager';
+	return img;
+}
+function linkWires(map) {
+	var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('class','td-wires');
+	svg.setAttribute('aria-hidden','true');
+	map.prepend(svg);
+	var previous;
+	function draw() {
+		if (!map.isConnected || !map.clientWidth) return;
+		var base = map.getBoundingClientRect(), hub = map.querySelector('.td-hub').getBoundingClientRect();
+		var paths = [];
+		function wire(x1,y1,x2,y2,level,vertical) {
+			var x = (x1+x2)/2, y = (y1+y2)/2;
+			var curve = vertical ? [x1,y,x2,y] : [x,y1,x,y2];
+			paths.push(['M'+x1+' '+y1+' C'+curve.join(' ')+' '+x2+' '+y2,level]);
+		}
+		map.querySelectorAll('.td-branch').forEach(function (row) {
+			var card = row.querySelector('.td-ap').getBoundingClientRect(), level = row.dataset.tone;
+			var cy = card.top + card.height/2 - base.top;
+			if (hub.bottom < card.top && hub.right > card.left && row.previousElementSibling) {
+				var prev = row.previousElementSibling.getBoundingClientRect();
+				wire(card.left+card.width/2-base.left,prev.bottom-base.top,card.left+card.width/2-base.left,card.top-base.top,level,true);
+			}
+			else if (hub.bottom < card.top && hub.right > card.left)
+				wire(hub.left+hub.width/2-base.left,hub.bottom-base.top,card.left+card.width/2-base.left,card.top-base.top,level,true);
+			else
+				wire(hub.right-base.left,hub.top+hub.height/2-base.top,card.left-base.left,cy,level);
+			row.querySelectorAll('.td-radio').forEach(function (chip) {
+				var r = chip.getBoundingClientRect();
+				if (r.top >= card.bottom)
+					wire(card.left+card.width/2-base.left,card.bottom-base.top,r.left+r.width/2-base.left,r.top-base.top,level === 'on' ? chip.dataset.color : level,true);
+				else if (r.left >= card.right)
+					wire(card.right-base.left,cy,r.left-base.left,r.top+r.height/2-base.top,level === 'on' ? chip.dataset.color : level);
+			});
+		});
+		var key = JSON.stringify(paths);
+		if (key === previous) return;
+		previous = key;
+		svg.replaceChildren();
+		paths.forEach(function (pair) {
+			var path = document.createElementNS(ns,'path');
+			path.setAttribute('d',pair[0]);
+			path.setAttribute('class','td-' + pair[1]);
+			svg.append(path);
+			if (pair[1] !== 'off') {
+				var mover = path.cloneNode();
+				mover.classList.add('td-flow');
+				svg.append(mover);
+			}
+		});
+	}
+	var resize = new ResizeObserver(draw);
+	resize.observe(map);
+	map.querySelectorAll('.td-branch,.td-hub,.td-ap').forEach(function (n) { resize.observe(n); });
+	return function () { resize.disconnect(); };
+}
+
+function topology(data, selected) {
+	var online = data.aps.filter(function (a) { return a.online; }).length;
+	var summary = el('inline', [dot(online ? 'on':'off'),text('muted',_('%d of %d online').format(online,data.aps.length))]);
+	var title = head('pulse',_('Wireless topology'),summary);
+	if (!data.aps.length) return el('top',[title,el('empty',[_('No adopted access points'),go('overview',_('Pending adoption'))])]);
+	var hub = el('hub', [el('source',[cards.icon('server')]),el('info',[text('strong','TPAC'),text('sub','OpenWrt')])]);
+	var branches = data.aps.map(function (a) {
+		var radios = air.slice(0,2).map(function (label,i) {
+			var active = a.online && (a.radios[i] || a.counts.bands[i]);
+			return el('radio', [dot(active ? colors[i] : 'off'),text('freq',label),
+				text('num',active ? a.counts.bands[i] : '—')], 'div', {
+					'data-color':active ? colors[i] : 'off',
+					title:active ? _('Wireless clients') : _('Offline or unassigned')
+				});
+		});
+		var card = el('ap', [photo(a),el('info',[
+			text('strong',a.model || a.id),text('sub',a.ip || a.id),
+			el('status',[el('inline',[dot(tone(a)),state(a)]),go('aps',_('Manage'),a.id)])
+		])]);
+		return el('branch',[card,el('radios',radios)],'div',{'data-tone':tone(a),'data-selected':selected === a.id ? 'yes':'no'});
+	});
+	var map = el('map',[hub,el('branches',branches)]);
+	return el('top',[title,el('viewport',[map])]);
+}
+
+function distribution(c) {
+	var from = 0, stops = [], labels = [];
+	c.bands.forEach(function (n,i) {
+		if (i === 2 && !n) return;
+		var to = from + (c.total ? n/c.total*100 : 0);
+		if (n) stops.push('var(--td-'+colors[i]+') '+from+'% '+to+'%');
+		labels.push(el('key',[dot(colors[i]),text('freq',air[i]),text('num',n),text('pct',c.total ? Math.round(n/c.total*100)+'%' : '—')]));
+		from = to;
+	});
+	var donut = el('donut',[el('core',[text('total',c.total),text('muted',_('Clients'))])]);
+	if (stops.length) donut.style.background = 'conic-gradient('+stops.join(',')+')';
+	return el('chart',[head('wifi',_('Band distribution')),el('dist',[donut,el('keys',labels)])]);
+}
+
+function signals(c) {
+	var rows = [];
+	c.signal.forEach(function (n,i) {
+		if (i === 4 && !n) return;
+		var bar = el('fill td-'+['ok','high','warn','bad','unknown'][i],[]);
+		bar.style.width = (c.total ? n/c.total*100 : 0)+'%';
+		rows.push(el('grade',[text('label',grades[i]),el('track',[bar]),text('num',n),text('range',ranges[i])]));
+	});
+	return el('chart',[head('pulse',_('Signal quality'),text('sub','dBm')),el('grades',rows)]);
+}
+
+function loadChart(data, selected, choose) {
+	var list = data.aps.slice().sort(function (a,b) {return Number(b.online)-Number(a.online) || b.counts.total-a.counts.total;});
+	var peak = Math.max(1,...list.map(function (a) {return a.counts.total;}));
+	var rows = list.map(function (a) {
+		var bars = a.counts.bands.map(function (n,i) {
+			var part = el('fill td-'+colors[i],[]);
+			part.style.width = n/peak*100+'%';
+			return part;
+		});
+		var id = a.ip || a.id, title = _('Filter by AP') + ' · ' + id;
+		var item = btn('loadrow',[
+			photo(a),
+			el('loadinfo',[
+				el('inline',[dot(tone(a)),text('strong',a.model || id)]),
+				text('sub',a.model ? id : state(a)),
+				el('track',bars)
+			]),
+			text('num',a.online ? a.counts.total : '—')],
+			function () { choose(selected === a.id ? '' : a.id); }, title);
+		item.setAttribute('aria-pressed',String(selected === a.id));
+		item.dataset.ap = a.id;
+		item.dataset.tone = tone(a);
+		return item;
+	});
+	return el('chart',[head('ap',_('AP load'),text('muted',_('Clients'))),
+		rows.length ? el('loads',rows) : text('muted',_('No adopted access points'))]);
+}
+
+function attach(tile) {
+	if (!document.getElementById('tpac-charts-style'))
+		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_charts.css')+'?v=26b'}));
+	var root = cards.root(tile ? 'embedded' : 'topology');
+	root.classList.add('td-root');
+	var selected = '', current, previous, fetching, dispose, summary = false;
+	var tools = el('tools',[]), content = el('content',[]), notice = el('notice',[],'div',{'role':'status'});
+	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
+	var toggle = btn('toggle',[_('Summary')],function () {
+		summary = !summary;
+		tile.classList.toggle('td-rich',!summary);
+		content.hidden = summary;
+		picker.hidden = summary;
+		toggle.textContent = summary ? _('Charts') : _('Summary');
+		toggle.setAttribute('aria-label',toggle.textContent);
+		toggle.title = toggle.textContent;
+		if (!summary) refresh();
+	},_('Summary'));
+	tools.append(picker);
+	if (tile) tools.append(toggle,go('topology',_('Expand')));
+	else tools.append(go('clients',_('Clients')),btn('toggle',[cards.icon('refresh')],refresh,_('Refresh')));
+	root.append(tools,notice,content);
+	picker.hidden = true;
+	if (tile) { root.hidden = true; tile.append(root); }
+	else notice.textContent = _('Loading…');
+	function choose(id) {
+		if (!current) return;
+		selected = id;
+		picker.value = id;
+		paint();
+	}
+	function paint() {
+		var focus = root.contains(document.activeElement) && document.activeElement.dataset.ap;
+		var filtered = current.aps.find(function (a) { return a.id === selected; });
+		if (!filtered) selected = '';
+		if (dispose) dispose();
+		var options = [E('option',{value:''},[_('All APs')])].concat(current.aps.map(function (a) {
+			return E('option',{value:a.id},[a.ip || a.id]);
+		}));
+		dom.content(picker, options);
+		picker.value = selected;
+		var c = filtered ? filtered.counts : current.all;
+		var old = root.querySelector('.td-viewport'), scroll = old ? old.scrollTop : 0;
+		var top = topology(current,selected);
+		dom.content(content,[top,el('charts',[distribution(c),signals(c),loadChart(current,selected,choose)])]);
+		var map = top.querySelector('.td-map');
+		dispose = map ? linkWires(map) : null;
+		if (map) map.parentElement.scrollTop = scroll;
+		if (focus) Array.from(root.querySelectorAll('.td-loadrow')).find(function (b) {return b.dataset.ap === focus;})?.focus({preventScroll:true});
+	}
+	function refresh() {
+		if (fetching || summary || document.hidden || (tile && !tile.getClientRects().length)) return fetching;
+		fetching = query().then(function (res) {
+			if (res.ok === false || !Array.isArray(res.devices)) throw Error('unavailable');
+			current = stats.collect(res.devices);
+			var key = JSON.stringify(current);
+			if (key !== previous) { paint(); previous = key; }
+			root.hidden = false;
+			if (tile && !summary) tile.classList.add('td-rich');
+			notice.textContent = '';
+		}).catch(function () {
+			if (tile) { tile.classList.remove('td-rich'); root.hidden = true; }
+			else {
+				if (dispose) dispose();
+				current = null;
+				notice.textContent = _('Controller unavailable');
+				dom.content(content,[]);
+				picker.hidden = true;
+			}
+			previous = null;
+		}).finally(function () { fetching = null; if (!summary && current) picker.hidden = false; });
+		return fetching;
+	}
+	function tick() {
+		if (!root.isConnected) { if (dispose) dispose(); poll.remove(tick); return; }
+		return refresh();
+	}
+	poll.add(tick,10);
+	refresh();
+	return root;
+}
+return baseclass.extend({attach:attach});

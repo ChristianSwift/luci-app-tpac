@@ -1431,3 +1431,57 @@ msgstr "有 AP 离线，请检查连接"
 
 msgid "Some clients have no reported band"
 msgstr "部分客户端未上报频段，仅计入总数"
+
+msgid "Wireless topology"
+msgstr "无线拓扑"
+
+msgid "Unreported"
+msgstr "未上报"
+
+msgid "Excellent"
+msgstr "优秀"
+
+msgid "Good"
+msgstr "良好"
+
+msgid "Fair"
+msgstr "一般"
+
+msgid "Weak"
+msgstr "较弱"
+
+msgid "Configuration error"
+msgstr "配置异常"
+
+msgid "Applying settings"
+msgstr "下发中"
+
+msgid "%d of %d online"
+msgstr "%d / %d 在线"
+
+msgid "Offline or unassigned"
+msgstr "离线或未分配"
+
+msgid "Band distribution"
+msgstr "频段分布"
+
+msgid "Signal quality"
+msgstr "信号质量"
+
+msgid "AP load"
+msgstr "AP 负载"
+
+msgid "Filter by AP"
+msgstr "按 AP 筛选"
+
+msgid "Summary"
+msgstr "摘要"
+
+msgid "Charts"
+msgstr "图表"
+
+msgid "Expand"
+msgstr "展开"
+
+msgid "Loading…"
+msgstr "加载中…"
