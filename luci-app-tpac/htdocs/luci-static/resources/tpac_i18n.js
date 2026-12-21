@@ -119,10 +119,49 @@ return baseclass.extend({
 	},
 
 	eventTitle: function(ev) {
-		if (ev.event === 'config_timeout' && ev.data && ev.data.transaction != null)
+		var d = ev.data || {};
+		if (ev.event === 'config_timeout') {
+			if (d.transaction == null || d.tries == null) return _('Configuration update timed out');
 			return _('Configuration request %s timed out after %s attempts').format(
-				'0x' + ('0' + Number(ev.data.transaction).toString(16).toUpperCase()).slice(-2), ev.data.tries);
-		return message(ev.title);
+				'0x' + ('0' + Number(d.transaction).toString(16).toUpperCase()).slice(-2), d.tries);
+		}
+		if (ev.event === 'led_changed')
+			return d.to === 'on' ? _('AP indicator turned on') : d.to === 'off' ? _('AP indicator turned off') : _('AP indicator changed');
+		if (ev.event === 'config_failed' && (d.radio_check || ev.title === 'Dual-band radio verification failed'))
+			return _('Dual-band radio verification failed');
+		switch (ev.event) {
+		case 'client_connect': return _('Client connected');
+		case 'sta_disassoc': return _('Client disconnected');
+		case 'client_roam': return _('Client roamed to another AP');
+		case 'client_ip': return _('Client IP address reported');
+		case 'adopted': return _('AP adopted');
+		case 'forgotten': return _('AP removed from controller');
+		case 'dtls_alert': return _('Control channel closed by the AP');
+		case 'channel_timeout': return _('AP control channel timed out');
+		case 'dtls_established': return _('AP control channel established');
+		case 'joined': return _('AP joined, sending configuration');
+		case 'ap_model': return _('AP model reported');
+		case 'reboot_requested': return _('AP reboot requested');
+		case 'reset_requested': return _('AP factory reset requested');
+		case 'profiles_selected': return _('Wi-Fi profiles assigned to AP');
+		case 'config_complete': return _('AP confirmed configuration');
+		case 'config_reused': return _('AP configuration matched, verifying both radios');
+		case 'config_failed': return _('Configuration delivery failed');
+		case 'wlan_sent': return _('WLAN configuration sent to AP');
+		case 'wlan_succeeded': return _('AP confirmed WLAN configuration');
+		case 'wlan_failed': return _('WLAN configuration failed');
+		case 'country_applied': return _('AP country or region applied');
+		case 'port_confirmed': return _('AP accepted port VLANs');
+		case 'port_failed': return _('AP rejected port VLANs');
+		case 'port_timeout': return _('Port VLAN confirmation timed out');
+		case 'radio_recovery': return _('Dual-band radio recovery initiated');
+		case 'upgrade_requested': return _('AP firmware upload requested');
+		case 'upgrade_started': return _('AP firmware upload started');
+		case 'upgrade_failed': return _('AP firmware upload failed');
+		case 'upgrade_resetting': return _('Firmware sent, AP restart requested');
+		case 'upgrade_reset_answered': return _('AP responded to the firmware reset request');
+		default: return message(ev.title) || this.event(ev.event);
+		}
 	},
 
 	event: function(code) {

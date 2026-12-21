@@ -10,7 +10,7 @@
 var callStatus = rpc.declare({ object: 'tpac', method: 'status', expect: {} });
 var callDiscovery = rpc.declare({ object: 'tpac', method: 'discovery', expect: {} });
 var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: {} });
-var callEvents = rpc.declare({ object: 'tpac', method: 'events', params: ['since'], expect: {} });
+var callEvents = rpc.declare({ object: 'tpac', method: 'events', params: ['history'], expect: {} });
 var callClients = rpc.declare({ object: 'tpac', method: 'clients', expect: {} });
 var callAdopt = rpc.declare({ object: 'tpac', method: 'adopt', params: ['identity'], expect: {} });
 var callForget = rpc.declare({ object: 'tpac', method: 'forget', params: ['identity'], expect: {} });
@@ -25,7 +25,7 @@ function metric(icon, color, title, value, target) {
 
 return view.extend({
 	load: function () {
-		return Promise.all([callStatus(), callDiscovery(), callAps(), callEvents(0), callClients()]);
+		return Promise.all([callStatus(), callDiscovery(), callAps(), callEvents(5), callClients()]);
 	},
 
 	render: function (data) {
@@ -85,8 +85,8 @@ return view.extend({
 				box('layout', [
 					box('column', [cards.heading(_('Adopted access points'), cards.link('profiles', _('Wi-Fi profiles')))].concat(list.length ? list :
 						[box('card tp-empty', [cards.icon('ap'), _('No adopted access points')])])),
-					box('column', [cards.heading(_('Recent events'), cards.link('clients', _('View all'))),
-						box('card tp-feed', [cards.events(payload[3].events || [], 5)])])
+					box('column', [cards.heading(_('Recent events'), cards.link('logs', _('View all'))),
+						box('card tp-feed', [payload[3].ok === false ? box('empty', [tr.error(payload[3], _('Log unavailable'))]) : cards.events(payload[3].events || [], 5)])])
 				])
 			]);
 		}

@@ -78,10 +78,11 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
     assert.equal(fields.filter(e => e.class === 'tp-ssid').length,3);
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
         read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
-    clientView.render([{clients: [
+    clientView.render({clients: [
         { mac: '02:00:00:00:00:01', ssid: name, vlan: 208, ip: '192.168.208.11', ip_source: 'dhcp' },
         { mac: '02:00:00:00:00:02', ssid: name, vlan: 0, ip: null }
-    ]}, {events: []}]);
+    ]});
+    assert.ok(!fields.some(e => Array.isArray(e.body) && e.body.includes('Recent events')));
     for (const text of ['IP', '192.168.208.11', 'DHCP', 'VLAN', '208', 'Untagged'])
         assert.ok(fields.some(e => Array.isArray(e.body) && e.body.includes(text)), text);
 })().catch(e => { console.error(e); process.exitCode = 1; });

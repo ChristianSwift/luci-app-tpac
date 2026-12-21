@@ -92,6 +92,7 @@ case "$1" in
 		json_add_object clients; json_close_object
 		json_add_object events
 			json_add_int since 0
+			json_add_int history 0
 		json_close_object
 		json_add_object profiles; json_close_object
 		json_add_object profile_save
@@ -193,9 +194,13 @@ case "$1" in
 			events)
 				input="$(read_input)"
 				json_load "$input"
-				json_get_var since since
-				[ -n "$since" ] || since=0
-				emit_raw_or_error "$(http_call GET "/events?since=$since")"
+				json_get_var history history
+				if [ -n "$history" ] && [ "$history" != 0 ]; then
+					emit_raw_or_error "$(http_call GET "/events?history=$history")"
+				else
+					json_get_var since since
+					emit_raw_or_error "$(http_call GET "/events?since=${since:-0}")"
+				fi
 				;;
 			profiles) emit_raw_or_error "$(http_call GET /profiles)" ;;
 			profile_save)

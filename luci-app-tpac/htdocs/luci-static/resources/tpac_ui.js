@@ -139,18 +139,60 @@ function fact(label, value) {
 	return box('fact', [box('muted', [label]), box('value', [value])]);
 }
 
-function events(list, limit) {
-	if (!list.length) return box('empty', [icon('pulse'), _('No events')]);
-	return box('events', list.slice(-limit).reverse().map(function (ev) {
-		var data = ev.data || {}, leave = /disassoc|disconnect|leave/.test(ev.event);
-		var who = [data.ssid, ev.ap_alias || ev.identity].filter(Boolean);
-		if (limit > 5 && data.ap && data.ap !== ev.identity) who.push(ev.client_ap_alias || 'AP ' + data.ap);
+function localTime(ev) {
+	if (typeof ev.timestamp !== 'number') return ev.time || '';
+	var t = new Date(ev.timestamp * 1000);
+	if (isNaN(t.getTime())) return ev.time || '';
+	function two(n) { return ('0' + n).slice(-2); }
+	return t.getFullYear() + '-' + two(t.getMonth()+1) + '-' + two(t.getDate()) + ' ' +
+		two(t.getHours()) + ':' + two(t.getMinutes()) + ':' + two(t.getSeconds());
+}
+
+function eventInfo(ev) {
+	var d = ev.data || {}, code = ev.event || '';
+	var client = /^(client_|sta_)/.test(code);
+	var config = /^(profiles_|config_|country_|wlan_|port_|radio_)/.test(code);
+	var issue = /failed|reject|timeout/.test(code);
+	var leave = code === 'sta_disassoc' || code === 'dtls_alert' || code === 'forgotten';
+	var ap = ev.client_ap_alias || d.ap;
+	var from = ev.previous_ap_alias || d.previous_ap;
+	var who = client ? [ev.identity, d.ssid, d.ip, from && ap ? from + ' → ' + ap : ap]
+		: [ev.ap_alias || ev.identity, d.model, d.ssid];
+	if (d.slot) {
+		var radio = /^radio([12])_wlan(\d+)$/.exec(d.slot);
+		if (radio) who.push((radio[1] === '1' ? '2.4 GHz' : '5 GHz') + ' / WLAN ' + radio[2]);
+	}
+	if (d.operation === 'delete') who.push(_('Remove WLAN'));
+	var result = d.result_code != null ? d.result_code : d.code;
+	if (issue && result != null) who.push(_('Result code %s').format(result));
+	var title = tr.eventTitle(ev), time = localTime(ev);
+	var details = who.filter(Boolean).join(' · ');
+	return {
+		title: title, details: details, time: time, original: ev.time, id: ev.id, issue: issue,
+		category: client ? 'client' : config ? 'config' : 'ap',
+		tone: issue ? 'bad' : leave ? 'neutral' : client ? 'blue' : 'green',
+		icon: issue ? 'pulse' : leave ? 'left' : client ? 'clients' : config ? 'wifi' : 'ap',
+		search: [title, details, code, time, ev.time, ev.identity, d.ap, d.previous_ap].join(' ').toLowerCase()
+	};
+}
+
+function eventRows(items, compact) {
+	if (!items.length) return box('empty', [icon('pulse'), _('No events')]);
+	return box('events', items.map(function (item) {
+		var when = item.time ? E('time', { 'class':'tp-number', title:item.original && item.original !== item.time ?
+			item.time + ' · ' + _('Controller time') + ' ' + item.original : item.time,
+			datetime:item.time.replace(' ', 'T') }, [compact ? item.time.slice(5,16) : item.time]) :
+			box('number', [item.id == null ? '' : '#' + item.id]);
 		return box('event', [
-			box('tile ' + (leave ? 'tp-neutral' : /fail|reject|timeout/.test(ev.event) ? 'tp-bad' : 'tp-green'), [icon(leave ? 'left' : 'pulse')]),
-			box('stack', [box('event-name', [tr.eventTitle(ev) || tr.event(ev.event)]), who.length ? box('muted', [who.join(' · ')]) : '']),
-			box('number', ['#' + ev.id])
+			box('tile tp-' + item.tone, [icon(item.icon)]),
+			box('stack', [box('event-name', [item.title]), item.details ? box('muted', [item.details]) : '']),
+			when
 		]);
 	}));
+}
+
+function events(list, limit) {
+	return eventRows(list.slice(-limit).reverse().map(eventInfo), true);
 }
 
 function vlanBadge(id) {
@@ -184,9 +226,9 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=27a' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=31' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, heading: heading, badge: badge, section: section,
-	device: device, networks: networks, tone: tone, link: link, events: events, fact: fact
+	device: device, networks: networks, tone: tone, link: link, events: events, eventInfo: eventInfo, eventRows: eventRows, fact: fact
 });

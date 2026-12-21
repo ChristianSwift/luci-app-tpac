@@ -38,6 +38,72 @@ def make_controller(state: Path, port: int = 0) -> Controller:
         )
 
 
+class EventHistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_history_projection_rotation_restart_and_cursor(self):
+        old = dict(time="2026-12-01 09:00:00", identity="aa", event="dtls_established",
+                   title="not-for-ui", data={"debug": "not-for-ui"})
+        (self.root / "tpac-events.jsonl.1").write_text(json.dumps(old) + "\n")
+        (self.root / "tpac-events.jsonl").write_text("null\n{broken\n")
+        c = make_controller(self.root)
+        c.record("cc", "client_roam", "Roamed", dict(ap="bb", previous_ap="aa",
+                                                    ssid="test", debug="not-for-ui"))
+        c._ap_aliases.update({"aa": "前台", "bb": "会议室"})
+        app = IsapiApp(c, state_dir=self.root)
+
+        def get(query):
+            return app.handle("GET", "/ISAPI/TPAC/V1/events?" + query, b"", {})[1]
+
+        result = get("history=500")
+        self.assertEqual(list(result), ["events"])
+        self.assertNotIn("not-for-ui", json.dumps(result))
+        first, second = result["events"]
+        self.assertIsInstance(first["timestamp"], int)
+        self.assertEqual(first["data"], {})
+        self.assertEqual(first["ap_alias"], "前台")
+        self.assertEqual(second["previous_ap_alias"], "前台")
+        self.assertEqual(second["client_ap_alias"], "会议室")
+        self.assertNotIn("id", second)
+        self.assertEqual(get("history=1")["events"], [second])
+        live = get("since=0")
+        self.assertEqual(live["last"], 1)
+        self.assertEqual(live["events"][0]["timestamp"], second["timestamp"])
+        self.assertEqual(live["events"][0]["time"], second["time"])
+        self.assertEqual(get("since=1")["events"], [])
+        self.assertEqual(make_controller(self.root).history(1)["events"][0]["data"], second["data"])
+        for query in ("history=0", "history=501", "history=bad", "history=1&since=0"):
+            with self.subTest(query=query), self.assertRaises(ApiError):
+                get(query)
+
+    def test_only_latest_500_are_recovered(self):
+        with (self.root / "tpac-events.jsonl").open("w") as stream:
+            for i in range(505):
+                print(json.dumps(dict(time="2026-12-01 09:00:00", identity=str(i),
+                                      event="client_connect")), file=stream)
+        rows = make_controller(self.root).history(500)["events"]
+        self.assertEqual([r["identity"] for r in rows], list(map(str, range(5, 505))))
+
+    def test_departure_after_roam_uses_current_owner(self):
+        c = make_controller(self.root)
+        for identity in ("aa", "bb"):
+            c._client_events(identity, [dict(mac="cc", op="assoc", radio=1, wlan=1, rssi=-61)])
+            c._update_presence()
+        stale = dict(identity="aa", mac="cc", left_at=1, radio=1, wlan=1)
+        with mock.patch.object(c._stations, "departures", return_value=[stale]):
+            c._confirm_departures()
+        self.assertTrue(c.is_connected("cc"))
+        c._stations.forget_client("cc")
+        c._update_presence()
+        rows = c.history(5)["events"]
+        self.assertEqual([r["event"] for r in rows], ["client_connect", "client_roam", "sta_disassoc"])
+        self.assertEqual(rows[1]["data"]["previous_ap"], "aa")
+        self.assertEqual(rows[2]["data"]["ap"], "bb")
+
+
 class ApAliasTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

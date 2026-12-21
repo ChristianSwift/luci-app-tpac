@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import capwap
+from . import event_history
 from . import capwap_control as cc
 from . import control
 from . import stations
@@ -140,6 +141,7 @@ class Controller:
         self._upgrades: dict[str, dict] = {}
         self._events: deque[dict] = deque(maxlen=500)
         self._event_seq = 0
+        self._history = event_history.restore(state_dir)
         self.profiles = wp.ProfileStore(
             (state_dir / "tpac-profiles.json") if state_dir else Path("tpac-profiles.json")
         )
@@ -1027,22 +1029,27 @@ class Controller:
             return {"phase": upgrade["phase"], "percent": percent, "error": upgrade["error"]}
 
     def record(self, identity: str, event: str, title: str, data: dict | None = None, at: float | None = None) -> None:
+        epoch = int(at if at is not None else time.time())
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
         with self._lock:
             self._event_seq += 1
-            record = {"id": self._event_seq, "identity": identity, "event": event, "title": title, "data": data or {}}
+            record = {"id": self._event_seq, "identity": identity, "event": event, "title": title,
+                      "time": stamp, "timestamp": epoch, "data": data or {}}
             self._events.append(record)
+            display = event_history.entry(record)
+            if display:
+                self._history.append(display)
         LOG.info("event %s: %s", identity, title)
-        self._journal(identity, event, title, data or {}, at)
+        self._journal(record)
         if self.on_change is not None:
             self.on_change()
         if self.on_event is not None:
             self.on_event(record)
 
-    def _journal(self, identity: str, event: str, title: str, data: dict, at: float | None = None) -> None:
+    def _journal(self, record: dict) -> None:
         if self._state_path is None:
             return
-        line = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at or time.time())), "identity": identity,
-                "event": event, "title": title, "data": data}
+        line = {k: v for k, v in record.items() if k != "id"}
         try:
             journal = self._state_path.parent / "tpac-events.jsonl"
             if journal.exists() and journal.stat().st_size > JOURNAL_MAX_BYTES:
@@ -1051,6 +1058,21 @@ class Controller:
                 handle.write(json.dumps(line, default=str) + "\n")
         except OSError as exc:
             LOG.warning("could not write the event journal: %s", exc)
+
+    def history(self, limit: int) -> dict:
+        # A snapshot spans daemon restarts. Never reuse the process-local cursor.
+        with self._lock:
+            rows = list(self._history)[-limit:]
+            aliases = self._ap_aliases.copy()
+        result = []
+        for row in rows:
+            item = dict(row)
+            for field, key in (("ap_alias", row["identity"]), ("client_ap_alias", row["data"].get("ap")),
+                               ("previous_ap_alias", row["data"].get("previous_ap"))):
+                if key in aliases:
+                    item[field] = aliases[key]
+            result.append(item)
+        return {"events": result}
 
     def events(self, since: int = 0) -> dict:
         with self._lock:
@@ -1242,6 +1264,7 @@ class Controller:
         listed = self._stations.listed(owners)
         for mac, (identity, entry) in listed.items():
             if mac in self._presence:
+                self._presence[mac] = identity
                 continue
             self._presence[mac] = identity
             networks = self._networks_for_identity(identity)
@@ -1275,8 +1298,10 @@ class Controller:
         for departure in self._stations.departures(self.grace_for):
             identity, mac = departure["identity"], departure["mac"]
             with self._lock:
-                if self._client_ap.get(mac) == identity:
-                    self._client_ap.pop(mac, None)
+                # Late reports from the old AP must not disconnect a roaming client.
+                if self._client_ap.get(mac, identity) != identity:
+                    continue
+                self._client_ap.pop(mac, None)
                 self._left_at[mac] = departure["left_at"]
                 self._presence.pop(mac, None)
             self._save_state()
@@ -1520,7 +1545,7 @@ class Controller:
             with self._lock:
                 roaming = self._roam_until.get(mac, 0) > now
             if not roaming:
-                self.record(mac, "client_ip", "Client address", change)
+                self.record(mac, "client_ip", "Client address", dict(change, ap=identity))
         if changes:
             self._save_state()
         for event in events:

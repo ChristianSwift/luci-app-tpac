@@ -42,6 +42,14 @@
 			"path": "tpac/clients"
 		}
 	},
+	"admin/services/tpac/logs": {
+		"title": "Logs",
+		"order": 45,
+		"action": {
+			"type": "view",
+			"path": "tpac/logs"
+		}
+	},
 	"admin/services/tpac/settings": {
 		"title": "Settings",
 		"order": 50,

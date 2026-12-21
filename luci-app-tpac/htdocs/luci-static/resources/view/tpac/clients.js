@@ -8,7 +8,6 @@
 'require dom';
 
 var callClients = rpc.declare({ object: 'tpac', method: 'clients', expect: { } });
-var callEvents = rpc.declare({ object: 'tpac', method: 'events', params: ['since'], expect: { } });
 var callName = rpc.declare({ object: 'tpac', method: 'client_name', params: ['mac', 'name'], expect: { } });
 
 function ensureOk(res, fallback) {
@@ -23,7 +22,7 @@ function notifyError(err) {
 
 return view.extend({
 	load: function () {
-		return Promise.all([callClients(), callEvents(0)]);
+		return callClients();
 	},
 
 	render: function (data) {
@@ -32,8 +31,7 @@ return view.extend({
 		var drafts = new Map();
 
 		function paint(payload) {
-			var clients = (payload[0] && payload[0].clients) || [];
-			var events = (payload[1] && payload[1].events) || [];
+			var clients = payload.clients || [];
 
 			var rows = clients.map(function (c) {
 				var input = E('input', { 'type': 'text', 'value': drafts.has(c.mac) ? drafts.get(c.mac) : c.name || '',
@@ -46,7 +44,7 @@ return view.extend({
 							c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(), 'blue') : ''])),
 						cards.fact(_('SSID'), c.ssid || '—'),
 						cards.fact('VLAN', c.vlan == null ? '—' : c.vlan ? String(c.vlan) : _('Untagged')),
-						cards.fact(_('AP'), c.ap_alias || c.ap || '—'), cards.fact(_('Signal'), c.rssi != null ? String(c.rssi) : '—')]),
+						cards.fact(_('AP'), c.ap_alias || c.ap || '—'), cards.fact(_('Signal'), c.rssi != null ? String(c.rssi) + ' dBm' : '—')]),
 					E('details', { 'class': 'tp-rename' }, [E('summary', {}, [_('Rename')]), box('row', [
 						input,
 						E('button', {
@@ -63,17 +61,15 @@ return view.extend({
 				]);
 			});
 			if (!rows.length)
-				rows.push(box('card tp-empty', [cards.icon('clients'), payload[0].ok === false ?
-					tr.error(payload[0], _('Unreachable')) : _('No connected clients')]));
+				rows.push(box('card tp-empty', [cards.icon('clients'), payload.ok === false ?
+					tr.error(payload, _('Unreachable')) : _('No connected clients')]));
 			dom.content(root, [
 				box('row', [box('title', [_('Wi-Fi clients')]), cards.badge(String(clients.length))]),
-				box('column', rows),
-				cards.heading(_('Recent events')),
-				box('card tp-feed', [payload[1].ok === false ? box('empty', [tr.error(payload[1], _('Unreachable'))]) : cards.events(events, 30)])
+				box('column', rows)
 			]);
 		}
 
-		paint(data || [{ clients: [] }, { events: [] }]);
+		paint(data || { clients: [] });
 
 		if (!viewSelf._tpacPolling) {
 			viewSelf._tpacPolling = true;

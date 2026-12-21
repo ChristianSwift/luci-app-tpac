@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import firmware, product
+from . import event_history, firmware, product
 from . import firmware_http
 from . import wifi_profile as wp
 from .client_names import ClientNameStore
@@ -154,6 +154,14 @@ class IsapiApp:
             self.client_names.set(mac, name)
             return 200, {"ok": True, "names": self.client_names.list()}
         if route == f"{PREFIX}/events" and method == "GET":
+            if "history" in query:
+                try:
+                    limit = int(query["history"][0])
+                    if "since" in query or not 1 <= limit <= event_history.LIMIT:
+                        raise ValueError
+                except ValueError as exc:
+                    raise ApiError(400, "bad_request", "Use history=1..500 without since") from exc
+                return 200, self.controller.history(limit)
             try:
                 since = int((query.get("since") or ["0"])[0])
             except (TypeError, ValueError) as exc:

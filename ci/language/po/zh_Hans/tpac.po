@@ -221,7 +221,7 @@ msgid "Disabled"
 msgstr "已禁用"
 
 msgid "Disassociated"
-msgstr "已断开关联"
+msgstr "客户端已断开连接"
 
 msgid "Discovered / Adopted / Connected"
 msgstr "已发现 / 已收养 / 已连接"
@@ -1512,3 +1512,129 @@ msgstr "有线网口"
 
 msgid "Wireless networks"
 msgstr "无线网络"
+
+msgid "Client connected"
+msgstr "客户端已连接"
+
+msgid "Client disconnected"
+msgstr "客户端已断开连接"
+
+msgid "Client roamed to another AP"
+msgstr "客户端已漫游至另一台 AP"
+
+msgid "Client IP address reported"
+msgstr "已获取客户端 IP 地址"
+
+msgid "AP adopted"
+msgstr "已收养 AP"
+
+msgid "AP removed from controller"
+msgstr "已从控制器移除 AP"
+
+msgid "AP control channel timed out"
+msgstr "AP 控制通道超时"
+
+msgid "AP control channel established"
+msgstr "AP 控制通道已建立"
+
+msgid "AP joined, sending configuration"
+msgstr "AP 已接入控制器，正在下发配置"
+
+msgid "AP reboot requested"
+msgstr "已请求重启 AP"
+
+msgid "AP factory reset requested"
+msgstr "已请求将 AP 恢复出厂设置"
+
+msgid "Wi-Fi profiles assigned to AP"
+msgstr "已为 AP 分配无线配置"
+
+msgid "AP confirmed configuration"
+msgstr "AP 已确认配置"
+
+msgid "WLAN configuration sent to AP"
+msgstr "已向 AP 发送无线网络配置"
+
+msgid "AP confirmed WLAN configuration"
+msgstr "AP 已确认无线网络配置"
+
+msgid "WLAN configuration failed"
+msgstr "无线网络配置下发失败"
+
+msgid "AP country or region applied"
+msgstr "AP 国家或地区设置已生效"
+
+msgid "Dual-band radio recovery initiated"
+msgstr "已启动双频射频恢复"
+
+msgid "AP firmware upload requested"
+msgstr "已请求上传 AP 固件"
+
+msgid "AP firmware upload started"
+msgstr "已开始上传 AP 固件"
+
+msgid "AP firmware upload failed"
+msgstr "AP 固件上传失败"
+
+msgid "Firmware sent, AP restart requested"
+msgstr "固件已发送，已请求 AP 重启安装"
+
+msgid "AP responded to the firmware reset request"
+msgstr "AP 已响应固件升级重启请求"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Event log"
+msgstr "事件日志"
+
+msgid "All events"
+msgstr "全部"
+
+msgid "Client events"
+msgstr "客户端"
+
+msgid "AP events"
+msgstr "接入点"
+
+msgid "Configuration events"
+msgstr "配置"
+
+msgid "Errors and timeouts"
+msgstr "异常"
+
+msgid "Search events, AP, SSID or MAC"
+msgstr "搜索事件、AP、SSID 或 MAC"
+
+msgid "No matching events"
+msgstr "没有符合条件的事件"
+
+msgid "Previous page"
+msgstr "上一页"
+
+msgid "Next page"
+msgstr "下一页"
+
+msgid "AP indicator turned on"
+msgstr "AP 指示灯已开启"
+
+msgid "AP indicator turned off"
+msgstr "AP 指示灯已关闭"
+
+msgid "AP indicator changed"
+msgstr "AP 指示灯状态已变化"
+
+msgid "Result code %s"
+msgstr "结果码 %s"
+
+msgid "Remove WLAN"
+msgstr "移除无线网络"
+
+msgid "Log unavailable"
+msgstr "无法读取事件日志"
+
+msgid "Use history=1..500 without since"
+msgstr "历史条数须为 1 至 500，不能同时传入 since"
+
+msgid "Controller time"
+msgstr "控制器时间"

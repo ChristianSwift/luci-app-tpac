@@ -70,10 +70,14 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 | --- | --- | --- |
 | GET | `/events?since=0` | `since` 为整数，默认 0。立即返回 `id > since` 的 `events[]` 和最新序号 `last` |
 
+使用 `GET /events?history=500` 可读取历史快照。`history` 取值 1 至 500，与 `since` 互斥，越界或混用返回 400。
+
+以下为增量轮询响应示例。
+
 ```json
 {
   "events": [{
-    "id": 8, "identity": "02:00:00:00:00:02", "event": "client_connect",
+    "id": 8, "time": "2026-12-01 09:00:00", "timestamp": 1796086800, "identity": "02:00:00:00:00:02", "event": "client_connect",
     "title": "Connected", "data": {"ap":"02:00:00:00:00:01","ssid":"Office-5"},
     "ap_alias": "", "client_ap_alias": "会议室"
   }],
@@ -83,7 +87,11 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 
 处理完本批后保存 `last`，下一次请求 `/events?since=8`。按 `event` 和 `data` 分支，`title` 只用于展示。客户端事件的 `identity` 可能是终端 MAC。`ap_alias` 按当前 `identity` 查找，`client_ap_alias` 按 `data.ap` 查找，均取读取时的别名。
 
-事件缓冲区仅保留最近 500 条，进程重启后序号从 0 开始。若 `last` 小于本地游标或首条 `id` 跳号，重新拉取 `/aps` 和 `/clients` 校准快照并更新游标。定期全量校准可覆盖重启后序号再次增长的情况。V1 使用普通 HTTP 轮询。
+`since` 使用进程内缓冲区，仅保留最近 500 条，进程重启后序号从 0 开始。若 `last` 小于本地游标或首条 `id` 跳号，重新拉取 `/aps` 和 `/clients` 校准快照并更新游标。定期全量校准可覆盖重启后序号再次增长的情况。V1 使用普通 HTTP 轮询。
+
+两种模式的 `time` 均为控制器本地时间（`YYYY-MM-DD HH:mm:ss`），`timestamp` 为 Unix 秒数。LuCI 按浏览器时区显示。旧记录缺少时间戳，恢复时按控制器当前时区换算，变更过时区的设备可能存在偏差。`history` 仅返回 `events[]`，按写入顺序从旧到新排列。每条包含 `time`、`timestamp`、`identity`、`event` 和按事件类型筛选过的 `data`，有别名时附带相应字段。漫游事件 `client_roam` 的 `data.previous_ap` 和 `data.ap` 分别对应 `previous_ap_alias` 和 `client_ap_alias`。快照省略 `title`、`id` 和 `last`，因此不能用它推进增量游标。
+
+启动时从当前事件文件和上一份轮转文件各读取末尾最多 512 KiB，跳过损坏或过大的记录。可恢复的历史取决于本机保存的文件。未启用持久化时只能看到本次运行的记录。
 
 ## 接入点控制
 
@@ -297,6 +305,7 @@ LuCI 通过 [rpcd 插件](../luci-app-tpac/root/usr/libexec/rpcd/tpac) 转发请
 ubus -v list tpac
 ubus call tpac aps '{}'
 ubus call tpac events '{"since":0}'
+ubus call tpac events '{"history":5}'
 ```
 
 `profile_save` 对应 `POST /profiles`，`profile_delete` 接收 `name`，`profiles_import` 接收 `data`，`client_name` 对应 `PUT /clients/names`。`ap_alias` 需要写权限。仪表盘只读摘要通过 `vantage.tile.tpac` 提供。请按 [ACL](../luci-app-tpac/root/usr/share/rpcd/acl.d/luci-app-tpac.json) 分配权限。

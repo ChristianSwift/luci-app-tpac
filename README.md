@@ -23,7 +23,8 @@
 - 可选择自动绑定所有已收养及未来新收养的 AP
 - 发现并收养 TP-LINK AP（伪装 AC：`TL-R470GP-AC`，UDP 5246）
 - Wi-Fi profile CRUD、导入/导出、下发到 AP
-- AP / SSID / 客户端状态与漫游事件
+- AP、SSID 和客户端状态
+- **服务 → TPAC → 日志** 可按客户端、接入点、配置或异常筛选最近 500 条事件，支持搜索 AP 别名、SSID 和 MAC。每页 25 条，首页每 15 秒刷新。概览显示最近 5 条，点击「查看全部」打开日志。
 - LED、重启、恢复出厂、国家码
 - 固件检查与实验性上传
 - OpenWrt DHCP 深度集成：写入 `/etc/config/dhcp` 的 `dhcp_option` `138,<AC_IP>` 与 `60,TP-LINK`，支持按客户端标签筛选
