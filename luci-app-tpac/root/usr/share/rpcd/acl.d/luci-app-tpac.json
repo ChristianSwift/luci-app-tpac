@@ -38,6 +38,7 @@
 					"check_ap_update",
 					"upgrade_ap",
 					"client_name",
+					"ap_alias",
 					"dhcp_sync",
 					"dhcp_cleanup"
 				]

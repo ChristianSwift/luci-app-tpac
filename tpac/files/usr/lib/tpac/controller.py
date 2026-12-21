@@ -118,6 +118,7 @@ class Controller:
         self._port_vlans: dict[str, list[int]] = {}
         self._port_pending: dict[str, tuple[int, list[int]]] = {}
         self._port_status: dict[str, str] = {}
+        self._ap_aliases: dict[str, str] = {}
         self._device_country: dict[str, str] = {}
         self._device_info: dict[str, dict] = {}
         self._client_ap: dict[str, str] = {}
@@ -188,6 +189,10 @@ class Controller:
             elif not isinstance(value, dict):
                 raise ValueError(f"state field {name!r} must be an object")
         self._adopted = set(adopted)
+        aliases = raw.get("ap_aliases", {})
+        if isinstance(aliases, dict):
+            self._ap_aliases = {k: v for k, v in aliases.items()
+                                if k in self._adopted and isinstance(v, str) and v}
         self._auto_bind = {n for n in raw.get("auto_bind", []) if isinstance(n, str)
                            and n != wp.DEFAULT_PROFILE and self.profiles.get(n)}
         self._device_profile = {
@@ -235,6 +240,7 @@ class Controller:
         with self._lock:
             raw = {
                 "adopted": sorted(self._adopted),
+                "ap_aliases": dict(self._ap_aliases),
                 "auto_bind": sorted(self._auto_bind),
                 "device_profile": self._device_profile,
                 "device_networks": {
@@ -250,7 +256,8 @@ class Controller:
                 "stations": self._stations.export(),
                 "presence": dict(self._presence),
             }
-        atomic_write_json(self._state_path, raw)
+            # Keep snapshots ordered with concurrent discovery and UI changes.
+            atomic_write_json(self._state_path, raw)
 
     def adopt(self, identity: str) -> bool:
         with self._lock:
@@ -293,6 +300,38 @@ class Controller:
         if not self.adopt(identity):
             raise ValueError(f"could not adopt {identity}")
 
+    def set_ap_alias(self, identity: str, alias: str) -> str:
+        """A controller-local label. Never change the AP identity or send a WLAN update."""
+        if not isinstance(identity, str) or not identity.strip():
+            raise ValueError("AP identity is required")
+        if not isinstance(alias, str) or any(
+            not ch.isprintable() and ch != " " for ch in alias
+        ):
+            raise ValueError("Enter a printable AP alias")
+        identity = identity.strip().lower()
+        alias = alias.strip()
+        if len(alias) > 32:
+            raise ValueError("AP alias must be at most 32 characters")
+        with self._lock:
+            if identity not in self._adopted:
+                raise ValueError("Only adopted access points can be renamed")
+            old = self._ap_aliases.get(identity, "")
+            if old == alias:
+                return alias
+            if alias:
+                self._ap_aliases[identity] = alias
+            else:
+                self._ap_aliases.pop(identity, None)
+            try:
+                self._save_state()
+            except Exception:
+                if old:
+                    self._ap_aliases[identity] = old
+                else:
+                    self._ap_aliases.pop(identity, None)
+                raise
+        return alias
+
     def forget_or_raise(self, identity: str) -> None:
         if not self.forget(identity):
             raise ValueError(f"{identity} is not adopted")
@@ -302,6 +341,7 @@ class Controller:
             if identity not in self._adopted:
                 return False
             self._adopted.discard(identity)
+            self._ap_aliases.pop(identity, None)
             self._device_profile.pop(identity, None)
             self._device_networks.pop(identity, None)
             self._device_country.pop(identity, None)
@@ -1015,7 +1055,9 @@ class Controller:
     def events(self, since: int = 0) -> dict:
         with self._lock:
             return {
-                "events": [e for e in self._events if e["id"] > since],
+                "events": [dict(e, ap_alias=self._ap_aliases.get(e["identity"], ""),
+                                client_ap_alias=self._ap_aliases.get(e["data"].get("ap"), ""))
+                           for e in self._events if e["id"] > since],
                 "last": self._event_seq,
             }
 
@@ -1534,6 +1576,7 @@ class Controller:
             devices = [
                 {
                     **{key: value for key, value in device.items() if key != "last_seen"},
+                    "alias": self._ap_aliases.get(device.get("identity"), ""),
                     "connected": device.get("source_ip") in connected_ips,
                     "slot_limit": wp.MAX_WLANS_PER_RADIO,
                     "assigned_slots": list(networks),

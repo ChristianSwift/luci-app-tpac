@@ -1,10 +1,12 @@
 'use strict';
 'require view';
 'require rpc';
+'require poll';
 'require ui';
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
 
+var callAlias = rpc.declare({ object: 'tpac', method: 'ap_alias', params: ['identity', 'alias'], expect: {} });
 var callPorts = rpc.declare({ object: 'tpac', method: 'port_vlans', params: ['identity', 'vlans'], expect: {} });
 var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: { } });
 var callReboot = rpc.declare({ object: 'tpac', method: 'reboot', params: ['identity'], expect: { } });
@@ -28,15 +30,133 @@ function notifyError(err) {
 	ui.addNotification(null, E('p', {}, document.createTextNode(err.message || String(err))), 5000);
 }
 
+function apHeader(viewSelf, dev) {
+	var box = cards.box, id = idOf(dev);
+	var title = box('ap-title'), meta = box('meta');
+	function update() {
+		title.textContent = dev.alias || dev.wtp_name || dev.model || _('Access point');
+		meta.textContent = [(dev.alias || dev.wtp_name) && dev.model,dev.source_ip,id].filter(Boolean).join('  ·  ');
+	}
+	update();
+	var edit = E('button', {type:'button','class':'tp-rename',title:_('Edit AP alias'),
+		'aria-label':_('Edit AP alias'),click:function () {
+			var field = E('input', {type:'text','class':'cbi-input-text',autocomplete:'off',
+				placeholder:dev.model || id,'aria-label':_('AP alias'),value:dev.alias || ''});
+			var error = E('div',{'class':'tp-problem',role:'alert'});
+			var save = E('button',{type:'button','class':'btn cbi-button cbi-button-save',
+				click:ui.createHandlerFn(viewSelf,function () {
+					var value = field.value.trim();
+					if (Array.from(value).length > 32) {
+						error.textContent = _('AP alias must be at most 32 characters');
+						field.focus();
+						return;
+					}
+					return callAlias(id,value).then(function (res) {
+						ensureOk(res,_('Could not save AP alias'));
+						if (typeof res.alias !== 'string') throw new Error(_('Could not save AP alias'));
+						dev.alias = res.alias;
+						update();
+						if (field.isConnected) { ui.hideModal(); edit.focus(); }
+					}).catch(function (e) { error.textContent = e.message; });
+				})},[_('Save')]);
+			field.addEventListener('keydown',function (ev) {
+				if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save.click(); }
+			});
+			ui.showModal(_('AP alias'),[box('stack',[
+				E('p',{},[[dev.model,dev.source_ip,id].filter(Boolean).join(' · ')]),
+				field,E('p',{'class':'description'},[_('Up to 32 characters. Leave blank to restore the default name.')]),error
+			]), E('div',{'class':'right'},[
+				E('button',{type:'button','class':'btn',click:ui.hideModal},[_('Cancel')]),' ',save
+			])]);
+			field.focus();
+			field.select();
+		}},[cards.icon('edit')]);
+	edit.disabled = L.hasViewPermission() !== true;
+	var header = box('ap-header',[
+		cards.productImage(dev),
+		box('stack tp-ap-info',[box('row tp-ap-heading',[title,edit]),meta]),
+		box('row tp-ap-summary')
+	]);
+	header.refresh = function () {
+		update();
+		header.querySelector('.tp-ap-summary').replaceChildren(
+			box('row tp-ap-clients',[cards.icon('clients'),_('Clients'),E('strong',{},[dev.connected ? String((dev.stations || []).length) : '—'])]),
+			cards.badge(dev.connected ? _('Online') : _('Offline'),dev.connected ? 'good' : 'bad')
+		);
+	};
+	header.refresh();
+	return header;
+}
+
+function apCard(viewSelf, dev, actions) {
+	var box = cards.box, choices = [], id = 'panel-' + encodeURIComponent(idOf(dev));
+	var ports = actions[0], maintenance = actions[1], country = actions[2], firmware = actions[3];
+	var tabs = E('div',{'class':'tp-ap-tabs',role:'tablist','aria-label':_('Access point')});
+	var panels = box('ap-panels');
+	function select(index, focus) {
+		choices.forEach(function (item,i) {
+			item.tab.setAttribute('aria-selected',String(i === index));
+			item.tab.tabIndex = i === index ? 0 : -1;
+			item.panel.hidden = i !== index;
+		});
+		if (focus) choices[index].tab.focus();
+	}
+	function section(label, glyph, children) {
+		var index = choices.length, key = id + '-' + index;
+		var panel = E('div',{'class':'tp-ap-panel',role:'tabpanel',id:key,'aria-labelledby':key+'-tab'},children);
+		var tab = E('button',{'class':'tp-ap-tab',type:'button',role:'tab',id:key+'-tab','aria-controls':key,
+			click:function () { select(index); },
+			keydown:function (e) {
+				var n = choices.length;
+				var next = {ArrowRight:(index+1)%n,ArrowLeft:(index+n-1)%n,Home:0,End:n-1}[e.key];
+				if (typeof next === 'number') { e.preventDefault(); select(next,true); }
+			}},[cards.icon(glyph),label]);
+		choices.push({tab:tab,panel:panel});
+		tabs.append(tab);
+		panels.append(panel);
+	}
+	var warning = E('span',{'class':'tp-alert-dot'},['!']);
+	section(_('Wireless networks'),'wifi',[cards.networks(dev)]);
+	if (ports) {
+		section(_('LAN ports'),'ethernet',[ports]);
+		choices[1].tab.append(warning);
+	}
+	section(_('Maintenance'),'settings',[
+		box('row tp-equipment',[cards.fact(_('Hardware'),dev.hardware || '—'),cards.fact(_('Indicator light'),tr.state(dev.led))]),
+		country,maintenance
+	]);
+	section(_('Firmware'),'server',[cards.fact(_('Firmware'),dev.firmware || '—'),firmware]);
+	select(0);
+	var header = apHeader(viewSelf, dev), delivery = box('row tp-delivery');
+	var card = box('card tp-device tp-ap-card',[header,box('ap-nav',[tabs,delivery]),panels]);
+	function status() {
+		warning.hidden = !/^(failed|timed_out)$/.test(dev.port_vlan_status);
+		delivery.replaceChildren(box('muted',[_('Wireless delivery')]),
+			cards.badge(tr.state(dev.apply_status,'apply'),cards.tone(dev.apply_status)));
+	}
+	status();
+	// Keep tab focus, the alias editor and all input nodes intact across polls.
+	card.refresh = function (latest) {
+		if (dev.model !== latest.model)
+			header.querySelector('.tp-unit').replaceWith(cards.productImage(latest));
+		Object.assign(dev,latest);
+		header.refresh();
+		status();
+		choices[0].panel.replaceChildren(cards.networks(dev));
+		card.querySelector('.tp-equipment').replaceChildren(cards.fact(_('Hardware'),dev.hardware || '—'),
+			cards.fact(_('Indicator light'),tr.state(dev.led)));
+		if (ports) ports.refresh();
+	};
+	return card;
+}
+
 function portPanel(viewSelf, dev, devices) {
 	var box = cards.box;
 	if (!dev.port_vlan_supported)
 		return '';
 	var inputs = (dev.port_vlans || [0, 0, 0, 0]).map(cards.vlanField);
-	var busy = dev.port_vlan_status === 'pending';
-	var disabled = !dev.connected || busy || dev.apply_status !== 'confirmed';
-	var status = dev.port_vlan_status ? tr.state(dev.port_vlan_status, 'apply') :
-		(dev.port_vlans ? _('Last confirmed') : _('Not configured by TPAC'));
+	var dirty = false;
+	inputs.forEach(function (field) { field.addEventListener('input',function () { dirty = true; }); });
 	function refresh(tries) {
 		return new Promise(function (resolve) { window.setTimeout(resolve, 1000); }).then(function () { return callAps(); }).then(function (data) {
 			var ap = (data.devices || []).find(function (d) { return idOf(d) === idOf(dev); });
@@ -60,20 +180,33 @@ function portPanel(viewSelf, dev, devices) {
 			}).catch(notifyError);
 		})
 	}, _('Apply port VLANs'));
-	apply.disabled = disabled;
-	return box('stack tp-foot', [
-		box('row tp-between', [E('strong', {}, [_('LAN port VLANs')]), cards.badge(status,
-			dev.port_vlan_status === 'confirmed' ? 'good' : dev.port_vlan_status ? 'warn' : 'neutral')]),
+	var state = box('row');
+	var hint = box('muted', [_('Wait for the AP to be online and wireless configuration to finish.')]);
+	var buttons = box('row', [apply, E('button', { 'class': 'btn cbi-button', 'click': function () {
+		dirty = true;
+		inputs.forEach(function (field) { field.value = ''; });
+	} }, _('Clear fields'))]);
+	var editor = box('stack tp-port-editor', [
+		box('row tp-between', [E('strong', {}, [_('LAN port VLANs')]), state]),
 		box('ports', inputs.map(function (field, i) {
-			field.disabled = disabled;
-			return E('label', { 'class': 'tp-stack' }, ['LAN ' + (i + 1), field]);
+			return E('label', { 'class': 'tp-stack' }, [box('row tp-jack', [cards.icon('ethernet'), 'LAN ' + (i + 1)]), field]);
 		})),
-		cards.vlanHelp(devices),
-		disabled ? box('muted', [_('Wait for the AP to be online and wireless configuration to finish.')]) :
-			box('row', [apply, E('button', { 'class': 'btn cbi-button', 'click': function () {
-				inputs.forEach(function (field) { field.value = ''; });
-			} }, _('Clear fields'))])
+		cards.vlanHelp(devices),hint,buttons
 	]);
+	editor.refresh = function () {
+		var disabled = !dev.connected || dev.port_vlan_status === 'pending' || dev.apply_status !== 'confirmed';
+		var label = dev.port_vlan_status ? tr.state(dev.port_vlan_status, 'apply') :
+			(dev.port_vlans ? _('Last confirmed') : _('Not configured by TPAC'));
+		state.replaceChildren(cards.badge(label, cards.tone(dev.port_vlan_status)));
+		hint.hidden = !disabled;
+		buttons.hidden = disabled;
+		inputs.forEach(function (field,i) {
+			field.disabled = disabled;
+			if (!dirty && field !== document.activeElement) field.value = (dev.port_vlans || [])[i] || '';
+		});
+	};
+	editor.refresh();
+	return editor;
 }
 
 return view.extend({
@@ -82,8 +215,10 @@ return view.extend({
 	},
 
 	render: function (data) {
+		if (data && data.ok === false)
+			return cards.root('aps',[cards.box('problem',[tr.error(data,_('Unreachable'))])]);
 		var devices = (data && data.devices) || [];
-		var viewSelf = this;
+		var viewSelf = this, byId = new Map();
 		var box = cards.box;
 		var blocks = [box('row tp-between', [box('title', [_('Access points')]), cards.link('profiles', _('Wi-Fi profiles'))])];
 
@@ -94,10 +229,9 @@ return view.extend({
 			var pkgInput = E('input', { 'type': 'text', 'placeholder': _('firmware zip name') });
 			var updateBox = E('pre', { 'style': 'white-space:pre-wrap' }, '');
 
-			var deviceCard = cards.device(dev, [], [
+			var deviceCard = apCard(viewSelf, dev, [
 				portPanel(viewSelf, dev, data.vlan_devices),
-				E('details', { 'class': 'tp-foot' }, [
-					E('summary', {}, [_('Maintenance')]),
+				box('stack tp-ap-tools', [
 					box('row', [
 						E('button', {
 							'class': 'btn cbi-button',
@@ -158,8 +292,7 @@ return view.extend({
 						})
 					}, _('Set country'))
 				]),
-				E('details', { 'class': 'tp-foot' }, [
-					E('summary', {}, [_('Firmware')]),
+				box('stack tp-ap-tools', [
 					box('row', [
 					E('button', {
 						'class': 'btn cbi-button',
@@ -188,6 +321,7 @@ return view.extend({
 			]);
 			deviceCard.id = 'ap-' + encodeURIComponent(id);
 			deviceCard.style.scrollMarginTop = '6rem';
+			byId.set(id,deviceCard);
 			blocks.push(deviceCard);
 			if (location.hash === '#' + deviceCard.id)
 				requestAnimationFrame(function () {
@@ -200,7 +334,20 @@ return view.extend({
 		if (blocks.length === 1)
 			blocks.push(box('card tp-empty', [cards.icon('ap'), _('No adopted access points')]));
 
-		return cards.root('aps', blocks);
+		var root = cards.root('aps', blocks);
+		function tick() {
+			if (!root.isConnected) { poll.remove(tick); return; }
+			if (document.hidden) return;
+			return callAps().then(function (result) {
+				if (!Array.isArray(result.devices)) return;
+				result.devices.forEach(function (latest) {
+					var card = byId.get(idOf(latest));
+					if (card && latest.status === 'adopted') card.refresh(latest);
+				});
+			}).catch(function () { /* Retry without erasing unsaved edits. */ });
+		}
+		if (byId.size) requestAnimationFrame(function () { if (root.isConnected) poll.add(tick,10); });
+		return root;
 	},
 
 	handleSaveApply: null,

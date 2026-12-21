@@ -46,7 +46,7 @@ return view.extend({
 							c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(), 'blue') : ''])),
 						cards.fact(_('SSID'), c.ssid || '—'),
 						cards.fact('VLAN', c.vlan == null ? '—' : c.vlan ? String(c.vlan) : _('Untagged')),
-						cards.fact(_('AP'), c.ap || '—'), cards.fact(_('Signal'), c.rssi != null ? String(c.rssi) : '—')]),
+						cards.fact(_('AP'), c.ap_alias || c.ap || '—'), cards.fact(_('Signal'), c.rssi != null ? String(c.rssi) : '—')]),
 					E('details', { 'class': 'tp-rename' }, [E('summary', {}, [_('Rename')]), box('row', [
 						input,
 						E('button', {

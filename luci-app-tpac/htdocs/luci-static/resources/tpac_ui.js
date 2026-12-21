@@ -6,6 +6,7 @@
 // Keep the dashboard self-contained. All data, including SSIDs, is passed as
 // text children, never as HTML. Only these fixed paths are drawn as icons.
 var paths = {
+	ethernet: 'M3 4h18v12h-4v4H7v-4H3zM7 8v3m3-3v3m4-3v3m3-3v3',
 	edit: 'M4 16l12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4',
 	ap: 'M12 13a1 1 0 1 1 0-2 1 1 0 0 1 0 2 M8 8a5.7 5.7 0 0 0 0 8m8 0a5.7 5.7 0 0 0 0-8M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14',
 	wifi: 'M2 8q10-8 20 0 M5.5 12q6.5-5.4 13 0 M9 16q3-2.5 6 0 M12 20v-.3',
@@ -82,45 +83,56 @@ function productImage(dev) {
 	return box('unit', [img]);
 }
 
-function device(dev, actions, details) {
-	var id = dev.identity || dev.base_mac || '—';
-	var slots = dev.apply_slots || {};
-	// The delivery log retains successful deletions. They are no longer active WLANs.
-	var bands = Object.keys(slots).filter(function (name) {
-		return slots[name].op !== 'delete' || slots[name].state !== 'succeeded';
-	}).sort().map(function (name) {
-		var slot = slots[name], match = /^radio([12])_wlan(\d+)$/.exec(name);
-		var five = match && match[1] === '2';
-		var band = match ? (five ? '5 GHz' : '2.4 GHz') : name;
-		var info = dev.radio_admin_only && match ? _('Configured channel %s').format(five ? 36 : 1) : '';
+function networks(dev) {
+	var groups = new Map(), slots = dev.apply_slots || {};
+	Object.keys(slots).sort().forEach(function (name) {
+		var slot = slots[name];
+		if (slot.op === 'delete' && slot.state === 'succeeded') return;
+		var match = /^radio([12])_wlan(\d+)$/.exec(name);
+		var radio = match ? Number(match[1]) : null, key = radio || name;
+		if (!groups.has(key)) groups.set(key, []);
 		var vlan = dev.assigned_vlans && dev.assigned_vlans[name];
-		var showState = !/^(confirmed|succeeded|unchanged)$/.test(slot.state);
-		return box('band ' + (five ? 'tp-blue' : 'tp-green'), [
-			box('row tp-between', [box('row tp-band-label', [icon('wifi'), band]), box('muted', [info])]),
-			box('ssid', [slot.ssid || '—']),
-			vlan || showState || slot.message ? box('row', [
-				vlan ? vlanBadge(vlan) : '', showState ? badge(tr.state(slot.state, 'apply'), tone(slot.state)) : '',
+		var count = (dev.stations || []).filter(function (s) { return s.slot === name; }).length;
+		var state = slot.state && !/^(confirmed|succeeded|unchanged)$/.test(slot.state);
+		groups.get(key).push(box('wlan', [
+			box('row tp-between tp-network-row', [
+				box('ssid', [slot.ssid || '—']),
+				box('row tp-wlan-extra', [
+					vlan ? vlanBadge(vlan) : '',
+					dev.connected ? E('span', {'class':'tp-joined', title:_('Clients')}, [icon('clients'), String(count)]) : ''
+				])
+			]),
+			state || slot.message ? box('row', [state ? badge(tr.state(slot.state,'apply'),tone(slot.state)) : '',
 				slot.message ? tr.message(slot.message) : '']) : ''
-		]);
+		]));
 	});
+	if (!groups.size) return box('muted', [_('No status reported')]);
+	return box('radios',Array.from(groups,function (entry) {
+		var radio = entry[0], high = radio === 2, known = high || radio === 1;
+		var band = known ? (high ? '5 GHz' : '2.4 GHz') : radio;
+		var channel = dev.radio_admin_only && known ? _('Configured channel %s').format(high ? 36 : 1) : '';
+		return box('radio ' + (high ? 'tp-blue' : 'tp-green'), [
+			box('row tp-between tp-radio-head', [box('row tp-band-label', [icon('wifi'),band]),box('muted',[channel])])
+		].concat(entry[1]));
+	}));
+}
+
+function device(dev, actions) {
+	var id = dev.identity || dev.base_mac || '—';
 	return box('card tp-device', [
 		box('row tp-between', [
 			box('row', [productImage(dev), box('stack', [
-				box('name', [[dev.wtp_name, dev.model].filter(Boolean).join(' · ') || _('Access point')]), box('meta', [E('span', {}, [dev.source_ip || '—']), E('span', {}, [id])])
+				box('name', [dev.alias || dev.wtp_name || dev.model || _('Access point')]),
+				box('meta', [[dev.alias || dev.wtp_name ? dev.model : '',dev.source_ip,id].filter(Boolean).join(' · ')])
 			])]),
 			badge(dev.connected ? _('Online') : _('Offline'), dev.connected ? 'good' : 'bad')
 		]),
-		details ? box('facts', [
-			fact(_('Firmware'), dev.firmware || '—'), fact(_('Hardware'), dev.hardware || '—'),
-			fact(_('Clients'), dev.connected && dev.stations ? String(dev.stations.length) : '—'),
-			fact(_('Indicator light'), tr.state(dev.led))
-		]) : '',
-		bands.length ? box('bands', bands) : box('muted', [_('No status reported')]),
+		networks(dev),
 		box('row tp-between tp-foot', [
 			box('row', [box('muted', [_('Wireless delivery')]), badge(tr.state(dev.apply_status, 'apply'), tone(dev.apply_status))]),
 			box('row', actions)
 		])
-	].concat(details || []));
+	]);
 }
 
 function fact(label, value) {
@@ -131,8 +143,8 @@ function events(list, limit) {
 	if (!list.length) return box('empty', [icon('pulse'), _('No events')]);
 	return box('events', list.slice(-limit).reverse().map(function (ev) {
 		var data = ev.data || {}, leave = /disassoc|disconnect|leave/.test(ev.event);
-		var who = [data.ssid, ev.identity].filter(Boolean);
-		if (limit > 5 && data.ap && data.ap !== ev.identity) who.push('AP ' + data.ap);
+		var who = [data.ssid, ev.ap_alias || ev.identity].filter(Boolean);
+		if (limit > 5 && data.ap && data.ap !== ev.identity) who.push(ev.client_ap_alias || 'AP ' + data.ap);
 		return box('event', [
 			box('tile ' + (leave ? 'tp-neutral' : /fail|reject|timeout/.test(ev.event) ? 'tp-bad' : 'tp-green'), [icon(leave ? 'left' : 'pulse')]),
 			box('stack', [box('event-name', [tr.eventTitle(ev) || tr.event(ev.event)]), who.length ? box('muted', [who.join(' · ')]) : '']),
@@ -172,9 +184,9 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=24' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=27a' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, heading: heading, badge: badge, section: section,
-	device: device, link: link, events: events, fact: fact
+	device: device, networks: networks, tone: tone, link: link, events: events, fact: fact
 });

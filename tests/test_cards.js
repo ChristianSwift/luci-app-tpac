@@ -68,6 +68,14 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
     assert.deepEqual(fields.filter(e => e.class === 'tp-ssid').map(e => e.body[0]), [name, 'Keep']);
     assert.ok(!fields.some(e => e.body === name));
     assert.ok(!fields.some(e => Array.isArray(e.body) && e.body.some(v => typeof v === 'string' && v.includes('Configured channel'))));
+    fields.length = 0;
+    cards.device({alias:'客厅 <AP>', model:'TL-AP', connected:true, apply_slots:{
+        radio1_wlan1:{ssid:'Main',state:'succeeded'},radio1_wlan2:{ssid:'Guest',state:'succeeded'},
+        radio2_wlan1:{ssid:'Fast',state:'succeeded'}
+    }}, []);
+    assert.ok(fields.some(e => e.class === 'tp-name' && e.body[0] === '客厅 <AP>'));
+    assert.equal(fields.filter(e => e.class && e.class.startsWith('tp-radio tp-')).length,2);
+    assert.equal(fields.filter(e => e.class === 'tp-ssid').length,3);
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
         read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
     clientView.render([{clients: [

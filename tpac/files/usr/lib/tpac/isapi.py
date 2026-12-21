@@ -203,6 +203,14 @@ class IsapiApp:
             except ValueError as exc:
                 raise ApiError(400, "bad_request", str(exc)) from exc
             return 200, {"ok": True, "identity": identity}
+        if route == f"{PREFIX}/ap_alias" and method == "POST":
+            try:
+                alias = self.controller.set_ap_alias(data.get("identity"), data.get("alias"))
+            except ValueError as exc:
+                raise ApiError(400, "bad_request", str(exc)) from exc
+            except OSError as exc:
+                raise ApiError(500, "internal", "Could not save AP alias") from exc
+            return 200, {"ok": True, "alias": alias}
         if route == f"{PREFIX}/port_vlans" and method == "POST":
             try:
                 return 202, self.controller.set_port_vlans(str(data.get("identity", "")).lower(), data.get("vlans"))
@@ -345,6 +353,7 @@ class IsapiApp:
                     {
                         **station,
                         "ap": device.get("identity") or device.get("base_mac"),
+                        "ap_alias": device.get("alias", ""),
                         "ap_model": device.get("model"),
                         "name": names.get(mac),
                     }

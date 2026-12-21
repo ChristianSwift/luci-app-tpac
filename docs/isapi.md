@@ -153,3 +153,9 @@ POST /profiles 允许以 `2.4GHz` 和 `5GHz` 作为 wlans 的键，各自包含 
 ## 仪表盘
 
 `GET /dashboard` 返回 Vantage v1 只读状态卡，鉴权规则同上。`items` 包含在线、离线、待收养 AP 数量，无线客户端总数、2.4 GHz 和 5 GHz 客户端数、已启用配置数和已确认无线配置的 AP 数量。客户端只统计在线 AP，按 MAC 去重，频段未知时仅计入总数。已启用配置包括至少有一个启用 WLAN 的配置。确认数以在线 AP 为分母，表示控制器收到的确认，无法证明实际广播。响应不含地址、设备清单或无线配置。
+
+## 接入点别名
+
+`POST /ap_alias` 接受 `{"identity":"02:00:00:00:00:01","alias":"会议室"}`，成功返回 `{"ok":true,"alias":"会议室"}`。仅适用于已收养 AP。名称去除首尾空格后最多 32 个可显示字符。发送空字符串清除别名，缺失字段返回 400。LuCI 使用仅写权限下的 `tpac.ap_alias`。
+
+`GET /aps` 和 `GET /aps/<identity>` 提供 `alias`。`GET /clients` 的 `ap_alias` 对应客户端所属 AP。`GET /events` 中 `ap_alias` 与 `client_ap_alias` 分别对应事件标识和 `data.ap`，读取时取当前名称。设备标识、型号、客户端名称和摘要接口不变。

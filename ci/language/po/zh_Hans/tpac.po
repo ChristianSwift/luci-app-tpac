@@ -1485,3 +1485,30 @@ msgstr "展开"
 
 msgid "Loading…"
 msgstr "加载中…"
+
+msgid "AP alias"
+msgstr "AP 别名"
+
+msgid "Edit AP alias"
+msgstr "编辑 AP 别名"
+
+msgid "Enter a printable AP alias"
+msgstr "别名不能包含控制字符或不可见字符"
+
+msgid "AP alias must be at most 32 characters"
+msgstr "AP 别名最多 32 个字符"
+
+msgid "Only adopted access points can be renamed"
+msgstr "只能为已收养的 AP 设置别名"
+
+msgid "Could not save AP alias"
+msgstr "无法保存 AP 别名"
+
+msgid "Up to 32 characters. Leave blank to restore the default name."
+msgstr "最多 32 个字符，留空恢复默认名称。"
+
+msgid "LAN ports"
+msgstr "有线网口"
+
+msgid "Wireless networks"
+msgstr "无线网络"

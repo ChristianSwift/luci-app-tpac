@@ -66,6 +66,8 @@ License: GPL-3.0-only
 Installed-Size: {sum(len(raw) for raw, _ in data.values())}
 Description: TPAC {name} for OpenWrt 24.10
 """
+    if name == 'luci-app-tpac-vantage-dashboard':
+        metadata += "Conflicts: luci-app-tpac-dashboard\nReplaces: luci-app-tpac-dashboard\n"
     ctrl = {'control': (metadata.encode(), 0o644)}
     for method in ('postinst', 'prerm'):
         ctrl[method] = (HOOK.replace('METHOD', method).encode(), 0o755)
@@ -94,12 +96,12 @@ def verify(path):
             elif name == 'luci-app-tpac':
                 assert data.getmember('./usr/libexec/rpcd/vantage.tile.tpac').mode == 0o755
                 data.getmember('./www/luci-static/resources/tpac_advanced.js')
-            elif name == 'luci-app-tpac-dashboard':
+            elif name == 'luci-app-tpac-vantage-dashboard':
                 assert data.getmember('./www/luci-static/resources/preload').isdir()
                 for name_js in ('tpac_stats', 'tpac_charts', 'view/tpac/topology', 'preload/tpacdash'):
                     data.getmember('./www/luci-static/resources/' + name_js + '.js')
                 data.getmember('./www/luci-static/resources/tpac_charts.css')
-                data.getmember('./usr/share/luci/menu.d/luci-app-tpac-dashboard.json')
+                data.getmember('./usr/share/luci/menu.d/luci-app-tpac-vantage-dashboard.json')
             else:
                 data.getmember('./usr/lib/lua/luci/i18n/tpac.zh-cn.lmo')
     return name
@@ -108,10 +110,10 @@ def verify(path):
 package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
-package('luci-app-tpac-dashboard', 'luci-app-tpac',
-        [('luci-app-tpac-dashboard/root', ''), ('luci-app-tpac-dashboard/htdocs', 'www/')])
+package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',
+        [('luci-app-tpac-vantage-dashboard/root', ''), ('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
-assert len(packages) == 4 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-app-tpac-dashboard', 'luci-i18n-tpac-zh-cn'}
+assert len(packages) == 4 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
 bundle = OUT/f'TPAC-{VERSION}-zh-cn.zip'
 with zipfile.ZipFile(bundle, 'w') as z:
     for path in packages:

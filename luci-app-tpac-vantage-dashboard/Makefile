@@ -6,6 +6,8 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=TPAC wireless topology and Vantage charts
 LUCI_DEPENDS:=+luci-app-tpac
+PKG_CONFLICTS:=luci-app-tpac-dashboard
+PKG_REPLACES:=luci-app-tpac-dashboard
 LUCI_PKGARCH:=all
 
 PKG_LICENSE:=GPL-3.0-only

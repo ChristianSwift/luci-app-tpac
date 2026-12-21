@@ -24,7 +24,7 @@ function collect(devices) {
 		if (d.status !== 'adopted') { pending++; return; }
 		var id = String(d.identity || d.base_mac || '').toLowerCase();
 		var ap = {
-			id:id, model:d.model || '', ip:d.source_ip || '', online:!!d.connected,
+			id:id, alias:d.alias || '', model:d.model || '', ip:d.source_ip || '', online:!!d.connected,
 			problem:[d.apply_status,d.port_vlan_status].some(function (s) { return s === 'failed' || s === 'timed_out'; }),
 			syncing:d.apply_status === 'pending' || d.port_vlan_status === 'pending',
 			clients:[], radios:[false,false]

@@ -33,7 +33,7 @@ luci-app-tpac/          # 本地 feed / git root
 ├── docs/isapi.md
 ├── tpac/               # 守护进程包
 ├── luci-app-tpac/      # LuCI 包
-└── luci-app-tpac-dashboard/  # 可选的无线拓扑和仪表盘图表
+└── luci-app-tpac-vantage-dashboard/  # 可选的无线拓扑和仪表盘图表
 ```
 
 ## 依赖
@@ -107,9 +107,15 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 非 loopback 绑定（例如 `0.0.0.0`）时必须配置 `tpac.main.isapi_token`，否则 `tpacd` 拒绝启动。
 
+## 接入点与别名
+
+在 **服务 → TPAC → 接入点** 点击设备名称旁的铅笔。别名最多 32 个可显示字符，留空保存可恢复默认名称。控制器按设备标识保存别名，重启、重连或 IP 变化时保留，忘记设备时移除。改名不下发无线配置。概览、客户端、事件、无线配置分配和拓扑优先显示别名，产品图仍按真实型号匹配。
+
+接入点卡片按频段归并 SSID，每行显示对应 VLAN 和终端数。通过卡片内的选项卡切换到有线网口、设备维护和固件。页面每 10 秒刷新已列出的 AP 状态，保留网口编辑草稿。
+
 ## 无线拓扑和 Vantage 仪表盘
 
-安装 `luci-app-tpac-dashboard` 后，进入 **服务 → TPAC → 无线拓扑**。独立页面不依赖特定主题。使用 Vantage 1.4.1 时，在 **仪表盘 → 自定义 → 无线控制器** 中启用卡片。新安装后若原标签页只显示摘要，请在新标签页打开 LuCI，让它重新扫描预加载模块。
+安装 `luci-app-tpac-vantage-dashboard` 后，进入 **服务 → TPAC → 无线拓扑**。独立页面不依赖特定主题。使用 Vantage 1.4.1 时，在 **仪表盘 → 自定义 → 无线控制器** 中启用卡片。新安装后若原标签页只显示摘要，请在新标签页打开 LuCI，让它重新扫描预加载模块。
 
 - 拓扑按控制器、AP、频段展示。连线动画表示管理连接和频段分配状态，不代表实际流量或无线信号强度。点击「管理」定位对应 AP。无法取得产品图时使用本地图形。
 - 频段环形图和信号条形图统计在线 AP 的客户端，按 MAC 去重。点击负载行或选择 AP 可筛选这两张图。没有上报的值单列，离线 AP 不计入客户端。
@@ -129,7 +135,11 @@ GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 
 ```sh
 opkg update
 opkg install ./tpac_*.ipk ./luci-app-tpac_*.ipk ./luci-i18n-tpac-zh-cn_*.ipk
-opkg install ./luci-app-tpac-dashboard_*.ipk  # 可选
+# 从旧扩展升级时，先移除旧包以免文件冲突
+if opkg list-installed | grep -q '^luci-app-tpac-dashboard - '; then
+    opkg remove luci-app-tpac-dashboard
+fi
+opkg install ./luci-app-tpac-vantage-dashboard_*.ipk  # 可选
 ```
 
 从早期手工测试包升级时，若旧进程仍在运行，执行一次 `/etc/init.d/tpac restart`。AP 会短暂重新连接控制器。

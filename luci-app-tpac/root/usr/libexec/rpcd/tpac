@@ -157,6 +157,10 @@ case "$1" in
 			json_add_string package ""
 			json_add_string identifier ""
 		json_close_object
+		json_add_object ap_alias
+			json_add_string identity ""
+			json_add_string alias ""
+		json_close_object
 		json_add_object client_name
 			json_add_string mac ""
 			json_add_string name ""
@@ -213,7 +217,7 @@ case "$1" in
 				input="$(read_input)"
 				emit_raw_or_error "$(http_call POST "/$2" "$input")"
 				;;
-			product_photo|port_vlans|profile_options|profile_vlans|profile_members|assign_profiles|set_country|led|check_ap_update|upgrade_ap)
+			product_photo|ap_alias|port_vlans|profile_options|profile_vlans|profile_members|assign_profiles|set_country|led|check_ap_update|upgrade_ap)
 				input="$(read_input)"
 				emit_raw_or_error "$(http_call POST "/$2" "$input")"
 				;;

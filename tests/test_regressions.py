@@ -38,6 +38,61 @@ def make_controller(state: Path, port: int = 0) -> Controller:
         )
 
 
+class ApAliasTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.c = make_controller(self.root)
+        self.key = "02:00:00:00:00:ab"
+        self.c._devices[self.key] = dict(identity=self.key, base_mac=self.key,
+                                          source_ip='192.0.2.8', model='AP model')
+        self.c.adopt(self.key)
+        self.app = IsapiApp(self.c, state_dir=self.root)
+
+    def rename(self, alias):
+        body = json.dumps(dict(identity=self.key.upper(), alias=alias)).encode()
+        return self.app.handle('POST','/ISAPI/TPAC/V1/ap_alias',body,{})[1]
+
+    def test_alias_survives_restart_without_device_writes(self):
+        label = '二楼 <AP> & Studio'
+        with mock.patch.object(self.c, '_apply') as apply:
+            self.assertEqual(self.rename(' '+label+' ')['alias'], label)
+            apply.assert_not_called()
+        restarted = make_controller(self.root)
+        restarted._devices[self.key]['source_ip'] = '192.0.2.18'
+        dev, = restarted.devices(enrich=False)
+        self.assertEqual((dev['alias'],dev['model'],dev['identity']), (label,'AP model',self.key))
+        restarted.record(self.key,'online','Online')
+        self.assertEqual(restarted.events()['events'][-1]['ap_alias'],label)
+        self.assertEqual(restarted._devices[self.key]['profiles'],self.c._devices[self.key]['profiles'])
+        self.assertEqual(self.rename('  ')['alias'],'')
+        self.assertEqual(make_controller(self.root).devices(enrich=False)[0]['alias'],'')
+
+    def test_ap_alias_errors_leave_state_intact(self):
+        self.rename('东'*32)
+        for value in ('1'*33, 'a\nb',None,[],False,'\x00','\u202e'):
+            with self.assertRaises(ApiError) as ctx:
+                self.rename(value)
+            self.assertEqual(ctx.exception.status,400)
+        with mock.patch('tpac.controller.atomic_write_json',side_effect=OSError('full')):
+            with self.assertRaises(ApiError):
+                self.rename('new')
+        self.assertEqual(self.c.devices(enrich=False)[0]['alias'],'东'*32)
+        self.assertTrue(self.c.forget(self.key))
+        self.assertNotIn(self.key,self.c._ap_aliases)
+        with self.assertRaises(ApiError):
+            self.rename('forgotten')
+
+    def test_ap_alias_does_not_replace_client_or_station_identity(self):
+        self.rename('West')
+        self.c._stations.apply(self.key,[dict(op='assoc',mac='02:00:00:00:00:01',radio=2,wlan=1,rssi=-61)])
+        client, = self.app._clients()
+        self.assertEqual(client['ap_alias'],'West')
+        self.assertEqual(client['ap'],self.key)
+        self.assertNotIn('West',json.dumps(self.app.handle('GET','/ISAPI/TPAC/V1/dashboard',b'',{})[1]))
+
+
 class DashboardTests(unittest.TestCase):
     def test_counts_are_anonymous_and_deduplicated(self):
         from tpac.isapi import dashboard_tile
@@ -1154,6 +1209,8 @@ class AclTests(unittest.TestCase):
         read_methods = acl["luci-app-tpac"]["read"]["ubus"]["tpac"]
         write_methods = acl["luci-app-tpac"]["write"]["ubus"]["tpac"]
         self.assertNotIn("*", read_methods)
+        self.assertNotIn("ap_alias", read_methods)
+        self.assertIn("ap_alias", write_methods)
         self.assertNotIn("factory_reset", read_methods)
         self.assertIn("factory_reset", write_methods)
         self.assertIn("status", read_methods)

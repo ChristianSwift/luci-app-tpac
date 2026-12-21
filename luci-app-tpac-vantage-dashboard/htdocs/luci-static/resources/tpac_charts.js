@@ -109,7 +109,7 @@ function topology(data, selected) {
 				});
 		});
 		var card = el('ap', [photo(a),el('info',[
-			text('strong',a.model || a.id),text('sub',a.ip || a.id),
+			text('strong',a.alias || a.model || a.id),text('sub',a.ip || a.id),
 			el('status',[el('inline',[dot(tone(a)),state(a)]),go('aps',_('Manage'),a.id)])
 		])]);
 		return el('branch',[card,el('radios',radios)],'div',{'data-tone':tone(a),'data-selected':selected === a.id ? 'yes':'no'});
@@ -152,12 +152,12 @@ function loadChart(data, selected, choose) {
 			part.style.width = n/peak*100+'%';
 			return part;
 		});
-		var id = a.ip || a.id, title = _('Filter by AP') + ' · ' + id;
+		var id = a.ip || a.id, title = _('Filter by AP') + ' · ' + (a.alias || id);
 		var item = btn('loadrow',[
 			photo(a),
 			el('loadinfo',[
-				el('inline',[dot(tone(a)),text('strong',a.model || id)]),
-				text('sub',a.model ? id : state(a)),
+				el('inline',[dot(tone(a)),text('strong',a.alias || a.model || id)]),
+				text('sub',a.alias || a.model ? id : state(a)),
 				el('track',bars)
 			]),
 			text('num',a.online ? a.counts.total : '—')],
@@ -210,7 +210,7 @@ function attach(tile) {
 		if (!filtered) selected = '';
 		if (dispose) dispose();
 		var options = [E('option',{value:''},[_('All APs')])].concat(current.aps.map(function (a) {
-			return E('option',{value:a.id},[a.ip || a.id]);
+			return E('option',{value:a.id},[a.alias || a.ip || a.id]);
 		}));
 		dom.content(picker, options);
 		picker.value = selected;

@@ -181,3 +181,68 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac.tp-options input[type=checkbox] { flex: none; width: 18px; height: 18px; }
 .tpac.tp-options .tp-check:has(:disabled) { color: var(--secondary); }
 .tpac.tp-options .tp-tabs [aria-selected=true] { font-weight: 650; color: var(--primary, #008978); }
+
+/* Keep the access point identity and delivery state in view across tabs. */
+.tpac .tp-ap-card { container:ap / inline-size; gap:15px; padding:20px 22px; }
+.tpac .tp-ap-card:focus { outline:2px solid var(--accent-text,#147567); outline-offset:3px; }
+.tpac .tp-ap-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; }
+.tpac .tp-ap-header .tp-unit { width:58px; height:72px; }
+.tpac .tp-ap-header .tp-photo { height:70px; }
+.tpac .tp-ap-info { gap:5px; }
+.tpac .tp-ap-heading { gap:7px; }
+.tpac .tp-ap-title { font-size:1.25em; font-weight:630; line-height:1.35; letter-spacing:-.017em; }
+.tpac .tp-ap-info .tp-meta { line-height:1.55; }
+.tpac .tp-ap-card button:is(.tp-rename,.tp-ap-tab) {
+ display:inline-flex; align-items:center; justify-content:center; color:var(--secondary); background:transparent;
+ box-shadow:none; border:0; margin:0; cursor:pointer; height:auto; min-width:0; text-transform:none; font:inherit;
+}
+.tpac .tp-ap-card button.tp-rename { width:28px; height:28px; padding:5px; border-radius:7px; }
+.tpac .tp-rename svg,.tpac .tp-ap-tab svg,.tpac .tp-joined svg { width:16px; height:16px; }
+.tpac .tp-ap-card button.tp-rename:hover { background:var(--inset); color:var(--accent-text,#147567); }
+.tpac .tp-ap-summary { gap:20px; }
+.tpac .tp-ap-clients { color:var(--secondary); gap:7px; font-size:.93em; }
+.tpac .tp-ap-clients strong { font:600 1.18em var(--fixed); color:var(--text,inherit); }
+.tpac .tp-ap-nav { display:flex; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid var(--edge); }
+.tpac .tp-ap-tabs { display:flex; flex-wrap:wrap; align-items:stretch; gap:3px 22px; }
+.tpac .tp-ap-card button.tp-ap-tab { position:relative; gap:6px; padding:10px 1px 13px; font-size:.95em; font-weight:550; border-radius:0; }
+.tpac .tp-ap-card button.tp-ap-tab:hover { color:var(--text,inherit); }
+.tpac .tp-ap-card button.tp-ap-tab[aria-selected=true] { color:var(--accent-text,#147567); }
+.tpac .tp-ap-tab[aria-selected=true]::after { content:""; position:absolute; bottom:-1px; height:2px; border-radius:2px; inset-inline:0; background:currentColor; }
+.tpac .tp-delivery { gap:8px; padding-bottom:4px; }
+.tpac .tp-alert-dot { color:var(--err-text,#bc3025); font-weight:bold; }
+.tpac .tp-ap-panel[hidden] { display:none !important; }
+.tpac .tp-ap-panel,.tpac .tp-port-editor,.tpac .tp-ap-tools { display:grid; gap:15px; min-width:0; }
+.tpac .tp-ap-tools pre:empty { display:none; }
+.tpac .tp-equipment { gap:30px; }
+.tpac .tp-jack { gap:6px; font:550 .95em var(--fixed); }
+.tpac .tp-ports .tp-stack { gap:9px; }
+.tpac .tp-radios { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); }
+.tpac .tp-radio { min-width:0; background:var(--inset); border-radius:var(--r-lg,9px); padding:0 16px; }
+.tpac .tp-radio-head { min-height:42px; padding-top:5px; }
+.tpac .tp-radio .tp-band-label { font-size:1em; gap:7px; }
+.tpac .tp-wlan { display:grid; min-width:0; gap:4px; padding:10px 0; }
+.tpac .tp-wlan + .tp-wlan { border-top:1px solid var(--edge); }
+.tpac .tp-network-row { min-height:27px; gap:6px 12px; }
+.tpac .tp-wlan .tp-ssid { font-size:1.05em; font-weight:560; }
+.tpac .tp-wlan-extra { gap:12px; margin-left:auto; }
+.tpac .tp-joined { display:inline-flex; gap:6px; font: .94em var(--fixed); align-items:center; color:var(--secondary); }
+@container ap (max-width:760px) {
+ .tpac .tp-ap-nav { flex-direction:column-reverse; align-items:stretch; gap:4px; }
+ .tpac .tp-ap-tabs { justify-content:space-between; gap:4px; }
+ .tpac .tp-ap-header { grid-template-columns:auto minmax(0,1fr); gap:7px 10px; }
+ .tpac .tp-ap-summary { grid-column:1 / -1; justify-content:space-between; }
+ .tpac .tp-delivery { justify-content:space-between; }
+ .tpac .tp-ap-header .tp-unit { width:46px; }
+ .tpac .tp-ap-header .tp-photo { width:45px; height:62px; }
+ .tpac .tp-ap-title { font-size:1.11em; }
+ .tpac .tp-ap-info .tp-meta { font-size:.84em; }
+}
+@container ap (max-width:425px) {
+ .tpac .tp-ap-tab .tp-icon { display:none; }
+ .tpac .tp-ap-card button.tp-ap-tab { font-size:.91em; }
+ .tpac .tp-ports { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+ .tpac .tp-radio { padding:0 12px; }
+ .tpac .tp-ap-info .tp-meta { overflow-wrap:anywhere; }
+}
+@media (max-width:600px) { .tpac .tp-ap-card { padding:14px; gap:12px; } }
+.tpac .tp-ap-card [hidden] { display:none !important; }

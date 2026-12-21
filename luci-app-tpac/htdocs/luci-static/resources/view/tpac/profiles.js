@@ -171,7 +171,7 @@ function bandButton(viewSelf, profile, w, label) {
 }
 
 function apLabel(dev) {
-	return dev.wtp_name || [dev.model, dev.source_ip || dev.identity].filter(Boolean).join(' · ');
+	return dev.alias || dev.wtp_name || [dev.model, dev.source_ip || dev.identity].filter(Boolean).join(' · ');
 }
 
 function manageAPs(view, profile, devices, refresh) {
@@ -198,7 +198,7 @@ function manageAPs(view, profile, devices, refresh) {
 		checkbox.addEventListener('change', update);
 		return E('label', { 'class': 'tp-choice' }, [
 			checkbox, box('stack', [
-				box('name', [dev.wtp_name || dev.model || _('Access point')]),
+				box('name', [dev.alias || dev.wtp_name || dev.model || _('Access point')]),
 				box('meta', [[dev.source_ip, id].filter(Boolean).join(' · ')]),
 				full ? box('problem', [_('Not enough WLAN slots')]) : limit ?
 					box('muted', [_('Slots in use') + ' · 2.4 GHz ' + used[0] + '/' + limit + ' · 5 GHz ' + used[1] + '/' + limit]) : ''
