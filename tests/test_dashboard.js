@@ -40,14 +40,28 @@ console.log('TPAC charts: band, RSSI, load, roaming and translations OK');
     let frame, active, queries = 0, paints = 0;
     String.prototype.format = function(...args) { return this.replace(/%d/g,()=>args.shift()); };
     const baseclass = { extend: x=>x };
-    const E = () => ({style:{},append(){}, querySelector:()=>null, contains:()=>false, classList:{add(){}}, setAttribute(){}, isConnected:false});
+    const E = (tag,attrs={},children=[]) => ({cls:attrs.class,children,style:{},append(){}, querySelector:()=>null, contains:()=>false, classList:{add(){}}, setAttribute(){}, isConnected:false});
     const document = {getElementById:()=>true, addEventListener(){}, removeEventListener(){}};
     const cards = {root:E, icon:E};
     const rpc = {declare:()=>async()=>{ queries++; return {devices:[]}; }};
     const poll = {add(fn) { active = fn; fn(); },remove(fn){ if (active===fn) active=null; }};
-    const dom = {content(node,items){ if (items.length===2) paints++; }};
-    const mod = new Function('baseclass','rpc','poll','dom','cards','stats','E','_','document','L','requestAnimationFrame',
-        fs.readFileSync(path+'tpac_charts.js','utf8'))(baseclass,rpc,poll,dom,cards,stats,E,x=>x,document,{url:()=>''},fn=>{frame=fn;});
+    let sections, observeStyle, stopped = false, width = 1;
+    const dom = {content(node,items){
+        if (node.cls !== 'td-content') return;
+        paints++;
+        sections = items.map(item=>item.cls);
+    }};
+    const tile = {...E(), getClientRects:()=>[{}], style:{getPropertyValue(key){
+        assert.equal(key,'--w');
+        return String(width);
+    }}};
+    class Observer {
+        constructor(fn) { observeStyle = fn; }
+        observe(el,opts) { assert.equal(el,tile); assert.deepEqual(opts.attributeFilter,['style']); }
+        disconnect() { stopped = true; }
+    }
+    const mod = new Function('baseclass','rpc','poll','dom','cards','stats','E','_','document','L','requestAnimationFrame','MutationObserver',
+        fs.readFileSync(path+'tpac_charts.js','utf8'))(baseclass,rpc,poll,dom,cards,stats,E,x=>x,document,{url:()=>''},fn=>{frame=fn;},Observer);
     const root = mod.attach(null);
     assert.equal(queries,0);
     root.isConnected = true;
@@ -61,7 +75,27 @@ console.log('TPAC charts: band, RSSI, load, roaming and translations OK');
     root.isConnected = false;
     active();
     assert.equal(active,null);
-    console.log('Standalone polling starts after mount and stops after detaching');
+    assert.deepEqual(sections,['td-top','td-charts']);
+    assert.equal(observeStyle,undefined);
+    const embedded = mod.attach(tile);
+    embedded.isConnected = true;
+    frame();
+    await active();
+    const initial = queries;
+    assert.deepEqual(sections,['td-top']);
+    for (const [span,expected] of [[2,'td-chart'],[3,'td-chart'],[4,'td-charts'],[1,null],[0,'td-charts']]) {
+        const before = paints;
+        width = span;
+        observeStyle();
+        observeStyle(); // a position or height update must not rebuild topology
+        assert.deepEqual(sections,expected ? ['td-top',expected] : ['td-top']);
+        assert.equal(paints,before+(span===3 ? 0 : 1));
+        assert.equal(queries,initial);
+    }
+    embedded.isConnected = false;
+    active();
+    assert.equal(stopped,true);
+    console.log('Standalone and embedded charts: grid resizing, polling and cleanup OK');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
 // LuCI resolves the login page and /admin to its first eligible child

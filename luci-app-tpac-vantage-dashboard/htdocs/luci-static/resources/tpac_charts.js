@@ -173,10 +173,20 @@ function loadChart(data, selected, choose) {
 
 function attach(tile) {
 	if (!document.getElementById('tpac-charts-style'))
-		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_charts.css')+'?v=26b'}));
+		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_charts.css')+'?v=29'}));
 	var root = cards.root(tile ? 'embedded' : 'topology');
 	root.classList.add('td-root');
 	var selected = '', current, previous, fetching, dispose, summary = false;
+	var layout = 'full', gridObserver;
+	// Vantage writes --w on the tile when the user resizes it. It also
+	// updates position and height in the same style attribute.
+	function syncLayout() {
+		var span = Number(tile.style.getPropertyValue('--w'));
+		var next = span === 1 ? 'map' : span === 2 || span === 3 ? 'signal' : 'full';
+		if (next === layout) return;
+		layout = next;
+		if (current && previous != null) paint();
+	}
 	var tools = el('tools',[]), content = el('content',[]), notice = el('notice',[],'div',{'role':'status'});
 	var updated = el('sub',[], 'time');
 	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
@@ -217,7 +227,11 @@ function attach(tile) {
 		var c = filtered ? filtered.counts : current.all;
 		var old = root.querySelector('.td-viewport'), scroll = old ? old.scrollTop : 0;
 		var top = topology(current,selected);
-		dom.content(content,[top,el('charts',[distribution(c),signals(c),loadChart(current,selected,choose)])]);
+		var sections = [top];
+		if (layout === 'signal') sections.push(signals(c));
+		if (layout === 'full') sections.push(el('charts',[distribution(c),signals(c),loadChart(current,selected,choose)]));
+		content.setAttribute('data-layout',layout);
+		dom.content(content,sections);
 		var map = top.querySelector('.td-map');
 		dispose = map ? linkWires(map) : null;
 		if (map) map.parentElement.scrollTop = scroll;
@@ -254,6 +268,7 @@ function attach(tile) {
 	function tick() {
 		if (!root.isConnected) {
 			if (dispose) dispose();
+			if (gridObserver) gridObserver.disconnect();
 			document.removeEventListener('visibilitychange', tick);
 			poll.remove(tick);
 			return;
@@ -262,6 +277,11 @@ function attach(tile) {
 	}
 	requestAnimationFrame(function () {
 		if (!root.isConnected) return;
+		if (tile) {
+			gridObserver = new MutationObserver(syncLayout);
+			gridObserver.observe(tile,{attributes:true,attributeFilter:['style']});
+			syncLayout();
+		}
 		document.addEventListener('visibilitychange', tick);
 		poll.add(tick,10);
 		refresh();

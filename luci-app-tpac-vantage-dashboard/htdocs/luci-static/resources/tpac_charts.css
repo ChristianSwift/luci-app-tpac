@@ -107,6 +107,12 @@ html[data-darkmode="true"] .tpac.td-root {
 .td-root .td-loadinfo .td-track { height:5px; }
 .td-root .td-loadrow[aria-pressed="true"] { border-color:var(--td-low); }
 .td-root .td-loadrow .td-num,.td-root .td-grade .td-num { text-align:right; }
+/* Keep topology breakpoints relative to the map when signal is beside it. */
+.td-root .td-content[data-layout="signal"] { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.td-root .td-content[data-layout="signal"] .td-top { container:td / inline-size; }
+@container td (min-width:920px) {
+ .td-root .td-content[data-layout="signal"] { grid-template-columns:minmax(0,1fr) minmax(290px,30%); }
+}
 @container td (max-width:935px) {
  .td-root .td-charts { grid-template-columns:1fr 1fr; }
  .td-root .td-chart:last-child { grid-column:1/-1; }
