@@ -8,6 +8,12 @@ workflow:
 
 stages: [build, release]
 
+# Recover from Docker registry disconnects without retrying failed tests.
+default:
+  retry:
+    max: 2
+    when: [runner_external_dependency_failure, runner_system_failure]
+
 build:
   stage: build
   image: node:22-bookworm

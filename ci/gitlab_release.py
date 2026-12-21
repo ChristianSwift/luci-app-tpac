@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -15,11 +16,19 @@ name = env['CI_PROJECT_NAME']
 title = f"{name} {tag}" + (' (pre-release)' if '-' in tag else '')
 
 
+# Use the runner's CA chain for internal GitLab instances. If it is incomplete,
+# set SSL_CERT_FILE to a GitLab file variable containing the PEM issuer bundle.
+tls = ssl.create_default_context()
+runner_ca = env.get('CI_SERVER_TLS_CA_FILE')
+if runner_ca and Path(runner_ca).is_file():
+    tls.load_verify_locations(cafile=runner_ca)
+
+
 def upload(path, method, data, content_type):
     req = Request(base + path, data=data, method=method)
     req.add_unredirected_header('JOB-TOKEN', env['CI_JOB_TOKEN'])
     req.add_header('Content-Type', content_type)
-    with urlopen(req, timeout=60) as result:
+    with urlopen(req, timeout=60, context=tls) as result:
         print(method, path, result.status)
 
 
