@@ -76,6 +76,15 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
     assert.ok(fields.some(e => e.class === 'tp-name' && e.body[0] === '客厅 <AP>'));
     assert.equal(fields.filter(e => e.class && e.class.startsWith('tp-radio tp-')).length,2);
     assert.equal(fields.filter(e => e.class === 'tp-ssid').length,3);
+    const profiles = [
+        {name:'Office', auto_bind:true}, {name:'Lab'}, {name:'default', builtin:true}, {name:'guest'}
+    ];
+    fields.length = 0;
+    page.render([{profiles}, {devices:[]}]);
+    assert.deepEqual(fields.filter(e => e.class === 'tp-heading').map(e => e.body[0]),
+        ['default', 'Office', 'Lab', 'guest']);
+    assert.deepEqual(profiles.map(p => p.name), ['Office', 'Lab', 'default', 'guest']);
+    fields.length = 0;
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
         read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
     clientView.render({clients: [

@@ -263,7 +263,11 @@ return view.extend({
 				counts.forEach(function (refresh) { refresh(); });
 			});
 		}
-		var rows = profiles.map(function (p) {
+		// Pin the built-in card without changing the API order used by the editor.
+		var ordered = profiles.slice().sort(function (a, b) {
+			return Number(!!b.builtin) - Number(!!a.builtin);
+		});
+		var rows = ordered.map(function (p) {
 			var wlans = p.wlans || {}, actions = [];
 			var assignment = box('row');
 			function updateCount() {
