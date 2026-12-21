@@ -1,0 +1,1433 @@
+msgid ""
+msgstr ""
+"Language: zh_Hans\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "%s is not adopted"
+msgstr "接入点 %s 尚未收养"
+
+msgid "%s is not adopted or not connected"
+msgstr "接入点 %s 尚未收养或未连接"
+
+msgid "%s must be a boolean"
+msgstr "%s 必须是布尔值"
+
+msgid "AP"
+msgstr "AP"
+
+msgid "AP did not report model, hardware or firmware"
+msgstr "AP 未完整上报型号、硬件版本或固件版本"
+
+msgid "AP identity is required"
+msgstr "缺少 AP 标识，请刷新设备列表后重试"
+
+msgid "AP is not adopted or not connected"
+msgstr "AP 尚未收养或未连接"
+
+msgid "AP joined"
+msgstr "AP 已加入"
+
+msgid "AP model reported"
+msgstr "已识别 AP 型号"
+
+msgid "AP not adopted"
+msgstr "尚未收养此 AP"
+
+msgid "AP not connected"
+msgstr "AP 尚未连接"
+
+msgid "API token"
+msgstr "API 令牌"
+
+msgid "Access Points"
+msgstr "接入点"
+
+msgid "Access point"
+msgstr "接入点"
+
+msgid "Access points"
+msgstr "接入点"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Add network"
+msgstr "新增网络"
+
+msgid "Adopt"
+msgstr "收养"
+
+msgid "Adopt failed"
+msgstr "收养失败"
+
+msgid "Adopted"
+msgstr "已收养"
+
+msgid "Adopted access points"
+msgstr "已收养的接入点"
+
+msgid "Apply request submitted for %s on %s"
+msgstr "配置 %s 已提交到 %s，等待设备确认"
+
+msgid "Apply to first AP"
+msgstr "应用到第一台 AP"
+
+msgid "Applying configuration"
+msgstr "正在下发配置"
+
+msgid "Assign failed"
+msgstr "分配失败"
+
+msgid "Assigned %s to %s"
+msgstr "已将 %s 分配给 %s"
+
+msgid "Awaiting AP response"
+msgstr "等待 AP 响应"
+
+msgid "Bind address"
+msgstr "绑定地址"
+
+msgid "Builtin default profile cannot be deleted. Passwords are stored under /etc/tpac."
+msgstr "无法删除内置的默认配置。密码保存在 /etc/tpac 目录中。"
+
+msgid "CAPWAP UDP port"
+msgstr "CAPWAP UDP 端口"
+
+msgid "Check firmware"
+msgstr "检查固件更新"
+
+msgid "Cleanup now"
+msgstr "立即清理"
+
+msgid "Cleanup options on stop"
+msgstr "停止服务时清理选项"
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Client address"
+msgstr "客户端地址"
+
+msgid "Clients"
+msgstr "客户端"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Configuration complete"
+msgstr "配置下发完成"
+
+msgid "Configuration delivery failed"
+msgstr "配置下发失败"
+
+msgid "Configuration failure (unable to apply the requested configuration)"
+msgstr "无法应用请求的配置"
+
+msgid "Configuration rejected"
+msgstr "AP 拒绝配置或未返回有效结果码"
+
+msgid "Configuration request %s timed out after %s attempts"
+msgstr "配置请求 %s 已尝试 %s 次，仍未收到 AP 确认"
+
+msgid "Configuration timed out"
+msgstr "配置下发超时"
+
+msgid "Configuration update timed out"
+msgstr "等待 AP 确认配置超时"
+
+msgid "Confirmed by AP"
+msgstr "AP 已确认"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Control channel"
+msgstr "控制通道"
+
+msgid "Control channel closed by the AP"
+msgstr "AP 已关闭控制通道"
+
+msgid "Control channel error"
+msgstr "控制通道错误"
+
+msgid "Control channel established"
+msgstr "控制通道已建立"
+
+msgid "Control channel timed out"
+msgstr "控制通道超时"
+
+msgid "Controller IP"
+msgstr "控制器 IP 地址"
+
+msgid "Controller IP override"
+msgstr "手动指定控制器 IP"
+
+msgid "Controller error"
+msgstr "控制器内部错误"
+
+msgid "Controller interface, DHCP assist (option 138 + 60), and ISAPI bind/token."
+msgstr "设置控制器接口、DHCP 辅助功能（选项 138 和 60）以及 ISAPI 绑定地址和令牌。"
+
+msgid "Country applied"
+msgstr "国家或地区设置已生效"
+
+msgid "Country settings are not supported on this AP firmware"
+msgstr "此 AP 固件的兼容模式不支持修改国家或地区"
+
+msgid "Country updated"
+msgstr "国家或地区已更新"
+
+msgid "Create / update profile"
+msgstr "创建或更新无线配置"
+
+msgid "Current version"
+msgstr "当前版本"
+
+msgid "DHCP UCI sections"
+msgstr "DHCP 的 UCI 配置段"
+
+msgid "DHCP assist"
+msgstr "DHCP 辅助"
+
+msgid "DHCP cleanup failed"
+msgstr "清理 DHCP 选项失败"
+
+msgid "DHCP networks"
+msgstr "DHCP 网络"
+
+msgid "DHCP sync failed"
+msgstr "同步 DHCP 选项失败"
+
+msgid "DHCP sync status"
+msgstr "DHCP 同步状态"
+
+msgid "Data transfer error (no information to transfer)"
+msgstr "没有可传输的数据"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Default profile"
+msgstr "默认配置"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete failed"
+msgstr "删除失败"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Disassociated"
+msgstr "已断开关联"
+
+msgid "Discovered / Adopted / Connected"
+msgstr "已发现 / 已收养 / 已连接"
+
+msgid "Enable DHCP option sync"
+msgstr "启用 DHCP 选项同步"
+
+msgid "Enable tpacd"
+msgstr "启用 tpacd"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Entire DHCP network"
+msgstr "整个 DHCP 网络"
+
+msgid "Event"
+msgstr "事件"
+
+msgid "Export"
+msgstr "导出"
+
+msgid "Export failed"
+msgstr "导出失败"
+
+msgid "Factory reset"
+msgstr "恢复出厂设置"
+
+msgid "Factory reset %s?"
+msgstr "确定要将 %s 恢复出厂设置吗？"
+
+msgid "Factory reset failed"
+msgstr "恢复出厂设置失败"
+
+msgid "Factory reset requested"
+msgstr "已请求恢复出厂设置"
+
+msgid "Failure"
+msgstr "故障"
+
+msgid "Failure (missing mandatory message element)"
+msgstr "缺少必填消息元素"
+
+msgid "Failure (unrecognized message element)"
+msgstr "无法识别消息元素"
+
+msgid "Firmware"
+msgstr "固件"
+
+msgid "Firmware check failed"
+msgstr "检查固件失败"
+
+msgid "Firmware installation requested"
+msgstr "已请求安装固件"
+
+msgid "Firmware transfer in progress"
+msgstr "正在传输固件"
+
+msgid "Firmware upload failed: %s"
+msgstr "固件上传失败：%s"
+
+msgid "Firmware upload requested"
+msgstr "已请求上传固件"
+
+msgid "Firmware upload started"
+msgstr "已开始上传固件"
+
+msgid "Forget"
+msgstr "移除"
+
+msgid "Forget failed"
+msgstr "移除失败"
+
+msgid "Forgotten"
+msgstr "已移除"
+
+msgid "General"
+msgstr "常规"
+
+msgid "Guest"
+msgstr "访客"
+
+msgid "Guest profile"
+msgstr "访客配置"
+
+msgid "HTTP port"
+msgstr "HTTP 端口"
+
+msgid "Hardware"
+msgstr "硬件"
+
+msgid "IP"
+msgstr "IP"
+
+msgid "IP: %s | Firmware: %s | Connected: %s | LED: %s | Country: %s"
+msgstr "IP 地址：%s | 固件：%s | 已连接：%s | 指示灯：%s | 国家或地区：%s"
+
+msgid "ISAPI"
+msgstr "ISAPI"
+
+msgid "Identity"
+msgstr "身份"
+
+msgid "Image data error"
+msgstr "固件数据错误"
+
+msgid "Image data error (image already present)"
+msgstr "固件已存在"
+
+msgid "Image data error (invalid checksum)"
+msgstr "固件数据校验失败"
+
+msgid "Image data error (invalid data length)"
+msgstr "固件数据长度错误"
+
+msgid "Image sent with %s retransmissions; reset requested so the AP installs it"
+msgstr "固件已发送，重传 %s 次，已请求 AP 重启安装"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Import / export"
+msgstr "导入与导出"
+
+msgid "Import failed"
+msgstr "导入失败"
+
+msgid "Indicator light"
+msgstr "指示灯"
+
+msgid "Installable"
+msgstr "可安装"
+
+msgid "Installing firmware"
+msgstr "正在安装固件"
+
+msgid "Internet of Things"
+msgstr "物联网"
+
+msgid "Invalid JSON"
+msgstr "JSON 格式无效"
+
+msgid "Invalid firmware image"
+msgstr "固件文件无效"
+
+msgid "Invalid request parameters"
+msgstr "请求参数无效"
+
+msgid "IoT profile"
+msgstr "物联网配置"
+
+msgid "JSON object required"
+msgstr "需要 JSON 对象"
+
+msgid "Join failure (binding not supported)"
+msgstr "加入失败（不支持此绑定）"
+
+msgid "Join failure (hardware not supported)"
+msgstr "加入失败（硬件不受支持）"
+
+msgid "Join failure (incorrect data)"
+msgstr "加入失败（数据错误）"
+
+msgid "Join failure (resource depletion)"
+msgstr "加入失败（资源耗尽）"
+
+msgid "Join failure (session ID in use)"
+msgstr "加入失败（会话标识已占用）"
+
+msgid "Join failure (unknown source)"
+msgstr "加入失败（未知来源）"
+
+msgid "Join failure (unspecified)"
+msgstr "加入失败（未指明原因）"
+
+msgid "Joined; sending configuration"
+msgstr "AP 已加入，正在下发配置"
+
+msgid "LED off"
+msgstr "关闭指示灯"
+
+msgid "LED off requested"
+msgstr "已请求关闭指示灯"
+
+msgid "LED on"
+msgstr "开启指示灯"
+
+msgid "LED on requested"
+msgstr "已请求开启指示灯"
+
+msgid "LED request failed"
+msgstr "指示灯控制请求失败"
+
+msgid "LED turned off"
+msgstr "指示灯已关闭"
+
+msgid "LED turned on"
+msgstr "指示灯已开启"
+
+msgid "LED, reboot, factory reset, country code, and firmware actions."
+msgstr "控制指示灯、重启设备、恢复出厂设置、设置国家或地区代码及管理固件。"
+
+msgid "Latest version"
+msgstr "最新版本"
+
+msgid "Listen interface"
+msgstr "监听接口"
+
+msgid "MAC"
+msgstr "MAC"
+
+msgid "Managed options"
+msgstr "受管选项"
+
+msgid "Message unexpected (invalid in current state)"
+msgstr "当前状态不允许此消息"
+
+msgid "Message unexpected (unrecognized request)"
+msgstr "无法识别此请求"
+
+msgid "Model"
+msgstr "型号"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Name and SSID required"
+msgstr "请填写名称和 SSID"
+
+msgid "No active WLANs"
+msgstr "没有启用的无线网络"
+
+msgid "No adopted AP"
+msgstr "没有已收养的 AP"
+
+msgid "No adopted access points"
+msgstr "暂无已收养的接入点"
+
+msgid "No connected clients"
+msgstr "暂无已连接的客户端"
+
+msgid "No events"
+msgstr "暂无事件"
+
+msgid "No result code"
+msgstr "未返回结果码"
+
+msgid "No status reported"
+msgstr "未上报状态"
+
+msgid "Non-loopback bind requires a non-empty API token."
+msgstr "绑定到非回环地址时必须设置 API 令牌。"
+
+msgid "None"
+msgstr "无"
+
+msgid "Not sent"
+msgstr "尚未下发"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Package file"
+msgstr "固件包文件"
+
+msgid "Pending"
+msgstr "等待中"
+
+msgid "Pending adoption"
+msgstr "待收养"
+
+msgid "Profile removed"
+msgstr "已移除无线配置"
+
+msgid "Profiles"
+msgstr "无线配置"
+
+msgid "Profiles selected"
+msgstr "已选择无线配置"
+
+msgid "Queued"
+msgstr "已加入队列"
+
+msgid "Radio %s / WLAN %s"
+msgstr "射频 %s / 无线网络 %s"
+
+msgid "Radio compatibility mode"
+msgstr "射频兼容模式"
+
+msgid "Legacy radio settings: 2.4 GHz channel 1, 5 GHz channel 36. WLAN confirmation is tracked separately."
+msgstr "旧款射频配置使用 2.4 GHz 信道 1 和 5 GHz 信道 36。各无线网络的下发结果单独显示。"
+
+msgid "Reason"
+msgstr "原因"
+
+msgid "Reboot"
+msgstr "重启"
+
+msgid "Reboot failed"
+msgstr "重启失败"
+
+msgid "Reboot requested"
+msgstr "已请求重启"
+
+msgid "Recent events (roam / join / leave)"
+msgstr "近期事件（漫游、接入、离开）"
+
+msgid "Reconnecting"
+msgstr "正在重新连接"
+
+msgid "Remove network"
+msgstr "移除网络"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Rename failed"
+msgstr "重命名失败"
+
+msgid "Request failed"
+msgstr "请求失败"
+
+msgid "Request refused"
+msgstr "请求被拒绝"
+
+msgid "Reset failure (firmware write error)"
+msgstr "重置失败（固件写入错误）"
+
+msgid "Reset failure (unable to reset)"
+msgstr "重置失败（无法重置）"
+
+msgid "Reset response: %s"
+msgstr "重置响应：%s"
+
+msgid "Resource not found"
+msgstr "未找到资源"
+
+msgid "Roamed"
+msgstr "已漫游"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "SSID"
+msgstr "SSID"
+
+msgid "SSIDs"
+msgstr "无线网络（SSID）"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save failed"
+msgstr "保存失败"
+
+msgid "Scope"
+msgstr "作用范围"
+
+msgid "Set country"
+msgstr "设置国家或地区"
+
+msgid "Set country failed"
+msgstr "设置国家或地区失败"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Signal"
+msgstr "信号"
+
+msgid "Skipped after timeout"
+msgstr "前序请求超时，尚未下发"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Success"
+msgstr "成功"
+
+msgid "Success (NAT detected)"
+msgstr "成功（检测到地址转换）"
+
+msgid "Sync now"
+msgstr "立即同步"
+
+msgid "TP-LINK AP software controller on this OpenWrt device."
+msgstr "在这台 OpenWrt 设备上运行的 TP-LINK AP 软件控制器。"
+
+msgid "TPAC"
+msgstr "TPAC"
+
+msgid "TPAC Overview"
+msgstr "TPAC 概览"
+
+msgid "TPAC profiles (JSON)"
+msgstr "TPAC 无线配置（JSON 格式）"
+
+msgid "TPAC settings"
+msgstr "TPAC 设置"
+
+msgid "Title"
+msgstr "标题"
+
+msgid "Unchanged"
+msgstr "未变更"
+
+msgid "Unknown event type"
+msgstr "未知事件类型"
+
+msgid "Unknown status"
+msgstr "状态未知"
+
+msgid "Unreachable"
+msgstr "无法连接"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Update network"
+msgstr "更新网络"
+
+msgid "Upgrade"
+msgstr "升级"
+
+msgid "Upgrade failed"
+msgstr "升级失败"
+
+msgid "Vendor class (option 60)"
+msgstr "厂商类别（选项 60）"
+
+msgid "Verified"
+msgstr "验证通过"
+
+msgid "WLAN failed"
+msgstr "无线配置失败"
+
+msgid "WLAN request sent"
+msgstr "已发送无线配置请求"
+
+msgid "WLAN succeeded"
+msgstr "无线配置成功"
+
+msgid "Waiting for adoption"
+msgstr "等待收养"
+
+msgid "Waiting for confirmation"
+msgstr "等待确认"
+
+msgid "Wi-Fi clients"
+msgstr "无线客户端"
+
+msgid "Wi-Fi profiles"
+msgstr "无线配置"
+
+msgid "Wireless configuration"
+msgstr "无线配置"
+
+msgid "Wireless delivery"
+msgstr "无线配置下发"
+
+msgid "Writes list dhcp_option 138,<AC_IP> and 60,TP-LINK into /etc/config/dhcp. Only options previously added by TPAC are removed."
+msgstr "将 138,<AC_IP> 和 60,TP-LINK 写入 /etc/config/dhcp 的 dhcp_option 列表。清理时只移除 TPAC 添加的选项。"
+
+msgid "Writes one 2.4G + 5G SSID pair into the named profile (radio1_wlan1 / radio2_wlan2)."
+msgstr "将一组 2.4 GHz 和 5 GHz 的 SSID 写入指定配置（radio1_wlan1 和 radio2_wlan2）。"
+
+msgid "a profile needs at least one network"
+msgstr "每份无线配置至少需要一个网络"
+
+msgid "auto from interface"
+msgstr "自动读取接口地址"
+
+msgid "bad block type"
+msgstr "数据块类型无效"
+
+msgid "bad padding"
+msgstr "填充无效"
+
+msgid "block %s not acknowledged after %s tries"
+msgstr "数据块 %s 经 %s 次尝试仍未收到确认"
+
+msgid "controller IP unresolved"
+msgstr "无法确定控制器 IP 地址"
+
+msgid "could not adopt %s"
+msgstr "无法收养接入点 %s"
+
+msgid "device and package are required"
+msgstr "请指定设备和固件包"
+
+msgid "digest mismatch"
+msgstr "摘要不匹配"
+
+msgid "dnsmasq reload/restart failed"
+msgstr "重新加载或重启 dnsmasq 失败"
+
+msgid "empty = no auth (loopback only)"
+msgstr "留空则无需认证（仅限回环地址）"
+
+msgid "error code %s"
+msgstr "错误码 %s"
+
+msgid "expected one .bin in the package"
+msgstr "固件包中必须有且仅有一个 .bin 文件"
+
+msgid "expected one .bin in the package, found %s"
+msgstr "固件包应包含一个 .bin 文件，实际找到 %s 个"
+
+msgid "firmware offer timed out after %ss"
+msgstr "等待固件升级响应超时（%s 秒）"
+
+msgid "firmware transfer was not requested by the AP after %ss"
+msgstr "等待 %s 秒后 AP 仍未请求传输固件"
+
+msgid "firmware zip name"
+msgstr "固件 ZIP 文件名"
+
+msgid "friendly name"
+msgstr "设备别名"
+
+msgid "identifier must be even-length hex"
+msgstr "标识符必须是长度为偶数的十六进制字符串"
+
+msgid "image header is truncated"
+msgstr "固件头部不完整"
+
+msgid "image identifier unknown; pass identifier"
+msgstr "无法识别固件，请指定固件标识符"
+
+msgid "image is smaller than its header states"
+msgstr "固件小于头部声明的长度"
+
+msgid "image is too short"
+msgstr "固件镜像过短"
+
+msgid "image name does not carry version, build date and release"
+msgstr "固件文件名缺少版本、构建日期或发布编号"
+
+msgid "import body must be a JSON object"
+msgstr "导入内容必须是 JSON 对象"
+
+msgid "invalid or missing token"
+msgstr "API 令牌无效或缺失"
+
+msgid "invalid profile name or slot"
+msgstr "配置名称或无线网络槽位无效"
+
+msgid "mac is required"
+msgstr "请填写 MAC 地址"
+
+msgid "mktemp failed"
+msgstr "无法创建临时文件"
+
+msgid "name and wlans are required"
+msgstr "请填写配置名称和无线网络"
+
+msgid "names must be a list"
+msgstr "配置名称必须是列表"
+
+msgid "new_name is required and cannot be the default profile"
+msgstr "请填写新名称，且不能使用默认配置的名称"
+
+msgid "no"
+msgstr "否"
+
+msgid "no access point %s"
+msgstr "找不到接入点 %s"
+
+msgid "no discovered access point %s"
+msgstr "未发现接入点 %s，请刷新设备列表后重试"
+
+msgid "no free %s slot left for profile %s"
+msgstr "%s 频段没有空余槽位可用于配置 %s"
+
+msgid "no package %s"
+msgstr "找不到固件包 %s"
+
+msgid "not a TPAC profile file of a supported version"
+msgstr "不支持此 TPAC 配置文件的格式或版本"
+
+msgid "not an RSA key"
+msgstr "不是 RSA 密钥"
+
+msgid "package escapes firmware directory"
+msgstr "固件包路径超出固件目录"
+
+msgid "package has no compatibility metadata; run check_ap_update first"
+msgstr "缺少兼容性信息，请先检查固件更新"
+
+msgid "package is for %s, not %s"
+msgstr "固件包适用于 %s，不适用于 %s"
+
+msgid "package must be a filename inside the firmware directory"
+msgstr "请指定固件目录内的文件名"
+
+msgid "password"
+msgstr "密码"
+
+msgid "password must be 63 bytes or fewer"
+msgstr "密码不能超过 63 字节"
+
+msgid "password must be a string"
+msgstr "密码必须是字符串"
+
+msgid "profile %s has no free %s slot for %s"
+msgstr "配置 %s 没有可用的 %s 槽位来容纳 %s"
+
+msgid "profile %s network %s is on no band"
+msgstr "配置 %s 中的网络 %s 未指定频段"
+
+msgid "profile %s network %s must be an object with an SSID"
+msgstr "配置 %s 中的网络 %s 必须是包含 SSID 的对象"
+
+msgid "profile %s network %s: %s"
+msgstr "配置 %s 中的网络 %s：%s"
+
+msgid "profile %s not found"
+msgstr "找不到无线配置 %s"
+
+msgid "profile %s: the two networks named %s differ"
+msgstr "配置 %s 中名为 %s 的两个网络设置不一致"
+
+msgid "profile name"
+msgstr "配置名称"
+
+msgid "profiles must be an object keyed by profile name"
+msgstr "无线配置必须是以配置名称为键的对象"
+
+msgid "refusing to overwrite foreign dhcp option 138 in section %s"
+msgstr "为防止覆盖已有配置，未修改 %s 中其他服务设置的 DHCP 选项 138"
+
+msgid "request body must be JSON"
+msgstr "请求内容必须是 JSON 格式"
+
+msgid "signature check failed: %s"
+msgstr "签名验证失败：%s"
+
+msgid "signature is out of range"
+msgstr "签名超出范围"
+
+msgid "since must be an integer"
+msgstr "事件起始编号必须是整数"
+
+msgid "ssid is required"
+msgstr "请填写 SSID"
+
+msgid "ssid must be 32 bytes or fewer"
+msgstr "SSID 不能超过 32 字节"
+
+msgid "ssid must be a non-empty string"
+msgstr "SSID 必须是非空字符串"
+
+msgid "the AP rejected block %s: result %s, vendor value %s"
+msgstr "AP 拒绝数据块 %s，结果码 %s，厂商代码 %s"
+
+msgid "the AP rejected the firmware offer: result %s, vendor value %s"
+msgstr "AP 拒绝固件升级，结果码 %s，厂商代码 %s"
+
+msgid "the default profile cannot be deleted"
+msgstr "不能删除默认配置"
+
+msgid "the default profile has only its three built-in networks"
+msgstr "默认配置只能包含三个内置网络"
+
+msgid "the default profile is edited, not replaced"
+msgstr "默认配置只能编辑，不能替换"
+
+msgid "the image identifier is not known"
+msgstr "无法识别固件标识符"
+
+msgid "tpacd ISAPI not reachable"
+msgstr "无法连接 tpacd 管理接口"
+
+msgid "tpacd ISAPI not reachable (HTTP %s)"
+msgstr "无法连接 tpacd 管理接口（HTTP %s）"
+
+msgid "unable to read package: %s"
+msgstr "读取固件包失败：%s"
+
+msgid "unknown key index %s"
+msgstr "未知的密钥索引 %s"
+
+msgid "unknown method"
+msgstr "未知的调用方法"
+
+msgid "unsupported auth/cipher: %s"
+msgstr "不支持的认证和加密组合：%s"
+
+msgid "unsupported auth: %s"
+msgstr "不支持的认证方式：%s"
+
+msgid "unsupported cipher: %s"
+msgstr "不支持的加密方式：%s"
+
+msgid "unsupported country: %s"
+msgstr "不支持的国家或地区代码：%s"
+
+msgid "unsupported security type: %s"
+msgstr "不支持的安全类型：%s"
+
+msgid "unsupported wlan fields: %s"
+msgstr "不支持的无线网络字段：%s"
+
+msgid "vlan must be an integer between 0 and 4094"
+msgstr "VLAN 必须是 0 到 4094 之间的整数"
+
+msgid "wlan fields must be an object"
+msgstr "无线网络字段必须是对象"
+
+msgid "wlans must contain at least one slot object"
+msgstr "无线配置至少需要一个有效的无线网络"
+
+msgid "yes"
+msgstr "是"
+
+msgid "Hidden"
+msgstr "隐藏"
+
+msgid "5 GHz SSID"
+msgstr "5 GHz 网络名称"
+
+msgid "2.4 GHz SSID"
+msgstr "2.4 GHz 网络名称"
+
+msgid "Use two different SSIDs and one WPA2/AES password. The first 2.4 GHz slot mirrors the 5 GHz SSID as a hidden entry. Applying changes reconnects the AP."
+msgstr "兼容模式使用两个不同的网络名称和同一个 WPA2/AES 密码。2.4 GHz 的第一个位置会添加与 5 GHz 同名的隐藏网络。应用更改时 AP 会重新连接。"
+
+msgid "Enter different 2.4 GHz and 5 GHz SSIDs."
+msgstr "请为 2.4 GHz 和 5 GHz 填写不同的网络名称。"
+
+msgid "Use a dedicated profile with two different SSIDs and one WPA2/AES password. On reconnect, the AP briefly creates and removes a temporary hidden network. Only two WLANs remain."
+msgstr "请使用独立配置，输入两个不同的无线网络名称和同一个 WPA2/AES 密码。AP 重连时会短暂创建并删除一个隐藏网络，完成后只保留两个无线网络。"
+
+msgid "Use a separate profile name to avoid replacing other WLANs."
+msgstr "请使用独立的配置名称，以免覆盖其他无线网络。"
+
+msgid "Restarting AP once to restore dual-band operation"
+msgstr "正在重启 AP 以恢复双频运行，仅尝试一次"
+
+msgid "Dual-band radio verification failed"
+msgstr "双频射频状态验证失败"
+
+msgid "Radio status reported"
+msgstr "已上报射频状态"
+
+msgid "AP configuration matched, verifying both radios"
+msgstr "AP 配置一致，正在核对两个射频的状态"
+
+msgid "Edit 2.4 GHz"
+msgstr "编辑 2.4 GHz"
+
+msgid "Edit 5 GHz"
+msgstr "编辑 5 GHz"
+
+msgid "Save and apply"
+msgstr "保存并应用"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Clients on the edited band may briefly disconnect."
+msgstr "所选频段的客户端可能短暂断线。"
+
+msgid "New password (leave blank to keep)"
+msgstr "新密码（留空保留原密码）"
+
+msgid "Profile saved. Could not apply to %s."
+msgstr "配置已保存，未能下发到 %s。"
+
+msgid "AP is busy, retry after configuration completes"
+msgstr "接入点正在配置，请在完成后重试"
+
+msgid "Reload the dual-band profile and try again"
+msgstr "请重新加载双频配置后重试"
+
+msgid "Use a password of 8 to 63 bytes"
+msgstr "请输入 8 至 63 字节的密码"
+
+msgid "Apply %s to %s?"
+msgstr "确定将配置“%s”应用到接入点 %s 吗？"
+
+msgid "Assigned APs: %s"
+msgstr "已分配给 %s 台 AP"
+
+msgid "Built-in"
+msgstr "内置"
+
+msgid "Configured channel %s"
+msgstr "设置信道 %s"
+
+msgid "Country"
+msgstr "国家或地区"
+
+msgid "Delete profile %s?"
+msgstr "确定删除无线配置“%s”吗？"
+
+msgid "Discovered"
+msgstr "已发现"
+
+msgid "Forget access point %s?"
+msgstr "确定移除接入点 %s 吗？"
+
+msgid "Manage"
+msgstr "管理"
+
+msgid "No access points awaiting adoption"
+msgstr "暂无待收养的接入点"
+
+msgid "Online access points"
+msgstr "在线接入点"
+
+msgid "Reboot access point %s?"
+msgstr "确定重启接入点 %s 吗？"
+
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Updated %s"
+msgstr "更新于 %s"
+
+msgid "View all"
+msgstr "查看全部"
+
+msgid "Apply to AP"
+msgstr "应用到 AP"
+
+msgid "Manage APs"
+msgstr "管理 AP"
+
+msgid "Select a custom profile"
+msgstr "请选择自定义无线配置"
+
+msgid "Invalid AP selection"
+msgstr "接入点选择无效"
+
+msgid "Reload the AP list and try again"
+msgstr "请重新加载接入点列表后重试"
+
+msgid "Duplicate SSID on the same band"
+msgstr "该频段已有同名无线网络"
+
+msgid "Not enough WLAN slots"
+msgstr "可用 WLAN 槽位不足"
+
+msgid "Slots in use"
+msgstr "已用槽位"
+
+msgid "Add %s · Remove %s"
+msgstr "新增 %s 台 · 移除 %s 台"
+
+msgid "AP assignments saved"
+msgstr "已保存 AP 关联"
+
+msgid "Apply on next join: %s"
+msgstr "%s 台将在下次接入时应用"
+
+msgid "Only this profile changes. Offline APs will apply it on their next join."
+msgstr "仅更改本配置的关联，保留其他 WiFi。离线 AP 将在下次接入时应用。"
+
+msgid "All WLANs in this profile are disabled"
+msgstr "本配置下的无线网络均已禁用，关联后不会广播"
+
+msgid "The default profile is included on all adopted APs."
+msgstr "所有已收养的 AP 都包含默认配置。"
+
+msgid "LAN port VLANs"
+msgstr "有线网口 VLAN"
+
+msgid "Untagged"
+msgstr "不打标签"
+
+msgid "Bind VLAN"
+msgstr "绑定 VLAN"
+
+msgid "Keep existing or use untagged"
+msgstr "留空保留原值，新建时不打标签"
+
+msgid "VLAN ID (both bands)"
+msgstr "双频 VLAN ID"
+
+msgid "Use 1–4094 for tagged traffic. Blank or 0 removes the tag."
+msgstr "填写 1–4094 为上行流量打标签。留空或填 0 取消绑定。"
+
+msgid "Allow tagged frames on the AP uplink and every switch. Configure a matching interface and DHCP on OpenWrt or another gateway."
+msgstr "AP 上联口和沿途交换机须放行对应的带标签流量。请在 OpenWrt 或上游网关配置相应的 VLAN 接口和 DHCP。"
+
+msgid "OpenWrt VLAN devices"
+msgstr "本机已检测到的 VLAN 接口"
+
+msgid "None detected"
+msgstr "未检测到"
+
+msgid "Applies to all APs using this profile. Clients may need to renew DHCP."
+msgstr "将下发到使用此配置的所有接入点。客户端可能需要重新获取 IP 地址。"
+
+msgid "Replace all four front LAN settings? Connected devices may lose access."
+msgstr "确认覆盖正面全部 4 个网口的设置？已连接的有线设备可能断网。"
+
+msgid "Last confirmed"
+msgstr "上次已确认"
+
+msgid "Not configured by TPAC"
+msgstr "TPAC 尚未配置"
+
+msgid "Apply port VLANs"
+msgstr "应用网口 VLAN"
+
+msgid "Last confirmed values only. The uplink and pass-through port are excluded."
+msgstr "仅显示 TPAC 上次收到确认的值。设置不涉及上联口和直通口。"
+
+msgid "Wait for the AP to be online and wireless configuration to finish."
+msgstr "请等待接入点上线且无线配置下发成功后再操作。"
+
+msgid "Clear fields"
+msgstr "清空输入"
+
+msgid "Expected four VLAN IDs between 0 and 4094"
+msgstr "请为 4 个网口分别填写 0 至 4094 之间的整数"
+
+msgid "Port VLANs are unsupported on this AP or firmware"
+msgstr "此接入点型号或固件暂不支持网口 VLAN"
+
+msgid "Reload the Wi-Fi profile and try again"
+msgstr "请刷新无线配置后重试"
+
+msgid "Use one VLAN per SSID"
+msgstr "同一配置下的同名无线网络须使用相同的 VLAN"
+
+msgid "AP accepted port VLANs"
+msgstr "接入点已确认网口 VLAN 配置"
+
+msgid "AP rejected port VLANs"
+msgstr "接入点拒绝了网口 VLAN 配置"
+
+msgid "Port VLAN confirmation timed out"
+msgstr "等待接入点确认网口 VLAN 配置超时"
+
+msgid "Only TP-LINK APs"
+msgstr "仅向 TP-LINK AP 下发"
+
+msgid "Match TP-LINK clients requesting option 138."
+msgstr "匹配厂商标识为 TP-LINK 且请求选项 138 的设备。"
+
+msgid "Synced"
+msgstr "已同步"
+
+msgid "Not synced"
+msgstr "待同步"
+
+msgid "Remove TPAC DHCP rules?"
+msgstr "清除 TPAC 添加的 DHCP 规则？"
+
+msgid "VLAN help"
+msgstr "VLAN 设置说明"
+
+msgid "Maintenance"
+msgstr "设备维护"
+
+msgid "All APs"
+msgstr "全部 AP"
+
+msgid "Enable controller"
+msgstr "启用控制器"
+
+msgid "DHCP discovery"
+msgstr "DHCP 控制器发现"
+
+msgid "Advertise controller"
+msgstr "下发控制器地址"
+
+msgid "DHCP configuration update failed"
+msgstr "DHCP 配置写入失败"
+
+msgid "Invalid DHCP ownership record"
+msgstr "TPAC 的 DHCP 托管记录损坏"
+
+msgid "Invalid DHCP scope"
+msgstr "DHCP 下发范围无效"
+
+msgid "Invalid DHCP vendor class"
+msgstr "DHCP 厂商标识无效"
+
+msgid "DHCP tag name already in use"
+msgstr "DHCP 标签名称已被其他规则占用"
+
+msgid "Conflicting DHCP options prevent AP-only delivery"
+msgstr "已有 DHCP 选项 60 或 138 与仅向 AP 下发的规则冲突，请检查原有配置"
+
+msgid "Invalid DHCP network"
+msgstr "DHCP 网络无效"
+
+msgid "Apply pending DHCP changes first"
+msgstr "请先应用尚未保存的 DHCP 更改"
+
+msgid "Combine bands"
+msgstr "双频合一"
+
+msgid "Dual band"
+msgstr "双频合一"
+
+msgid "Wi-Fi password"
+msgstr "无线密码"
+
+msgid "Leave blank to keep"
+msgstr "留空保留原值"
+
+msgid "8–63 bytes"
+msgstr "8 至 63 字节"
+
+msgid "Profile name already exists"
+msgstr "配置名称已存在，请直接编辑原配置"
+
+msgid "Edit profile"
+msgstr "编辑配置"
+
+msgid "New profile"
+msgstr "新建配置"
+
+msgid "Both bands are required"
+msgstr "请同时配置 2.4 GHz 和 5 GHz"
+
+msgid "Invalid dual-band settings"
+msgstr "双频配置无效"
+
+msgid "Enter a shared password to combine the bands"
+msgstr "两个频段的密码不同，请填写合一后的无线密码"
+
+msgid "Choose one VLAN to combine the bands"
+msgstr "两个频段的 VLAN 不同，请填写合一后的 VLAN，0 表示不打标签"
+
+msgid "Advanced"
+msgstr "高级"
+
+msgid "Wireless network"
+msgstr "无线网络"
+
+msgid "Enable %s"
+msgstr "启用 %s"
+
+msgid "Description"
+msgstr "描述"
+
+msgid "Hide SSID"
+msgstr "隐藏无线网络"
+
+msgid "Security"
+msgstr "安全模式"
+
+msgid "Open network"
+msgstr "开放网络（无密码）"
+
+msgid "This AP does not support WPA3"
+msgstr "此接入点暂不支持 WPA3"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Authentication"
+msgstr "认证方式"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "Cipher"
+msgstr "加密算法"
+
+msgid "RADIUS IPv4 address"
+msgstr "RADIUS 服务器 IPv4 地址"
+
+msgid "RADIUS port"
+msgstr "RADIUS 端口"
+
+msgid "RADIUS secret"
+msgstr "RADIUS 共享密钥"
+
+msgid "Required"
+msgstr "必填"
+
+msgid "Group rekey interval (s)"
+msgstr "组密钥更新周期（秒）"
+
+msgid "Maximum clients"
+msgstr "最大客户端数"
+
+msgid "Bandwidth control"
+msgstr "带宽控制"
+
+msgid "Shared by SSID"
+msgstr "同一无线网络共享"
+
+msgid "Per client"
+msgstr "每台客户端独享"
+
+msgid "Client isolation"
+msgstr "无线网络内部隔离"
+
+msgid "Upload (Kbit/s)"
+msgstr "上行限速（Kbit/s）"
+
+msgid "Download (Kbit/s)"
+msgstr "下行限速（Kbit/s）"
+
+msgid "Automatically assign to all APs"
+msgstr "自动绑定所有 AP"
+
+msgid "MLO requires Wi-Fi 7 controller support"
+msgstr "MLO（需要支持 Wi-Fi 7 的控制器）"
+
+msgid "Allow connections without a password?"
+msgstr "允许客户端无需密码即可连接吗？"
+
+msgid "Assign this profile to all current and future APs?"
+msgstr "将此配置绑定到所有已收养和今后新收养的 AP 吗？"
+
+msgid "Turn off automatic assignment first"
+msgstr "请先在高级选项中关闭自动绑定所有 AP"
+
+msgid "Invalid automatic assignment"
+msgstr "自动绑定设置无效"
+
+msgid "Invalid advanced wireless setting"
+msgstr "无线高级设置无效，请检查数值范围"
+
+msgid "Match advanced settings before combining bands"
+msgstr "双频合一前，请先统一两个频段的高级设置"
+
+msgid "Use up to 50 characters for the description"
+msgstr "描述最多可填 50 个字符"
+
+msgid "Use 0 or 30 to 604800 seconds"
+msgstr "组密钥更新周期为 30 至 604800 秒，填 0 关闭更新"
+
+msgid "Invalid bandwidth mode"
+msgstr "带宽控制模式无效"
+
+msgid "Use positive multiples of 8 Kbit/s for both limits"
+msgstr "上、下行限速均须为 8 的正整数倍（Kbit/s）"
+
+msgid "WPA3 transition mode requires automatic authentication and AES"
+msgstr "WPA3 过渡模式需要自动认证和 AES 加密"
+
+msgid "Invalid RADIUS IPv4 address"
+msgstr "RADIUS 服务器 IPv4 地址无效"
+
+msgid "Enter a RADIUS secret"
+msgstr "请输入 RADIUS 共享密钥"
+
+msgid "Invalid wireless password"
+msgstr "无线密码含有无效字符"
+
+msgid "isolate must be a boolean"
+msgstr "无线网络内部隔离必须为布尔值"
+
+msgid "No free radio slot for this SSID"
+msgstr "目标频段已使用此 SSID 或没有空闲槽位"
+
+msgid "Wireless controller"
+msgstr "无线控制器"
+
+msgid "Wireless clients"
+msgstr "无线客户端"
+
+msgid "Online APs"
+msgstr "在线 AP"
+
+msgid "Offline APs"
+msgstr "离线 AP"
+
+msgid "Controller unavailable"
+msgstr "控制器不可用"
+
+msgid "2.4 GHz clients"
+msgstr "2.4 GHz 客户端"
+
+msgid "5 GHz clients"
+msgstr "5 GHz 客户端"
+
+msgid "Enabled profiles"
+msgstr "已启用配置"
+
+msgid "APs with confirmed Wi-Fi"
+msgstr "已确认无线配置的 AP"
+
+msgid "AP settings rejected or timed out"
+msgstr "AP 拒绝了配置或确认超时"
+
+msgid "Applying AP settings"
+msgstr "正在下发 AP 配置"
+
+msgid "Check offline access points"
+msgstr "有 AP 离线，请检查连接"
+
+msgid "Some clients have no reported band"
+msgstr "部分客户端未上报频段，仅计入总数"

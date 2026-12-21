@@ -1526,7 +1526,7 @@ class Controller:
                         "vlan": network.vlan if network else None})
         return out
 
-    def devices(self) -> list[dict]:
+    def devices(self, *, enrich=True) -> list[dict]:
         with self._lock:
             connected_ips = {
                 remote[0] for remote, session in self._sessions.items() if session.established
@@ -1551,7 +1551,8 @@ class Controller:
                 for networks in [self._networks_for_identity(device.get("identity", ""))]
             ]
 
-        self._client_addresses.enrich([s for device in devices for s in device["stations"]])
+        if enrich:
+            self._client_addresses.enrich([s for device in devices for s in device["stations"]])
         return devices
 
     def sessions(self) -> list[dict]:

@@ -108,11 +108,11 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 ## Vantage 仪表盘
 
-安装可选的 `luci-app-vantage` 后，进入 **仪表盘 → 自定义 → 无线控制器**。已在 Vantage 1.4.1 测试。卡片每 10 秒刷新在线 AP、无线客户端、离线 AP 和待收养设备数，点击“概览”进入 TPAC。卡片只读取汇总数据，无需修改 Vantage，也不依赖外部服务。
+安装可选的 `luci-app-vantage` 后，进入 **仪表盘 → 自定义 → 无线控制器**。已在 Vantage 1.4.1 测试。卡片每 10 秒刷新在线、离线和待收养 AP 数量，无线客户端总数及双频分布，已启用配置和已确认无线配置的 AP 数量。条形图表示各项占比。确认超时、配置拒绝和离线会在卡片中提示。点击“概览”进入 TPAC。卡片只读取汇总数据，无需修改 Vantage，也不依赖外部服务。
 
 ## 测试和发布
 
-GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并从固定版本的中文仓库编译翻译。离线构建可将 `TPAC_LANG_SRC` 指向内容与锁定版本相同的本地 Git 仓库。
+GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并编译随仓库固定的中文包源码。两个平台均可独立构建。更新中文包后，在主仓库根目录执行 `sh ci/sync-language.sh ../luci-i18n-tpac-zh-cn`，核对 `ci/language` 的差异后一起提交。
 
 `artifacts/` 下包含 OpenWrt 24.10 的三个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
 

@@ -46,12 +46,30 @@ class DashboardTests(unittest.TestCase):
                    dict(status='adopted', connected=False, stations=[dict(mac='secret')])]
         tile = dashboard_tile(devices)
         self.assertEqual((tile['v'], tile['state']), (1, 'warn'))
-        self.assertEqual([i['value'] for i in tile['items']], [1, 1, 1, 1])
+        self.assertEqual([i['value'] for i in tile['items']], [1, 1, 1, 1, 0, 0, 0, 0])
         self.assertNotIn('private', json.dumps(tile))
         self.assertNotIn('secret', json.dumps(tile))
         self.assertEqual(dashboard_tile(devices[2:])['state'], 'err')
         self.assertEqual(dashboard_tile(devices[1:2])['state'], 'ok')
-        self.assertEqual([i['value'] for i in dashboard_tile([])['items']], [0]*4)
+        self.assertEqual([i['value'] for i in dashboard_tile([])['items']], [0]*8)
+
+    def test_band_counts_and_delivery_health(self):
+        from tpac.isapi import dashboard_tile
+        ap = dict(status='adopted', connected=True, apply_status='confirmed', stations=[
+            dict(mac='AA'), dict(mac='aa', slot='radio1_wlan3'), dict(mac='bb', radio=2),
+            dict(mac='CC', radio=3), dict(mac='BB', radio=2)])
+        profiles = [dict(wlans={'one': dict(enabled=False)}),
+                    dict(wlans={'low': dict(ssid='private'), 'high': dict(enabled=True)})]
+        tile = dashboard_tile([ap], profiles)
+        self.assertEqual([i['value'] for i in tile['items']], [1, 0, 0, 3, 1, 1, 1, 1])
+        self.assertEqual([i.get('max') for i in tile['items']], [1, None, None, None, 3, 3, 2, 1])
+        self.assertIn('no reported band', tile['note'])
+        self.assertNotIn('private', json.dumps(tile))
+        for status, level in [('pending', 'warn'), ('failed', 'err'), ('timed_out', 'err')]:
+            tile = dashboard_tile([dict(ap, apply_status=status)])
+            self.assertEqual(tile['state'], level)
+            self.assertEqual(tile['items'][-1]['value'], 0)
+        self.assertEqual(dashboard_tile([dict(ap, port_vlan_status='failed')])['state'], 'err')
 
     def test_provider_is_read_only(self):
         base = ROOT / 'luci-app-tpac/root/usr'

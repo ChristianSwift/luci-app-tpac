@@ -16,8 +16,7 @@ name = env['CI_PROJECT_NAME']
 title = f"{name} {tag}" + (' (pre-release)' if '-' in tag else '')
 
 
-# Use the runner's CA chain for internal GitLab instances. If it is incomplete,
-# set SSL_CERT_FILE to a GitLab file variable containing the PEM issuer bundle.
+# Supplement the system store only with the existing Runner-provided chain.
 tls = ssl.create_default_context()
 runner_ca = env.get('CI_SERVER_TLS_CA_FILE')
 if runner_ca and Path(runner_ca).is_file():

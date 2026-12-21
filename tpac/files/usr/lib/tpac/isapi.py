@@ -25,24 +25,59 @@ LATEST_TTL = 6 * 3600
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 
 
-def dashboard_tile(devices):
-    """Vantage provider v1. Export only counts, never station or AP details."""
+def dashboard_tile(devices, profiles=()):
+    """Only aggregate data is visible to the read-only dashboard ACL."""
     adopted = [d for d in devices if d.get("status") == "adopted"]
     online = [d for d in adopted if d.get("connected")]
     offline = len(adopted) - len(online)
     pending = len(devices) - len(adopted)
-    clients = {s["mac"].lower() for d in online for s in d.get("stations") or [] if s.get("mac")}
-    state = "err" if offline and not online else "warn" if offline or pending else "ok"
-    return {
+    clients = {}
+    for device in online:
+        for station in device.get("stations") or []:
+            mac = (station.get("mac") or "").lower()
+            if not mac or clients.get(mac):
+                continue
+            slot = wp.SLOT_BY_NAME.get(station.get("slot"))
+            radio = slot.radio_id if slot else station.get("radio")
+            clients[mac] = radio if radio in (1, 2) else None
+    enabled = sum(any(w.get("enabled", True) for w in (p.get("wlans") or {}).values())
+                  for p in profiles)
+    confirmed = sum(d.get("apply_status") == "confirmed" for d in online)
+    statuses = {d.get(key) for d in online for key in ("apply_status", "port_vlan_status")}
+    failed = bool(statuses & {"failed", "timed_out"})
+    updating = "pending" in statuses
+    state = "err" if failed or (offline and not online) else "warn" if offline or pending or updating else "ok"
+
+    def metric(label, count, total=0, **extra):
+        item = {"label": label, "value": count, **extra}
+        if total:
+            item["max"] = total
+        return item
+
+    tile = {
         "v": 1, "title": "Wireless controller", "icon": "wifi", "state": state,
         "page": "admin/services/tpac/overview", "every": 10,
         "items": [
-            {"label": "Online APs", "value": len(online)},
-            {"label": "Wireless clients", "value": len(clients), "trend": True},
-            {"label": "Offline APs", "value": offline, "level": "warn" if offline else "off"},
-            {"label": "Pending adoption", "value": pending, "level": "warn" if pending else "off"},
+            metric("Online APs", len(online), len(adopted)),
+            metric("Offline APs", offline, level="warn" if offline else "off"),
+            metric("Pending adoption", pending, level="warn" if pending else "off"),
+            metric("Wireless clients", len(clients), trend=True),
+            metric("2.4 GHz clients", list(clients.values()).count(1), len(clients), trend=True),
+            metric("5 GHz clients", list(clients.values()).count(2), len(clients), trend=True),
+            metric("Enabled profiles", enabled, len(profiles)),
+            metric("APs with confirmed Wi-Fi", confirmed, len(online),
+                   level="err" if failed else "warn" if updating else "ok"),
         ],
     }
+    if failed:
+        tile["note"] = "AP settings rejected or timed out"
+    elif updating:
+        tile["note"] = "Applying AP settings"
+    elif offline:
+        tile["note"] = "Check offline access points"
+    elif None in clients.values():
+        tile["note"] = "Some clients have no reported band"
+    return tile
 
 
 class ApiError(Exception):
@@ -92,7 +127,7 @@ class IsapiApp:
         data = self._json_body(body) if body else {}
 
         if route == f"{PREFIX}/dashboard" and method == "GET":
-            return 200, dashboard_tile(self.controller.devices())
+            return 200, dashboard_tile(self.controller.devices(enrich=False), self.controller.profiles.list())
         if route == f"{PREFIX}/status" and method == "GET":
             return 200, self._status()
         if route == f"{PREFIX}/discovery" and method == "GET":
