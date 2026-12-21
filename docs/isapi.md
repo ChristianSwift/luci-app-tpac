@@ -149,3 +149,7 @@ POST /profiles 允许以 `2.4GHz` 和 `5GHz` 作为 wlans 的键，各自包含 
 `extend_band: true` 将已有单频网络复制到另一频段。可用字段及硬件限制见[无线配置对照](wireless-advanced.md)。自动绑定属于控制器的 AP 分配状态，导入配置文件不会启用自动绑定。
 
 `POST /product_photo` 接受 `{"model":"TL-AP1308GI-PoE"}`，返回 Base64 编码的 PNG 字段 `png`，无法匹配时返回空字符串。只查询内置产品目录。
+
+## 仪表盘
+
+`GET /dashboard` 返回 Vantage v1 只读状态卡，鉴权规则同上。`items` 依次为在线 AP、在线 AP 上按 MAC 去重的无线客户端、离线 AP 和待收养设备的数量。响应不含地址、设备清单或无线配置。

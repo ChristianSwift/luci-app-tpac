@@ -1,5 +1,7 @@
 # luci-app-tpac
 
+[![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载测试版](https://github.com/ChristianSwift/luci-app-tpac/releases)
+
 在 OpenWrt 上运行的 **TP-LINK AP 软件控制器**：`tpacd`（CAPWAP/DTLS + ISAPI）与 `luci-app-tpac`（LuCI）。
 
 协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)（GPL-3.0），已剥离 Home Assistant 实体/面板；衍生作品同为 **GPL-3.0**。上游对照提交见 `tpac/UPSTREAM_COMMIT`。
@@ -104,11 +106,24 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 非 loopback 绑定（例如 `0.0.0.0`）时必须配置 `tpac.main.isapi_token`，否则 `tpacd` 拒绝启动。
 
-## 验证状态
+## Vantage 仪表盘
 
-已覆盖的隔离回归：`python3 -B tests/test_regressions.py` 与 `sh tests/test_dhcp_sync_unit.sh`（HA 残留剥离、RPC/请求体、ACL、WLAN 校验、导入导出、token 大小写、固件路径/超时等）。
+安装可选的 `luci-app-vantage` 后，进入 **仪表盘 → 自定义 → 无线控制器**。已在 Vantage 1.4.1 测试。卡片每 10 秒刷新在线 AP、无线客户端、离线 AP 和待收养设备数，点击“概览”进入 TPAC。卡片只读取汇总数据，无需修改 Vantage，也不依赖外部服务。
 
-**尚未作为正式验收完成的内容：** OpenWrt SDK 编译、真机收养/配置下发、真实 DHCP 租约、固件互通。完成前请勿当作生产就绪部署。
+## 测试和发布
+
+GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并从固定版本的中文仓库编译翻译。离线构建可将 `TPAC_LANG_SRC` 指向内容与锁定版本相同的本地 Git 仓库。
+
+`artifacts/` 下包含 OpenWrt 24.10 的三个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
+
+解压完整包后，在路由器上进入 IPK 所在目录执行以下命令。
+
+```sh
+opkg update
+opkg install ./tpac_*.ipk ./luci-app-tpac_*.ipk ./luci-i18n-tpac-zh-cn_*.ipk
+```
+
+从早期手工测试包升级时，若旧进程仍在运行，执行一次 `/etc/init.d/tpac restart`。AP 会短暂重新连接控制器。
 
 ## 许可与归属
 

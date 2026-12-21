@@ -38,6 +38,31 @@ def make_controller(state: Path, port: int = 0) -> Controller:
         )
 
 
+class DashboardTests(unittest.TestCase):
+    def test_counts_are_anonymous_and_deduplicated(self):
+        from tpac.isapi import dashboard_tile
+        devices = [dict(status='pending', model='private'),
+                   dict(status='adopted', connected=True, stations=[dict(mac='AA'),dict(mac='aa')]),
+                   dict(status='adopted', connected=False, stations=[dict(mac='secret')])]
+        tile = dashboard_tile(devices)
+        self.assertEqual((tile['v'], tile['state']), (1, 'warn'))
+        self.assertEqual([i['value'] for i in tile['items']], [1, 1, 1, 1])
+        self.assertNotIn('private', json.dumps(tile))
+        self.assertNotIn('secret', json.dumps(tile))
+        self.assertEqual(dashboard_tile(devices[2:])['state'], 'err')
+        self.assertEqual(dashboard_tile(devices[1:2])['state'], 'ok')
+        self.assertEqual([i['value'] for i in dashboard_tile([])['items']], [0]*4)
+
+    def test_provider_is_read_only(self):
+        base = ROOT / 'luci-app-tpac/root/usr'
+        acl = json.loads((base/'share/rpcd/acl.d/vantage-tile-tpac.json').read_text())['vantage-tile-tpac']
+        self.assertNotIn('write', acl)
+        self.assertEqual(acl['read'], {'ubus': {'vantage.tile.tpac':['status']}})
+        plugin = base/'libexec/rpcd/vantage.tile.tpac'
+        self.assertEqual(json.loads(subprocess.check_output(['sh', plugin, 'list'])), {'status':{}})
+        self.assertNotEqual(subprocess.run(['sh', plugin, 'call', 'reboot']).returncode, 0)
+
+
 class PersistTests(unittest.TestCase):
     def test_atomic_write_json(self):
         with tempfile.TemporaryDirectory() as tmp:

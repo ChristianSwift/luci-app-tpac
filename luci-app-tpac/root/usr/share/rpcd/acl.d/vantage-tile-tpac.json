@@ -1,0 +1,6 @@
+{
+	"vantage-tile-tpac": {
+		"description": "Read aggregate TPAC status on the Vantage dashboard",
+		"read": { "ubus": { "vantage.tile.tpac": [ "status" ] } }
+	}
+}

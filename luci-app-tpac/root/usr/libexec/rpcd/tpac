@@ -45,7 +45,7 @@ http_call() {
 		return 0
 	}
 
-	set -- curl -sS --max-time 30 -o "$tmp" -w '%{http_code}' -X "$method" \
+	set -- curl -sS --max-time "${http_timeout:-30}" -o "$tmp" -w '%{http_code}' -X "$method" \
 		-H 'Content-Type: application/json' \
 		-H 'Accept: application/json'
 	[ -n "$token" ] && set -- "$@" -H "X-TPAC-Token: $token"
@@ -171,6 +171,16 @@ case "$1" in
 		;;
 	call)
 		case "$2" in
+			# Invoked only by the read-only Vantage provider, not registered on tpac.
+			dashboard)
+				http_timeout=1
+				report="$(http_call GET /dashboard)"
+				if [ "$(jsonfilter -s "$report" -e '@.v' 2>/dev/null)" = 1 ]; then
+					printf '%s\n' "$report"
+				else
+					echo '{"v":1,"title":"Wireless controller","icon":"wifi","state":"err","note":"Controller unavailable","page":"admin/services/tpac/overview","every":10,"items":[]}'
+				fi
+				;;
 			status) emit_raw_or_error "$(http_call GET /status)" ;;
 			discovery) emit_raw_or_error "$(http_call GET /discovery)" ;;
 			aps) emit_raw_or_error "$(http_call GET /aps)" ;;

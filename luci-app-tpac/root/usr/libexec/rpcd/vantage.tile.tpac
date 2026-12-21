@@ -1,0 +1,8 @@
+#!/bin/sh
+# Vantage discovers this optional provider from its own, read-only ACL.
+case "$1" in
+	list) echo '{"status":{}}' ;;
+	call) [ "$2" = status ] || exit 1
+		exec /usr/libexec/rpcd/tpac call dashboard ;;
+	*) exit 1 ;;
+esac

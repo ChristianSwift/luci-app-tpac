@@ -25,6 +25,26 @@ LATEST_TTL = 6 * 3600
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 
 
+def dashboard_tile(devices):
+    """Vantage provider v1. Export only counts, never station or AP details."""
+    adopted = [d for d in devices if d.get("status") == "adopted"]
+    online = [d for d in adopted if d.get("connected")]
+    offline = len(adopted) - len(online)
+    pending = len(devices) - len(adopted)
+    clients = {s["mac"].lower() for d in online for s in d.get("stations") or [] if s.get("mac")}
+    state = "err" if offline and not online else "warn" if offline or pending else "ok"
+    return {
+        "v": 1, "title": "Wireless controller", "icon": "wifi", "state": state,
+        "page": "admin/services/tpac/overview", "every": 10,
+        "items": [
+            {"label": "Online APs", "value": len(online)},
+            {"label": "Wireless clients", "value": len(clients), "trend": True},
+            {"label": "Offline APs", "value": offline, "level": "warn" if offline else "off"},
+            {"label": "Pending adoption", "value": pending, "level": "warn" if pending else "off"},
+        ],
+    }
+
+
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -71,6 +91,8 @@ class IsapiApp:
         query = parse_qs(parsed.query)
         data = self._json_body(body) if body else {}
 
+        if route == f"{PREFIX}/dashboard" and method == "GET":
+            return 200, dashboard_tile(self.controller.devices())
         if route == f"{PREFIX}/status" and method == "GET":
             return 200, self._status()
         if route == f"{PREFIX}/discovery" and method == "GET":
