@@ -1,0 +1,373 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+'require tpac_i18n as tr';
+'require tpac_ui as cards';
+'require tpac_advanced as advanced';
+
+var callVlans = rpc.declare({ object: 'tpac', method: 'profile_vlans', params: ['name', 'vlans'], expect: {} });
+var callProfiles = rpc.declare({ object: 'tpac', method: 'profiles', expect: { } });
+var callProfileSave = rpc.declare({
+	object: 'tpac',
+	method: 'profile_save',
+	params: ['name', 'wlans', 'replace', 'push', 'edit_band'],
+	expect: { }
+});
+var callProfileDelete = rpc.declare({ object: 'tpac', method: 'profile_delete', params: ['name'], expect: { } });
+var callExport = rpc.declare({ object: 'tpac', method: 'profiles_export', expect: { } });
+var callImport = rpc.declare({ object: 'tpac', method: 'profiles_import', params: ['data'], expect: { } });
+var callMembers = rpc.declare({ object: 'tpac', method: 'profile_members', params: ['name', 'add', 'remove'], expect: { } });
+var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: { } });
+
+function ensureOk(res, fallback) {
+	if (res && res.ok === false)
+		throw new Error(tr.error(res, fallback));
+	Object.keys(res && res.push || {}).forEach(function (id) {
+		if (res.push[id] !== true)
+			throw new Error(_('Profile saved. Could not apply to %s.').format(id) + ' ' +
+				(typeof res.push[id] === 'string' ? tr.message(res.push[id]) : _('Assign failed')));
+	});
+	return res;
+}
+
+function notifyError(err) {
+	ui.addNotification(null, E('p', {}, document.createTextNode(err.message || String(err))), 5000);
+}
+
+function vlanButton(viewSelf, profile, devices) {
+	return E('button', {
+		'class': 'btn cbi-button',
+		'click': function () {
+			var groups = new Map(), fields = [];
+			Object.keys(profile.wlans).forEach(function (slot) {
+				var wlan = profile.wlans[slot];
+				if (!groups.has(wlan.ssid))
+					groups.set(wlan.ssid, { slots: [], bands: [], field: cards.vlanField(wlan.vlan) });
+				var group = groups.get(wlan.ssid);
+				group.slots.push(slot);
+				group.bands.push(wlan.band || slot);
+			});
+			groups.forEach(function (group, ssid) {
+				fields.push(E('label', { 'class': 'tp-stack' }, [
+					E('strong', {}, [ssid]), group.bands.join(' / '), group.field
+				]));
+			});
+			ui.showModal(_('Bind VLAN') + ' · ' + tr.profile(profile), [
+				E('div', { 'class': 'tpac' }, [
+					cards.box('fields', fields), cards.vlanHelp(devices),
+					cards.box('muted', [_('Applies to all APs using this profile. Clients may need to renew DHCP.')]),
+					cards.box('row', [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
+						E('button', { 'class': 'btn cbi-button cbi-button-save',
+							'click': ui.createHandlerFn(viewSelf, function () {
+								var vlans = {};
+								try {
+									groups.forEach(function (g) {
+										g.slots.forEach(function (slot) { vlans[slot] = cards.readVlan(g.field); });
+									});
+								} catch (err) { return notifyError(err); }
+								return callVlans(profile.name, vlans).then(function (res) {
+									ensureOk(res, _('Save failed'));
+									ui.hideModal();
+									location.reload();
+								}).catch(notifyError);
+							})
+						}, _('Save and apply'))
+					])
+				])
+			]);
+		}
+	}, _('Bind VLAN'));
+}
+
+function editProfile(viewSelf, profiles, profile) {
+	var box = cards.box, fields = {};
+	if (profile) Object.values(profile.wlans).forEach(function (w) { fields[w.band] = w; });
+	var name = E('input', { type: 'text', autocomplete: 'off' });
+	var combined = E('input', { type: 'checkbox', 'role': 'switch' });
+	combined.checked = !profile || profile.dual_mode === 'unified';
+	var low = E('input', { type: 'text', value: fields['2.4GHz']?.ssid || '' });
+	var high = E('input', { type: 'text', value: combined.checked ? '' : fields['5GHz'].ssid });
+	var password = E('input', { type: 'password', autocomplete: 'new-password',
+		placeholder: profile ? _('Leave blank to keep') : _('8–63 bytes') });
+	var vlan = E('input', { type: 'text', inputmode: 'numeric', maxlength: 4,
+		placeholder: profile ? _('Leave blank to keep') : _('Untagged') });
+	var label = E('span'), second = E('label', { 'class': 'tp-stack' }, [_('5 GHz SSID'), high]);
+	var error = E('div', { 'class': 'tp-problem', role: 'alert' });
+	function update() {
+		second.hidden = high.disabled = combined.checked;
+		label.textContent = combined.checked ? _('SSID') : _('2.4 GHz SSID');
+		error.textContent = '';
+	}
+	combined.addEventListener('change', update);
+	update();
+	var save = E('button', { 'class': 'btn cbi-button cbi-button-save',
+		'click': ui.createHandlerFn(viewSelf, function () {
+			var id = profile ? profile.name : name.value.trim();
+			var first = low.value.trim(), other = combined.checked ? first : high.value.trim();
+			if (!id || !first || !other) return error.textContent = _('Name and SSID required');
+			if (!profile && profiles.some(function (p) { return p.name === id; }))
+				return error.textContent = _('Profile name already exists');
+			if (!combined.checked && first === other)
+				return error.textContent = _('Enter different 2.4 GHz and 5 GHz SSIDs.');
+			var common = { password: password.value };
+			try {
+				if (vlan.value.trim()) common.vlan = cards.readVlan(vlan);
+			} catch (err) { error.textContent = err.message; return; }
+			var wlans = {
+				'2.4GHz': Object.assign({ ssid: first }, common),
+				'5GHz': Object.assign({ ssid: other }, common)
+			};
+			return callProfileSave(id, wlans, !!profile, true, false).then(function (res) {
+				ensureOk(res, _('Save failed'));
+				ui.hideModal();
+				location.reload();
+			}).catch(function (err) { error.textContent = err.message; });
+		})
+	}, _('Save and apply'));
+	ui.showModal(profile ? _('Edit profile') + ' · ' + tr.profile(profile) : _('New profile'), [
+		E('div', { 'class': 'tpac tp-editor' }, [
+			profile ? '' : E('label', { 'class': 'tp-stack' }, [_('Name'), name]),
+			E('label', { 'class': 'tp-row tp-between tp-combine' }, [_('Combine bands'), combined]),
+			box('fields', [E('label', { 'class': 'tp-stack' }, [label, low]), second]),
+			box('fields', [
+				E('label', { 'class': 'tp-stack' }, [_('Wi-Fi password'), password]),
+				E('label', { 'class': 'tp-stack' }, [_('VLAN ID (both bands)'), vlan])
+			]),
+			error, box('row tp-modal-actions', [E('button', { 'class': 'btn', click: ui.hideModal }, _('Cancel')), save])
+		])
+	]);
+}
+
+function bandButton(viewSelf, profile, w, label) {
+	return E('button', {
+		'class': 'tp-edit', title: label, 'aria-label': label,
+		'click': ui.createHandlerFn(viewSelf, function () {
+			var ssid = E('input', { 'type': 'text', 'value': w.ssid });
+			var pass = E('input', { 'type': 'password', 'autocomplete': 'new-password' });
+			ui.showModal(label, [
+				E('p', {}, _('Clients on the edited band may briefly disconnect.')),
+				E('p', {}, [E('label', {}, [_('SSID'), ' ', ssid])]),
+				E('p', {}, [E('label', {}, [_('New password (leave blank to keep)'), ' ', pass])]),
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'click': ui.createHandlerFn(viewSelf, function () {
+							var wlans = {};
+							wlans[w.band] = { ssid: ssid.value.trim(), password: pass.value };
+							return callProfileSave(profile.name, wlans, false, true, true).then(function (res) {
+								ensureOk(res, _('Save failed'));
+								ui.hideModal();
+								location.reload();
+							}).catch(notifyError);
+						})
+					}, _('Save and apply'))
+				])
+			]);
+		})
+	}, [cards.icon('edit')]);
+}
+
+function apLabel(dev) {
+	return dev.wtp_name || [dev.model, dev.source_ip || dev.identity].filter(Boolean).join(' · ');
+}
+
+function manageAPs(view, profile, devices, refresh) {
+	var box = cards.box;
+	var choices = [];
+	var info = box('muted');
+	var problem = E('div', { 'class': 'tp-problem', 'role': 'alert' });
+	var demand = [0, 0];
+	Object.keys(profile.wlans || {}).forEach(function (key) {
+		if (profile.wlans[key].enabled !== false) demand[key.startsWith('radio2_') ? 1 : 0]++;
+	});
+	var rows = devices.map(function (dev) {
+		var id = dev.identity || dev.base_mac;
+		var assigned = (dev.profiles || []).includes(profile.name);
+		var limit = dev.slot_limit;
+		var used = [1, 2].map(function (radio) {
+			return (dev.assigned_slots || []).filter(function (slot) { return slot.startsWith('radio' + radio + '_'); }).length;
+		});
+		var full = !assigned && limit && used.some(function (n, i) { return n + demand[i] > limit; });
+		var checkbox = E('input', { 'type': 'checkbox', 'value': id, 'aria-label': apLabel(dev) });
+		checkbox.checked = assigned;
+		checkbox.disabled = !!full;
+		choices.push({ id: id, checkbox: checkbox, assigned: assigned });
+		checkbox.addEventListener('change', update);
+		return E('label', { 'class': 'tp-choice' }, [
+			checkbox, box('stack', [
+				box('name', [dev.wtp_name || dev.model || _('Access point')]),
+				box('meta', [[dev.source_ip, id].filter(Boolean).join(' · ')]),
+				full ? box('problem', [_('Not enough WLAN slots')]) : limit ?
+					box('muted', [_('Slots in use') + ' · 2.4 GHz ' + used[0] + '/' + limit + ' · 5 GHz ' + used[1] + '/' + limit]) : ''
+			]),
+			cards.badge(dev.connected ? _('Online') : _('Offline'), dev.connected ? 'good' : 'neutral')
+		]);
+	});
+	function changes(value) {
+		return choices.filter(function (item) {
+			return item.checkbox.checked === value && item.assigned !== value;
+		}).map(function (item) { return item.id; });
+	}
+	function update() {
+		var add = changes(true), remove = changes(false);
+		save.disabled = !add.length && !remove.length;
+		info.textContent = _('Add %s · Remove %s').format(add.length, remove.length);
+		problem.textContent = '';
+	}
+	var save = E('button', { 'class': 'btn cbi-button cbi-button-save',
+		'click': ui.createHandlerFn(view, function () {
+			var add = changes(true), remove = changes(false);
+			if (!add.length && !remove.length) return;
+			return callMembers(profile.name, add, remove).then(function (res) {
+				ensureOk(res, _('Assign failed'));
+				if (!res.ok || !Array.isArray(res.members)) throw new Error(_('Assign failed'));
+				ui.hideModal();
+				var queued = Object.values(res.results || {}).filter(function (v) { return v === 'next_join'; }).length;
+				ui.addNotification(null, E('p', {}, [_('AP assignments saved'),
+					queued ? ' · ' + _('Apply on next join: %s').format(queued) : '']), 4000);
+				return refresh().catch(notifyError);
+			}).catch(function (err) { problem.textContent = err.message; });
+		})
+	}, _('Save and apply'));
+	update();
+	ui.showModal(_('Manage APs'), [
+		E('div', { 'class': 'tpac' }, [
+			cards.heading(tr.profile(profile), info),
+			box('muted', [_('Only this profile changes. Offline APs will apply it on their next join.')]),
+			demand[0] + demand[1] === 0 ? cards.badge(_('All WLANs in this profile are disabled'), 'warn') : '',
+			box('choices', rows.length ? rows : [box('empty', [_('No adopted access points')])]),
+			problem, box('row tp-modal-actions', [E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), save])
+		])
+	]);
+}
+
+return view.extend({
+	load: function () {
+		return Promise.all([callProfiles(), callAps()]);
+	},
+
+	render: function (data) {
+		var profiles = (data[0] && data[0].profiles) || [];
+		var aps = ((data[1] && data[1].devices) || []).filter(function (d) { return d.status === 'adopted'; });
+		var viewSelf = this;
+
+		var box = cards.box;
+		var counts = [];
+		function reloadAPs() {
+			return callAps().then(function (data) {
+				ensureOk(data, _('Unreachable'));
+				aps = data.devices.filter(function (dev) { return dev.status === 'adopted'; });
+				counts.forEach(function (refresh) { refresh(); });
+			});
+		}
+		var rows = profiles.map(function (p) {
+			var wlans = p.wlans || {}, actions = [];
+			var assignment = box('row');
+			function updateCount() {
+				var members = aps.filter(function (dev) { return (dev.profiles || []).includes(p.name); });
+				var count = members.length;
+				assignment.replaceChildren(cards.badge(_('Assigned APs: %s').format(count), count ? 'good' : 'neutral'));
+			}
+			if (!p.builtin) {
+				counts.push(updateCount);
+				updateCount();
+			}
+			var unified = p.dual_mode === 'unified';
+			var ssids = Object.keys(wlans).slice(0, unified ? 1 : undefined).map(function (slot) {
+				var w = wlans[slot];
+				var five = w.band && w.band.indexOf('5') === 0;
+				return box('row tp-between tp-network', [
+					box('row', [
+						box('band-label tp-row ' + (five ? 'tp-blue' : 'tp-green'),
+							[cards.icon('wifi'), unified ? _('Dual band') : (w.band || '—').replace(/\s*GHz$/, ' GHz')]),
+						E('span', {}, [w.ssid || slot])
+					]),
+					box('row', [w.vlan ? cards.badge('VLAN ' + w.vlan, 'blue') : '', w.hidden ? cards.badge(_('Hidden')) : '',
+						w.enabled === false ? cards.badge(_('Disabled')) : '',
+						p.dual_mode === 'split' ? bandButton(viewSelf, p, w, five ? _('Edit 5 GHz') : _('Edit 2.4 GHz')) : ''])
+				]);
+			});
+			if (p.dual_mode)
+				actions.push(E('button', { 'class': 'btn cbi-button',
+					'click': function () { editProfile(viewSelf, profiles, p); }
+				}, _('Edit profile')));
+			actions.push(E('button', { 'class': 'btn cbi-button',
+				click: function () { advanced.open(viewSelf, p, aps, ensureOk); }
+			}, _('Advanced')));
+			actions.push(vlanButton(viewSelf, p, (data[1] || {}).vlan_devices));
+			if (!p.builtin) {
+				actions.push(E('button', {
+					'class': 'btn cbi-button cbi-button-negative',
+					'click': ui.createHandlerFn(viewSelf, function () {
+						if (!confirm(_('Delete profile %s?').format(tr.profile(p)))) return;
+						return callProfileDelete(p.name).then(function (res) {
+							ensureOk(res, _('Delete failed'));
+							location.reload();
+						}).catch(notifyError);
+					})
+				}, _('Delete')));
+			}
+			if (!p.builtin && !p.auto_bind) {
+				actions.push(E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': ui.createHandlerFn(viewSelf, function () {
+						return reloadAPs().then(function () {
+							manageAPs(viewSelf, p, aps, reloadAPs);
+						}).catch(notifyError);
+					})
+				}, _('Manage APs')));
+			}
+			return box('card tp-profile', [
+				cards.heading(tr.profile(p), p.builtin || p.auto_bind ? cards.badge(_('All APs')) :
+					assignment),
+				box('stack', ssids),
+				box('row tp-foot', actions)
+			]);
+		});
+
+		var importArea = E('textarea', { 'style': 'width:100%;min-height:8em', 'placeholder': _('TPAC profiles (JSON)') });
+
+		return cards.root('profiles', [
+			box('row tp-between', [box('title', [_('Wi-Fi profiles')]),
+				E('button', { 'class': 'btn cbi-button cbi-button-action',
+					'click': function () { editProfile(viewSelf, profiles, null); }
+				}, _('New profile'))]),
+			box('grid', rows),
+			E('details', { 'class': 'tp-card' }, [
+				E('summary', {}, [_('Import / export')]),
+				E('p', {}, [
+					E('button', {
+						'class': 'btn cbi-button',
+						'click': ui.createHandlerFn(viewSelf, function () {
+							return callExport().then(function (data) {
+								ensureOk(data, _('Export failed'));
+								importArea.value = JSON.stringify(data, null, 2);
+							}).catch(notifyError);
+						})
+					}, _('Export')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'click': ui.createHandlerFn(viewSelf, function () {
+							var parsed;
+							try { parsed = JSON.parse(importArea.value); }
+							catch (e) { return ui.addNotification(null, E('p', _('Invalid JSON')), 3000); }
+							return callImport(parsed).then(function (res) {
+								ensureOk(res, _('Import failed'));
+								location.reload();
+							}).catch(notifyError);
+						})
+					}, _('Import'))
+				]),
+				importArea
+			])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

@@ -1,0 +1,48 @@
+{
+	"luci-app-tpac": {
+		"description": "Grant access to TPAC ISAPI via rpcd",
+		"read": {
+			"ubus": {
+				"tpac": [
+					"status",
+					"discovery",
+					"aps",
+					"product_photo",
+					"ssids",
+					"clients",
+					"events",
+					"profiles",
+					"profiles_export",
+					"dhcp_status"
+				]
+			},
+			"uci": [ "tpac" ]
+		},
+		"write": {
+			"ubus": {
+				"tpac": [
+					"profile_save",
+					"profile_delete",
+					"profiles_import",
+					"adopt",
+					"forget",
+					"assign_profiles",
+					"profile_members",
+					"port_vlans",
+					"profile_vlans",
+					"profile_options",
+					"reboot",
+					"factory_reset",
+					"set_country",
+					"led",
+					"check_ap_update",
+					"upgrade_ap",
+					"client_name",
+					"dhcp_sync",
+					"dhcp_cleanup"
+				]
+			},
+			"uci": [ "tpac" ]
+		}
+	}
+}

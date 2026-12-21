@@ -1,0 +1,161 @@
+# luci-app-tpac
+
+在 OpenWrt 上运行的 **TP-LINK AP 软件控制器**：`tpacd`（CAPWAP/DTLS + ISAPI）与 `luci-app-tpac`（LuCI）。
+
+协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)（GPL-3.0），已剥离 Home Assistant 实体/面板；衍生作品同为 **GPL-3.0**。上游对照提交见 `tpac/UPSTREAM_COMMIT`。
+
+[简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [ISAPI](docs/isapi.md)
+
+## 功能
+
+- 按 AP 型号从官方规格书读取产品图，离线时显示本地示意图
+- 每个无线配置都有「常规」与「高级」选项卡，支持按 SSID 设置隔离、最大客户端数、认证、组密钥更新及带宽控制
+- 可选择自动绑定所有已收养及未来新收养的 AP
+
+- 发现并收养 TP-LINK AP（伪装 AC：`TL-R470GP-AC`，UDP 5246）
+- Wi-Fi profile CRUD、导入/导出、下发到 AP
+- AP / SSID / 客户端状态与漫游事件
+- LED、重启、恢复出厂、国家码
+- 固件检查与实验性上传
+- OpenWrt DHCP 深度集成：写入 `/etc/config/dhcp` 的 `dhcp_option` `138,<AC_IP>` 与 `60,TP-LINK`，支持按客户端标签筛选
+- 完整 **ISAPI V1**（默认 `127.0.0.1:8746`）；LuCI/rpcd 薄封装  
+- 本仓库**不包含** Home Assistant 集成本体（后期可直连 ISAPI）
+
+## 仓库结构
+
+```text
+luci-app-tpac/          # 本地 feed / git root
+├── 开发文档.md
+├── LICENSE             # GPL-3.0
+├── README.md
+├── docs/isapi.md
+├── tpac/               # 守护进程包
+└── luci-app-tpac/      # LuCI 包
+```
+
+## 依赖
+
+| 包 | 依赖 |
+|----|------|
+| `tpac` | `python3`, `python3-cryptography`, `dnsmasq` |
+| `luci-app-tpac` | `luci-base`, `tpac`, `rpcd`, `curl` |
+
+目标偏 x86_64 / 较新 ARM（`python3-cryptography` 体积较大）。勿与硬件 AC 并存；保证 UDP 5246 空闲。
+
+## 编入 OpenWrt（feed）
+
+在 OpenWrt 构建树中把本目录加为 feed（示例）：
+
+```bash
+# feeds.conf 或 feeds.conf.default
+src-link tpac /path/to/luci-app-tpac
+
+./scripts/feeds update tpac
+./scripts/feeds install tpac luci-app-tpac
+make menuconfig   # Network -> tpac ; LuCI -> luci-app-tpac
+make package/tpac/compile package/luci-app-tpac/compile V=s
+```
+
+也可将本仓库放入 `package/` 下作为本地包源。
+
+## 路由器上使用
+
+```bash
+opkg install tpac luci-app-tpac
+uci set tpac.main.enabled=1
+uci set tpac.main.interface=br-lan
+uci set tpac.main.dhcp_assist=1
+uci add_list tpac.main.dhcp_network=lan
+uci commit tpac
+/etc/init.d/tpac enable
+/etc/init.d/tpac start
+```
+
+LuCI：`服务 → TPAC`（总览/收养、Profiles、AP、客户端、设置）。
+
+在「设置 → DHCP 控制器发现」中打开「仅向 TP-LINK AP 下发」并保存应用，或设置 `dhcp_scope=tag`。默认关闭（`network`），保留原有整池下发行为。关闭「下发控制器地址」会撤销 TPAC 添加的规则。启用后在客户端下一次 DHCP 请求时生效。
+
+标签模式仅对选定 DHCP 网络中同时满足以下条件的请求返回 138（控制器 IPv4 地址）和 60（TP-LINK），不改变地址分配或其他 DHCP 参数。
+
+- 选项 60 的内容与 `TP-LINK` 完全一致。
+- 选项 55 的请求列表包含 138。
+
+识别依据是 TL-AP1308GI-PoE V2 的实测 DHCP 报文。其他固件可能没有这些特征。客户端可自行声明这两个字段，不能据此鉴权。标签模式固定使用 TP-LINK，切回整池后恢复自定义厂商标识。
+
+`/usr/libexec/tpac-dhcp-sync` 只维护记录在 `/etc/tpac/dhcp-managed.json` 的选项和匹配规则。与手动选项或同名标签冲突时停止同步并保留原配置，请检查同步状态。停服务时由 `dhcp_cleanup` 控制清理，手动清理只撤销已托管项。
+
+状态与密钥目录：`/etc/tpac/`（权限 0700；含密码的 profile / state 为 0600）。
+
+## 管理无线配置的接入点
+
+在「无线配置」里选择自定义配置的「管理 AP」，勾选需要广播该配置的 AP，取消勾选可移除关联。点「保存并应用」只提交本次增删。配置卡显示关联数量和设备名称，默认配置始终保留。全部禁用的配置可以关联，但不会广播。离线 AP 会在下次接入时应用配置。修改 WiFi 后，保存会同步到使用该配置的 AP。
+
+控制器在保存前检查所选 AP。当前 TPAC 每个频段最多分配 7 个 WLAN，禁用的网络不占槽位。这个数是控制器的分配上限，具体硬件可能更低。一个频段里不能重复分配同名 SSID。若检查失败，本次批量选择不写入。保存成功表示接收了请求，各 AP 的实际下发结果请在「接入点」中查看。
+
+新接口 `POST /ISAPI/TPAC/V1/profile_members` 对应 ubus 的 `tpac profile_members`。参数 `name` 为自定义配置名，`add` 和 `remove` 为 AP 标识数组。两者不可交叉，重复提交同一变更不会再次下发。返回的 `members` 为关联列表，`results` 为本轮有变化的 AP 状态。旧接口 `assign_profiles` 仍用于替换一台 AP 的完整配置列表。
+
+## ISAPI
+
+见 [docs/isapi.md](docs/isapi.md)。快速检查：
+
+```bash
+curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
+```
+
+非 loopback 绑定（例如 `0.0.0.0`）时必须配置 `tpac.main.isapi_token`，否则 `tpacd` 拒绝启动。
+
+## 验证状态
+
+已覆盖的隔离回归：`python3 -B tests/test_regressions.py` 与 `sh tests/test_dhcp_sync_unit.sh`（HA 残留剥离、RPC/请求体、ACL、WLAN 校验、导入导出、token 大小写、固件路径/超时等）。
+
+**尚未作为正式验收完成的内容：** OpenWrt SDK 编译、真机收养/配置下发、真实 DHCP 租约、固件互通。完成前请勿当作生产就绪部署。
+
+## 许可与归属
+
+- 本项目：GPL-3.0（见 `LICENSE`）
+- 协议实现基于 **janlay/tpac** © 其作者，GPL-3.0  
+- 上游：https://github.com/janlay/tpac
+
+## 本地开发
+
+源码可用本地 git 维护；远程推送按需操作。
+
+### 旧款 AP 的配置确认
+
+TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831 使用旧版射频格式。控制器只初始化每个射频一次。2.4 GHz 使用信道 1、802.11b/g/n、20 MHz，5 GHz 使用信道 36、802.11a/n/ac、80 MHz。5 GHz 额外下发 11ac 速率参数。实测吞吐量取决于信道干扰、客户端和距离。
+
+在「无线配置」中新建或编辑配置。开启「双频合一」时两个频段共用 SSID、密码和 VLAN，终端自己选择频段。关闭后分别填写 SSID，可点击每行的编辑按钮独立修改名称或密码。编辑已有配置时留空保留原密码和 VLAN，合并两个设置不同的频段时须明确指定共同值。
+
+控制器按 AP 型号、硬件和固件选择主网络的槽位。旧版 AP1308GI V2 使用 radio1_wlan2 和 radio2_wlan1，普通设备使用 radio1_wlan1 和 radio2_wlan2。其余网络在各自频段内分配空闲位置。已有双频配置可以直接编辑，不需要重新绑定 AP。内置配置和复杂的多网络配置不会被双频编辑器覆盖。
+
+控制器重连时会核对 AP 上报的无线网络列表（厂商字段 30）和 16 字节配置标识（字段 65），在 AP 请求切换到活动控制器（字段 64）后应答。两个条件都匹配时复用现有配置，等待 AP 周期性上报两个射频的模式和信道，实测约需 30 秒。客户端可能短暂重连。
+
+在「无线配置」列表中点「编辑 2.4 GHz」或「编辑 5 GHz」，可单独修改该频段的 SSID 或密码。密码留空时保留原值。保存会向所有使用该配置的 AP 下发变更。若提示接入点正在配置，请等待完成后重试。
+
+上述机型和固件在线、两个主 WLAN 槽位保持不变时，控制器复用当前管理连接，只删除并重建有变化的 WLAN。所改频段的客户端可能短暂断线，改名或改密后需要使用新凭据连接。修改共用密码会依次更新两个频段。重复保存相同配置不会下发。控制器收到 WLAN 成功应答和变更射频的新报告后才写入配置标识，并等待 AP 确认写入。
+
+如果双频槽位发生变化、从旧版升级，或重连时设备清单或标识不匹配，控制器通知 AP 重新配置，依次创建 2.4 GHz 和 5 GHz 的 WLAN。全部 WLAN 创建成功且实测模式和信道均符合预期后，才写入新标识。标识是本控制器根据配置生成的版本值，只用于变更检测。切换控制器或更改槽位时请预留断线时间。验证失败会显示错误，不会自动重启 AP。手动「重启」仍可执行保留配置的整机重启。
+
+接入点确认下发与客户端上线分别记录。旧版关联应答需回传客户端请求中的附加数据，收到匹配的站点报告后才记录连接。可使用无线客户端先后连接两个名称，核对实际信道、DHCP 地址和网关连通性。
+
+## 无线与有线 VLAN
+
+- 在「无线配置 → 绑定 VLAN」按 SSID 设定 VID，使用该配置的所有 AP 同步生效。同一配置内同名双频共用 VID，两个不同名称可分别设置。绑定操作保留密码、加密、隐藏、启用状态与 AP 分配。新建表单中的 VLAN 同时用于两个频段，更新时留空保留原槽位的值。
+- 在「接入点 → 有线网口 VLAN」设置正面 LAN 1–4。填写 1–4094，0 或清空表示不打标签。点击「清空输入」仅清空表单，必须应用并确认才下发。四口整组替换，首次设置前请核实全部端口。TPAC 不会读取 AP 原配值或在升级时自动接管端口。
+- 网口写入限定 TL-AP1308GI-PoE 2.0，1.0.2 Build 20180831。依据 TL-AC100 V4 1.4.3 的有线 VLAN 编码和该 AP 的在线更新处理，使用 CAPWAP Configuration Update 的元素 37、子类型 0x43，LAN 1–4 依次为四个大端 16 位值。全零触发复位。只有匹配请求且结果码为 0 才保存。历史值表示最后一次确认，不是实时读回。仅对已在 TPAC 确认过网口配置的同型号设备，控制器会在重新入网的 Configure Response 中携带原四口设置，避免 AP 重连时恢复默认网段。未接管的设备不下发此字段。上联口和直通口不参与绑定。
+
+### 接入 OpenWrt
+
+例如保留现有管理网络不打标签，另用 VLAN 208 承载业务。将 AP 所在端口、交换机到虚拟化宿主机的端口和虚拟交换机到 OpenWrt LAN 网卡的路径都设为允许带标签的 208。保持原有管理 PVID、无标签成员及 WAN 不变。管理 VLAN 在交换机上为无标签时，给 SSID 填同一 VID 并不会建立双向带标签通路。
+
+在「网络 → 接口 → 设备」按实际拓扑设置 802.1Q 设备（如 br-lan.208）。已启用桥 VLAN 过滤时，先核实 LAN 端口及本机的 VLAN 成员关系。新建独立接口，例如 192.168.208.1/24，确认不与现有网络重叠。如果由 OpenWrt 路由，配置该接口的 DHCP、独立防火墙区域和需要的 DNS、DHCP 及到 WAN 的转发。若有上游网关提供服务，避免同时启用第二个 DHCP。TPAC 只展示 /proc/net/vlan/config 的本机接口，不改交换机、网桥、DHCP 地址池或防火墙。
+
+先绑定测试 SSID，再单独验证 LAN 1。客户端重新申请 DHCP 后应取得业务网段地址，并能访问授权网关。核对管理网段没有意外通路、未修改网口仍在原网段。若只有 AP 下发确认而无租约，分别核对上行标签、回程标签及 DHCP。恢复时将对应 VID 改回原值。
+
+写接口为 ubus tpac 的 profile_vlans（name 和以 WLAN 槽位为键的 vlans 对象）及 port_vlans（identity 和四个整数的 vlans 数组）。使用 aps 查询 assigned_vlans、port_vlan_supported、port_vlan_status、port_vlans 和 vlan_devices。
+
+## 无线客户端 IPv4
+
+「客户端」卡片显示 IP、来源（AP、DHCP 或 ARP）及所属 VLAN。控制器优先使用 AP 的有效地址。旧 AP 没有上报地址时，按无线客户端 MAC 和对应网络查询 OpenWrt 的 /tmp/dhcp.leases，必要时读取 /proc/net/arp 中同一接口的完整邻居记录。过期租约、跨网段地址和无法区分的多地址不会用于补全。每次查询重新读取地址，不写入历史状态，也不把纯有线客户端加入无线列表。
+
+网段来自 netifd。无标签网络匹配控制器所在设备，有标签网络匹配带 VLAN 后缀的设备（例如 br-lan.208），或由宿主机处理标签的独立接口（逻辑接口名 lan208，设备可为 eth2）。没有对应本地网段的外部网关仍依赖 AP 上报。/clients 和 /aps 的无线客户端记录增加 vlan 和 ip_source，无法确定时返回 null。

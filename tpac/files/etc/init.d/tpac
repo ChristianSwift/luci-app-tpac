@@ -1,0 +1,53 @@
+#!/bin/sh /etc/rc.common
+# Copyright (C) 2026 OpenWrt TPAC — GPL-3.0
+
+START=95
+STOP=10
+USE_PROCD=1
+PROG=/usr/sbin/tpacd
+
+start_service() {
+	local enabled cleanup assist
+	config_load tpac
+	config_get_bool enabled main enabled 1
+	if [ "$enabled" -ne 1 ]; then
+		config_get_bool cleanup main dhcp_cleanup 1
+		config_get_bool assist main dhcp_assist 1
+		if [ "$cleanup" -eq 1 ]; then
+			/usr/libexec/tpac-dhcp-sync cleanup || true
+		elif [ "$assist" -eq 0 ]; then
+			/usr/libexec/tpac-dhcp-sync sync || true
+		fi
+		return 0
+	fi
+
+	mkdir -p /etc/tpac
+	chmod 700 /etc/tpac
+
+	if [ -x /usr/libexec/tpac-dhcp-sync ]; then
+		/usr/libexec/tpac-dhcp-sync sync || true
+	fi
+
+	procd_open_instance
+	procd_set_param command "$PROG"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	# Let procd compare the daemon settings on reload. DHCP-only edits are
+	# handled above without tearing down active CAPWAP sessions.
+	procd_set_param data "settings=$(uci -q show tpac.main | grep -Ev '^tpac\.main\.dhcp_|^tpac\.main\.controller_ip=' | sha256sum)"
+	procd_close_instance
+}
+
+stop_service() {
+	local cleanup
+	config_load tpac
+	config_get_bool cleanup main dhcp_cleanup 1
+	if [ "$cleanup" -eq 1 ] && [ -x /usr/libexec/tpac-dhcp-sync ]; then
+		/usr/libexec/tpac-dhcp-sync cleanup || true
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger tpac
+}

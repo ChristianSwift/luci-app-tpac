@@ -1,0 +1,79 @@
+'use strict';
+const assert = require('node:assert/strict');
+const read = file => require('node:fs').readFileSync(__dirname +
+    '/../luci-app-tpac/htdocs/luci-static/resources/' + file, 'utf8');
+const profileSource = read('view/tpac/profiles.js');
+const cardSource = read('tpac_ui.js');
+String.prototype.format = function (...args) { return this.replace(/%s/g, () => args.shift()); };
+const fields = [], calls = [];
+function E(tag, attrs, body) {
+    const node = { tag, ...attrs, body, addEventListener(type, fn) { this[type] = fn; }, replaceChildren(child) { this.body = [child]; },
+        setAttribute() {}, appendChild() {} };
+    fields.push(node);
+    return node;
+}
+const document = { getElementById: () => true, createElementNS: (_, tag) => E(tag) };
+const tr = { profile: p => p.name, state: v => v, message: v => v };
+const extend = { extend: o => o };
+const cards = new Function('rpc', 'L', 'baseclass', 'E', '_', 'document', 'tr', cardSource)({declare: () => async () => ({})}, {resource: x => x}, extend, E, x => x, document, tr);
+cards.productImage({model: 'TL-AP1308GI-PoE V2.0'});
+assert.equal(fields.at(-2).src, 'tpac/ap1308gi.svg');
+cards.productImage({model: 'TL-XAP1502GI-PoE'});
+assert.equal(fields.at(-2).src, 'tpac/panel.svg');
+cards.productImage({model: '../unknown'});
+assert.equal(fields.at(-2).src, 'tpac/ceiling.svg');
+fields.length = 0;
+const ui = { createHandlerFn: (owner, f) => f, showModal() {}, hideModal() {}, addNotification() {} };
+const name = '<Lab & Guest>';
+const devices = ['a', 'b', 'c', 'd'].map(identity => ({
+    identity, status: 'adopted', profiles: [identity, ...(identity === 'a' ? [name] : [])],
+    slot_limit: 1, assigned_slots: identity === 'd' ? ['radio1_wlan1'] : [], connected: identity === 'a'
+}));
+const rpc = { declare: spec => async (...args) => {
+    if (spec.method === 'aps') return { devices };
+    calls.push([spec.method, ...args]);
+    return { ok: true, members: ['b', 'c'], results: {b:'next_join',c:'next_join'} };
+} };
+const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm', profileSource)(
+    extend, rpc, ui, tr, E, x => x, cards, () => true);
+
+(async () => {
+    for (const [value, expected] of [['', 0], [' 0 ', 0], ['208', 208], ['4094', 4094]])
+        assert.equal(cards.readVlan({ value }), expected);
+    for (const value of ['-1', '4095', '2e3', '1.5', 'ABC'])
+        assert.throws(() => cards.readVlan({ value }));
+    page.render([{ profiles: [{ name, wlans: {radio1_wlan2:{ssid:name, enabled:true}} }] }, { devices }]);
+    assert.ok(fields.some(e => Array.isArray(e.body) && e.body.includes(name)));
+    await fields.find(e => e.body === 'Manage APs').click();
+    assert.equal(calls.length, 0);
+    const checks = fields.filter(e => e.type === 'checkbox' && e.value);
+    assert.deepEqual(checks.map(e => e.checked), [true,false,false,false]);
+    assert.equal(checks[3].disabled, true);
+    const submit = fields.find(e => e.body === 'Save and apply');
+    assert.equal(submit.disabled, true);
+    checks[0].checked = false;
+    checks[1].checked = checks[2].checked = true;
+    checks[2].change();
+    assert.equal(submit.disabled, false);
+    await submit.click();
+    assert.deepEqual(calls, [['profile_members', name, ['b','c'], ['a']]]);
+    assert.ok(fields.some(e => Array.isArray(e.body) && e.body.includes('Assigned APs: 1')));
+
+    cards.device({connected: false, apply_slots: {radio1_wlan2: {ssid: name, state: 'failed'}}}, []);
+    assert.ok(fields.some(e => e.class === 'tp-ssid' && e.body[0] === name));
+    cards.device({connected: true, apply_slots: {
+        radio1_wlan3: {ssid: 'Removed', op: 'delete', state: 'succeeded'},
+        radio2_wlan1: {ssid: 'Keep', op: 'delete', state: 'failed'}
+    }}, []);
+    assert.deepEqual(fields.filter(e => e.class === 'tp-ssid').map(e => e.body[0]), [name, 'Keep']);
+    assert.ok(!fields.some(e => e.body === name));
+    assert.ok(!fields.some(e => Array.isArray(e.body) && e.body.some(v => typeof v === 'string' && v.includes('Configured channel'))));
+    const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
+        read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
+    clientView.render([{clients: [
+        { mac: '02:00:00:00:00:01', ssid: name, vlan: 208, ip: '192.168.208.11', ip_source: 'dhcp' },
+        { mac: '02:00:00:00:00:02', ssid: name, vlan: 0, ip: null }
+    ]}, {events: []}]);
+    for (const text of ['IP', '192.168.208.11', 'DHCP', 'VLAN', '208', 'Untagged'])
+        assert.ok(fields.some(e => Array.isArray(e.body) && e.body.includes(text)), text);
+})().catch(e => { console.error(e); process.exitCode = 1; });

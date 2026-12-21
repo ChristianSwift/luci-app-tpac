@@ -1,0 +1,3 @@
+#!/bin/sh
+# Keep the existing entry point for procd, rpcd and package upgrades.
+exec python3 /usr/lib/tpac/dhcp_sync.py "${1:-sync}"

@@ -1,0 +1,63 @@
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+
+stages:
+  - validate
+  - build
+
+variables:
+  OPENWRT_VERSION: "24.10.3"
+  SDK_ARCHIVE: "openwrt-sdk-24.10.3-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+  SDK_SHA256: "5e189d938c2320c4c86a9565133970436a7ddf684ef8d01ee1c18c561c4ed643"
+  SDK_URL: "https://downloads.openwrt.org/releases/24.10.3/targets/x86/64/openwrt-sdk-24.10.3-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+  SDK_DIR: "/tmp/openwrt-sdk-${OPENWRT_VERSION}-x86-64"
+  TPAC_FEED_DIR: "/tmp/tpac-feed"
+
+default:
+  interruptible: true
+
+validate:
+  stage: validate
+  image: node:22-bookworm-slim
+  before_script:
+    - apt-get update
+    - apt-get install --yes --no-install-recommends python3
+  script:
+    - python3 -B tests/test_regressions.py
+    - node tests/test_i18n.js
+    - node tests/test_profiles.js
+    - node tests/test_cards.js
+    - node tests/test_advanced.js
+    - sh tests/test_dhcp_sync_unit.sh
+    - |
+      for file in luci-app-tpac/htdocs/luci-static/resources/view/tpac/*.js luci-app-tpac/htdocs/luci-static/resources/tpac_*.js; do
+        node --check "$file"
+      done
+
+build_ipk_x86_64:
+  stage: build
+  image: debian:12-slim
+  needs:
+    - validate
+  cache:
+    key: "openwrt-sdk-${OPENWRT_VERSION}-x86-64-v2"
+    paths:
+      - .cache/
+  before_script:
+    - apt-get update
+    - >-
+      apt-get install --yes --no-install-recommends
+      build-essential ca-certificates clang curl file flex bison g++ gawk
+      gcc-multilib gettext git libelf-dev libncurses-dev libssl-dev perl
+      python3 python3-setuptools rsync swig unzip wget zlib1g-dev zstd
+  script:
+    - chmod +x scripts/ci-build-ipk-x86_64.sh
+    - ./scripts/ci-build-ipk-x86_64.sh
+    - test "$(find artifacts -maxdepth 1 -type f -name '*.ipk' | wc -l)" -eq 2
+  artifacts:
+    name: "luci-app-tpac-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}-x86_64"
+    paths:
+      - artifacts/*.ipk
+      - artifacts/SHA256SUMS
+    expire_in: 30 days

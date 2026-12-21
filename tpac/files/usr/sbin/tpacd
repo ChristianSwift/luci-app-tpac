@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""OpenWrt TPAC daemon: CAPWAP/DTLS controller + ISAPI V1."""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+# Package lives at /usr/lib/tpac (import as tpac.*).
+for candidate in ("/usr/lib", str(Path(__file__).resolve().parents[1] / "lib")):
+    if candidate not in sys.path and (Path(candidate) / "tpac").is_dir():
+        sys.path.insert(0, candidate)
+
+from tpac.certificate import ensure_certificate  # noqa: E402
+from tpac.const import AC_FIRMWARE, AC_NAME  # noqa: E402
+from tpac.controller import Controller  # noqa: E402
+from tpac.isapi import IsapiApp, serve_isapi  # noqa: E402
+
+LOG = logging.getLogger("tpacd")
+STATE_DIR = Path(os.environ.get("TPAC_STATE_DIR", "/etc/tpac"))
+DHCP_SYNC = os.environ.get("TPAC_DHCP_SYNC", "/usr/libexec/tpac-dhcp-sync")
+
+
+def uci_get(key: str, default: str = "") -> str:
+    try:
+        out = subprocess.check_output(["uci", "-q", "get", key], text=True).strip()
+        return out if out else default
+    except (OSError, subprocess.CalledProcessError):
+        return default
+
+
+def is_loopback_bind(bind: str) -> bool:
+    value = (bind or "").strip().lower()
+    return value in {"127.0.0.1", "::1", "localhost"}
+
+
+def load_config() -> dict:
+    return {
+        "enabled": uci_get("tpac.main.enabled", "1") not in ("0", "false", "no", "off"),
+        "interface": uci_get("tpac.main.interface", "br-lan"),
+        "port": int(uci_get("tpac.main.port", "5246") or 5246),
+        "dhcp_assist": uci_get("tpac.main.dhcp_assist", "1") not in ("0", "false", "no", "off"),
+        "isapi_bind": uci_get("tpac.main.isapi_bind", "127.0.0.1"),
+        "isapi_port": int(uci_get("tpac.main.isapi_port", "8746") or 8746),
+        "isapi_token": uci_get("tpac.main.isapi_token", ""),
+    }
+
+
+def run_dhcp_sync(action: str = "sync") -> None:
+    try:
+        subprocess.run([DHCP_SYNC, action], check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        LOG.warning("dhcp sync %s failed: %s", action, exc)
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s: %(message)s",
+    )
+    cfg = load_config()
+    if not cfg["enabled"]:
+        LOG.info("tpac.main.enabled=0; exiting")
+        return 0
+
+    if not is_loopback_bind(cfg["isapi_bind"]) and not cfg["isapi_token"]:
+        LOG.error(
+            "refusing to start: isapi_bind=%s requires a non-empty tpac.main.isapi_token",
+            cfg["isapi_bind"],
+        )
+        return 1
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(STATE_DIR, 0o700)
+    except OSError:
+        pass
+    cert, key = ensure_certificate(STATE_DIR)
+    controller = Controller(
+        ac_name=AC_NAME,
+        ac_firmware=AC_FIRMWARE,
+        certificate=cert,
+        key=key,
+        interface=cfg["interface"],
+        port=cfg["port"],
+        state_dir=STATE_DIR,
+    )
+
+    if cfg["dhcp_assist"]:
+        run_dhcp_sync("sync")
+    else:
+        # Keep owned DHCP options converged when assist is turned off under a running daemon.
+        run_dhcp_sync("sync")
+
+    app = IsapiApp(
+        controller,
+        state_dir=STATE_DIR,
+        token=cfg["isapi_token"],
+        dhcp_sync=DHCP_SYNC,
+    )
+    httpd = serve_isapi(app, cfg["isapi_bind"], cfg["isapi_port"])
+
+    stopping = threading.Event()
+
+    def _stop(*_args) -> None:
+        LOG.info("stopping")
+        stopping.set()
+        controller.stop()
+        httpd.shutdown()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    thread = threading.Thread(target=controller.serve_forever, name="tpac-capwap", daemon=True)
+    thread.start()
+    LOG.info(
+        "tpacd ready interface=%s port=%s isapi=%s:%s",
+        cfg["interface"],
+        cfg["port"],
+        cfg["isapi_bind"],
+        cfg["isapi_port"],
+    )
+    exit_code = 0
+    while not stopping.wait(1.0):
+        if not thread.is_alive():
+            LOG.error("controller thread exited")
+            exit_code = 1
+            break
+    # The receive loop has a one-second timeout. Give it time to notify APs.
+    thread.join(timeout=2.0)
+    try:
+        controller.save_state()
+    except Exception:
+        LOG.exception("final state save failed")
+        exit_code = 1
+    httpd.server_close()
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

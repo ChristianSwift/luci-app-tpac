@@ -1,0 +1,53 @@
+{
+	"admin/services/tpac": {
+		"title": "TPAC",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-tpac" ],
+			"uci": { "tpac": true }
+		}
+	},
+	"admin/services/tpac/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "tpac/overview"
+		}
+	},
+	"admin/services/tpac/profiles": {
+		"title": "Profiles",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "tpac/profiles"
+		}
+	},
+	"admin/services/tpac/aps": {
+		"title": "Access Points",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "tpac/aps"
+		}
+	},
+	"admin/services/tpac/clients": {
+		"title": "Clients",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "tpac/clients"
+		}
+	},
+	"admin/services/tpac/settings": {
+		"title": "Settings",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "tpac/settings"
+		}
+	}
+}

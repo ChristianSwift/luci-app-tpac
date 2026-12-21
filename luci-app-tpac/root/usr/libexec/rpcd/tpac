@@ -1,0 +1,224 @@
+#!/bin/sh
+# rpcd plugin: thin forwarder to tpacd ISAPI V1
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+ISAPI_PREFIX="/ISAPI/TPAC/V1"
+
+isapi_base() {
+	local bind port
+	bind="$(uci -q get tpac.main.isapi_bind)"
+	port="$(uci -q get tpac.main.isapi_port)"
+	[ -n "$bind" ] || bind="127.0.0.1"
+	[ -n "$port" ] || port="8746"
+	case "$bind" in
+		0.0.0.0|::|::0) bind="127.0.0.1" ;;
+	esac
+	echo "http://${bind}:${port}${ISAPI_PREFIX}"
+}
+
+isapi_token() {
+	uci -q get tpac.main.isapi_token || true
+}
+
+urlencode() {
+	# Minimal RFC3986 path-segment encode for profile names.
+	printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/ /%20/g' -e 's/#/%23/g' -e 's/?/%3F/g' -e 's/"/%22/g' -e "s/'/%27/g"
+}
+
+read_input() {
+	# rpcd may end the JSON with EOF instead of a newline.
+	local input
+	input="$(cat)"
+	[ -n "$input" ] || input="{}"
+	printf '%s\n' "$input"
+}
+
+http_call() {
+	local method="$1" path="$2" body="${3-}"
+	local url token tmp status out
+	url="$(isapi_base)${path}"
+	token="$(isapi_token)"
+	tmp="$(mktemp)" || {
+		echo '{"ok":false,"error":"internal","message":"mktemp failed"}'
+		return 0
+	}
+
+	set -- curl -sS --max-time 30 -o "$tmp" -w '%{http_code}' -X "$method" \
+		-H 'Content-Type: application/json' \
+		-H 'Accept: application/json'
+	[ -n "$token" ] && set -- "$@" -H "X-TPAC-Token: $token"
+	if [ -n "$body" ]; then
+		set -- "$@" --data-binary "$body"
+	fi
+	set -- "$@" "$url"
+
+	status="$("$@" 2>/dev/null)" || status="000"
+	out="$(cat "$tmp" 2>/dev/null || true)"
+	rm -f "$tmp"
+
+	if [ -z "$out" ]; then
+		json_init
+		json_add_boolean ok 0
+		json_add_string error unreachable
+		json_add_string message "tpacd ISAPI not reachable (HTTP $status)"
+		json_dump
+		return 0
+	fi
+	printf '%s\n' "$out"
+}
+
+emit_raw_or_error() {
+	local raw="$1"
+	if [ -z "$raw" ]; then
+		json_init
+		json_add_boolean ok 0
+		json_add_string error unreachable
+		json_add_string message "tpacd ISAPI not reachable"
+		json_dump
+		return
+	fi
+	printf '%s\n' "$raw"
+}
+
+case "$1" in
+	list)
+		json_init
+		json_add_object status; json_close_object
+		json_add_object discovery; json_close_object
+		json_add_object aps; json_close_object
+		json_add_object ssids; json_close_object
+		json_add_object clients; json_close_object
+		json_add_object events
+			json_add_int since 0
+		json_close_object
+		json_add_object profiles; json_close_object
+		json_add_object profile_save
+			json_add_string name ""
+			json_add_object wlans; json_close_object
+			json_add_boolean replace 0
+			json_add_boolean edit_band 0
+			json_add_boolean push 0
+		json_close_object
+		json_add_object profile_delete
+			json_add_string name ""
+		json_close_object
+		json_add_object profiles_export; json_close_object
+		json_add_object profiles_import
+			json_add_object data; json_close_object
+		json_close_object
+		json_add_object adopt
+			json_add_string identity ""
+		json_close_object
+		json_add_object forget
+			json_add_string identity ""
+		json_close_object
+		json_add_object port_vlans
+			json_add_string identity ""
+			json_add_array vlans; json_close_array
+		json_close_object
+		json_add_object profile_options
+			json_add_string name ""
+			json_add_object options; json_close_object
+		json_close_object
+		json_add_object profile_vlans
+			json_add_string name ""
+			json_add_object vlans; json_close_object
+		json_close_object
+		json_add_object profile_members
+			json_add_string name ""
+			json_add_array add; json_close_array
+			json_add_array remove; json_close_array
+		json_close_object
+		json_add_object assign_profiles
+			json_add_string identity ""
+			json_add_array names; json_close_array
+		json_close_object
+		json_add_object reboot
+			json_add_string identity ""
+		json_close_object
+		json_add_object factory_reset
+			json_add_string identity ""
+		json_close_object
+		json_add_object set_country
+			json_add_string identity ""
+			json_add_string country ""
+		json_close_object
+		json_add_object led
+			json_add_string identity ""
+			json_add_boolean on 1
+		json_close_object
+		json_add_object check_ap_update
+			json_add_string identity ""
+		json_close_object
+		json_add_object upgrade_ap
+			json_add_string identity ""
+			json_add_string package ""
+			json_add_string identifier ""
+		json_close_object
+		json_add_object client_name
+			json_add_string mac ""
+			json_add_string name ""
+		json_close_object
+		json_add_object product_photo
+			json_add_string model ""
+		json_close_object
+		json_add_object dhcp_status; json_close_object
+		json_add_object dhcp_sync; json_close_object
+		json_add_object dhcp_cleanup; json_close_object
+		json_dump
+		;;
+	call)
+		case "$2" in
+			status) emit_raw_or_error "$(http_call GET /status)" ;;
+			discovery) emit_raw_or_error "$(http_call GET /discovery)" ;;
+			aps) emit_raw_or_error "$(http_call GET /aps)" ;;
+			ssids) emit_raw_or_error "$(http_call GET /ssids)" ;;
+			clients) emit_raw_or_error "$(http_call GET /clients)" ;;
+			events)
+				input="$(read_input)"
+				json_load "$input"
+				json_get_var since since
+				[ -n "$since" ] || since=0
+				emit_raw_or_error "$(http_call GET "/events?since=$since")"
+				;;
+			profiles) emit_raw_or_error "$(http_call GET /profiles)" ;;
+			profile_save)
+				input="$(read_input)"
+				emit_raw_or_error "$(http_call POST /profiles "$input")"
+				;;
+			profile_delete)
+				input="$(read_input)"
+				json_load "$input"
+				json_get_var name name
+				emit_raw_or_error "$(http_call DELETE "/profiles/$(urlencode "$name")")"
+				;;
+			profiles_export) emit_raw_or_error "$(http_call GET /profiles/export)" ;;
+			profiles_import)
+				input="$(read_input)"
+				emit_raw_or_error "$(http_call POST /profiles/import "$input")"
+				;;
+			adopt|forget|reboot|factory_reset)
+				input="$(read_input)"
+				emit_raw_or_error "$(http_call POST "/$2" "$input")"
+				;;
+			product_photo|port_vlans|profile_options|profile_vlans|profile_members|assign_profiles|set_country|led|check_ap_update|upgrade_ap)
+				input="$(read_input)"
+				emit_raw_or_error "$(http_call POST "/$2" "$input")"
+				;;
+			client_name)
+				input="$(read_input)"
+				emit_raw_or_error "$(http_call PUT /clients/names "$input")"
+				;;
+			dhcp_status) emit_raw_or_error "$(http_call GET /dhcp/status)" ;;
+			dhcp_sync) emit_raw_or_error "$(http_call POST /dhcp/sync '{}')" ;;
+			dhcp_cleanup) emit_raw_or_error "$(http_call POST /dhcp/cleanup '{}')" ;;
+			*)
+				json_init
+				json_add_string error "unknown method"
+				json_dump
+				;;
+		esac
+		;;
+esac

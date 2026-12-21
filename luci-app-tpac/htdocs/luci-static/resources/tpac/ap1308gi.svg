@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112">
+<defs>
+ <linearGradient id="case" x2=".85" y2="1"><stop stop-color="#d6dce2"/><stop offset=".35" stop-color="#fafbfc"/><stop offset="1" stop-color="#e3e7eb"/></linearGradient>
+ <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#aab5bf"/><stop offset="1" stop-color="#778690"/></linearGradient>
+</defs>
+<rect x="28.5" y="8.0" width="49" height="99" rx="5" fill="url(#edge)"/>
+<rect x="25.5" y="7.0" width="49" height="96" rx="5" fill="url(#case)" stroke="#c2cbd2"/>
+<path d="M27.5 88.0h45" stroke="#c8d0d6"/>
+<path d="M46 18.0h8" stroke="#20a78e" stroke-width="2.5" stroke-linecap="round"/>
+<text x="50" y="51" fill="#8e9ca5" font-family="sans-serif" font-size="6" text-anchor="middle">TP-LINK</text>
+<path d="M30 100.0h6v4h-6z" fill="#515e66"/><path d="M38 100.0h6v4h-6z" fill="#515e66"/><path d="M46 100.0h6v4h-6z" fill="#515e66"/><path d="M54 100.0h6v4h-6z" fill="#515e66"/><path d="M62 100.0h6v4h-6z" fill="#515e66"/>
+</svg>
