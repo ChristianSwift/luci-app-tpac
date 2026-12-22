@@ -106,7 +106,7 @@ function applyReservation(c, host, next) {
 	});
 }
 
-function panel(c) {
+function panel(c, live) {
 	var heading = _('Fixed IPv4 (DHCP)'), body = E('div',{'class':'tp-column'});
 	var link = E('a',{href:L.url('admin','network','dhcp')},[_('Open DHCP settings')]);
 	function open(message) {
@@ -119,9 +119,11 @@ function panel(c) {
 			}
 			if (!state.write) { body.append(_('DHCP write permission required.')); return; }
 			var status = E('div',{role:'status'});
+			var edited = false;
+			function current() { return c.online !== false && address(c.ip) != null ? c.ip : ''; }
 			var input = E('input',{type:'text',inputmode:'decimal',maxlength:15,'aria-label':heading,
-				placeholder:_('IPv4 address'),input:refresh});
-			input.value = ip || (c.online !== false && address(c.ip) != null ? c.ip : '');
+				placeholder:_('IPv4 address'),input:function () { edited = true; refresh(); }});
+			input.value = ip || current();
 			var action = E('button',{type:'button','class':'btn cbi-button',click:function () {
 				var next = ip && input.value.trim() === ip ? null : input.value.trim();
 				input.disabled = action.disabled = true;
@@ -142,6 +144,14 @@ function panel(c) {
 				action.disabled = !input.value.trim();
 				status.textContent = '';
 			}
+			if (live) live.syncReservation = function () {
+				if (input.disabled) return;
+				if (!ip && !edited && document.activeElement !== input) {
+					input.value = current();
+					refresh();
+				}
+				if (ip && ip === current() && !edited) status.textContent = '';
+			};
 			refresh();
 			status.textContent = message || '';
 			body.append(E('div',{'class':'tp-reservation'},[input,action]),status);

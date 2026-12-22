@@ -151,10 +151,14 @@ function editor(c, owner, done) {
 		},'cbi-button-action') : ''])
 	]);
 }
-function detail(c, history, owner, done, close) {
+function addressFields(c) {
+	return [E('span',{},[c.ip || '—']), c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(),'blue') : ''];
+}
+function detail(c, history, owner, done, close, live) {
 	var id = c.identification, online = c.online !== false;
+	live.address = box('row',addressFields(c));
 	var facts = [
-		cards.fact(_('IP'),box('row',[E('span',{},[c.ip || '—']), c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(),'blue') : ''])),
+		cards.fact(_('IP'),live.address),
 		cards.fact(_('MAC'), macAddress(c.mac)), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
 		cards.fact('VLAN',vlan(c)),cards.fact(_('Band'),band(c)),cards.fact(_('Signal'),c.rssi == null ? '—' : c.rssi + ' dBm'),
 		cards.fact(online ? _('Online duration') : _('Last seen'),online ? duration(c) : (c.last_seen ? new Date(c.last_seen*1000).toLocaleString() : '—'))
@@ -166,7 +170,7 @@ function detail(c, history, owner, done, close) {
 		box('row tp-between',[cards.badge(online ? _('Online') : _('Offline'),online ? 'good' : 'neutral'),
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
 		identity(c,true), editor(c,owner,done),box('identity-facts',facts),
-		reservations.panel(c), id ? evidence(id) : '',
+		reservations.panel(c,live), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
 			cards.eventRows(history.map(cards.eventInfo))]) : '',
 		E('a',{'class':'tp-link',href:L.url('admin','services','tpac','logs') + '#client=' + encodeURIComponent(c.mac)},[_('View device logs'),cards.icon('arrow')])
@@ -178,7 +182,7 @@ return view.extend({
 		return listClients().then(checked).catch(function () { return basicClients(); });
 	},
 	render:function (payload) {
-		var owner = this, state = {scope:'online',q:'',filters:{}}, page = 0, count = 40, request = 0;
+		var owner = this, state = {scope:'online',q:'',filters:{}}, page = 0, count = 40, request = 0, live;
 		var root = cards.root('clients'), grid = box('client-grid',[]), counter = cards.badge('0');
 		function fromLink() {
 			var params = new URLSearchParams(location.hash.slice(1));
@@ -195,16 +199,32 @@ return view.extend({
 		var more = E('button',{type:'button','class':'btn cbi-button',click:function () {
 			state.filters = {}; search.value = state.q = ''; page = 0; populate(); paint();
 		}},[_('Clear filters')]);
+		// Refresh only the address. Rebuilding the drawer would discard unsaved edits.
+		function refreshAddress() {
+			if (!root.isConnected) { poll.remove(refreshAddress); return; }
+			var view = live;
+			if (!drawer.open || !view || document.hidden) return;
+			return readClient(view.item.mac).then(checked).then(function (result) {
+				var next = result.client, item = view.item;
+				if (!root.isConnected || !drawer.open || view !== live || !next || next.mac !== item.mac) return;
+				if (item.ip === next.ip && item.ip_source === next.ip_source && item.online === next.online) return;
+				Object.assign(item,{ip:next.ip,ip_source:next.ip_source,online:next.online});
+				dom.content(view.address,addressFields(item));
+				if (view.syncReservation) view.syncReservation();
+			}).catch(function () { /* Keep the last reading during a temporary disconnect. */ });
+		}
 		function open(c) {
+			live = null;
 			var ticket = ++request;
 			if (!drawer.open) drawer.showModal();
 			dom.content(drawer,[box('muted',[_('Loading…')])]);
 			function show(result) {
 				if (ticket !== request || !drawer.open) return;
-				var item = result.client || c;
+				var item = Object.assign({},result.client || c);
+				live = {item:item};
 				dom.content(drawer,detail(item,result.history || [],owner,function () {
 					return owner.load().then(update).then(function () { open(item); });
-				},function () { drawer.close(); }));
+				},function () { drawer.close(); },live));
 			}
 			return readClient(c.mac).then(checked).then(show).catch(function (e) {
 				if (ticket !== request) return;
@@ -317,6 +337,7 @@ return view.extend({
 		requestAnimationFrame(function () {
 			if (!root.isConnected) return;
 			window.addEventListener('hashchange',navigate);
+			poll.add(refreshAddress,3);
 			poll.add(tick,10);
 		});
 		return root;

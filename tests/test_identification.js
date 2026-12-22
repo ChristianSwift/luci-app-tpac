@@ -37,11 +37,11 @@ const rpc = {declare:spec=>async(...args)=>{
 const cards = {icon:n=>E('i',{name:n}),root:n=>E('div',{id:n}),box:(n,c)=>E('div',{class:n},c),
 	badge:v=>E('span',{},[v]),fact:(a,b)=>E('div',{},[a,b]),eventRows:()=>E('div'),eventInfo:e=>e};
 const dom = {content:(el,c)=>{el.children=c;}};
-let mount, tick, unmount=false, hashchange;
+let mount, refreshAddress, tick, unmount=false, hashchange;
 const location = {hash:'#brand=Apple'};
 const owner = new Function('rpc','E','_','L','cards','view','location','ui','dom','requestAnimationFrame','poll','window','document','reservations',
 	client + '\n')(rpc,E,v=>v,L,cards,{extend:v=>v},location,{createHandlerFn:(_,fn)=>fn},dom,fn=>{mount=fn;},
-	{add:fn=>{tick=fn;},remove:fn=>{unmount=fn===tick;}},
+	{add:(fn,interval)=>{if(interval===3) refreshAddress=fn;else tick=fn;},remove:fn=>{unmount=fn===tick;}},
 	{addEventListener:(type,fn)=>{hashchange=fn;},removeEventListener:()=>{hashchange=null;}},pageDocument,{panel:c=>E("div",{mac:c.mac})});
 const helpers = new Function('rpc','E','_','L','cards','ui', client.split('return view.extend')[0] +
 	'return {matches,avatar,duration,editor,title};')(rpc,E,v=>v,L,cards,{createHandlerFn:(_,fn)=>fn});
@@ -86,6 +86,14 @@ assert.equal(links.length,7);
 	await tick();assert.equal(calls.length,before,'drawer must not be repainted while editing');
 	const name=nodes.find(n=>n['aria-label']==='Name');
 	name.value='North';
+	const original=station.ip;
+	station.ip='192.0.2.88';
+	await refreshAddress();
+	assert.deepEqual(calls.at(-1),['client',station.mac]);
+	const fact=nodes.find(n=>n.children[0]==='IP' && n.children[1]?.class==='row');
+	assert.equal(fact.children[1].children[0].children[0],station.ip);
+	assert.equal(name.value,'North');
+	station.ip=original;
 	await buttons.find(b=>b.class && b.class.endsWith('cbi-button-save')).click();
 	assert.deepEqual(calls.find(c=>c[0]==='client_identity'),['client_identity',station.mac,{name:'North'}]);
 	await buttons.find(b=>b.class && b.class.endsWith('cbi-button-action')).click();
