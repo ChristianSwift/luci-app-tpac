@@ -73,7 +73,7 @@ Description: TPAC {name} for OpenWrt 24.10
         ctrl[method] = (HOOK.replace('METHOD', method).encode(), 0o755)
     if name == 'tpac':
         ctrl['conffiles'] = (b'/etc/config/tpac\n', 0o644)
-    else:
+    elif name != 'tpac-device-identification':
         ctrl['postinst-pkg'] = (LUCI_INSTALL.encode(), 0o755)
     blob = archive({'debian-binary': (b'2.0\n', 0o644), 'control.tar.gz': (archive(ctrl), 0o644),
                     'data.tar.gz': (archive(data), 0o644)})
@@ -89,7 +89,18 @@ def verify(path):
             assert 'Architecture: all' in control and 'Depends:' in control
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
             assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
-            if name == 'tpac':
+            if name == 'tpac-device-identification':
+                assert 'Depends: tpac (>= 0.2.0-1), ca-bundle' in control
+                assert sum(i.size for i in data if i.isfile()) <= 5_000_000
+                data.getmember('./usr/lib/tpac_identification/devices.db')
+                data.getmember('./usr/lib/tpac_identification/__init__.py')
+                data.getmember('./etc/hotplug.d/dhcp/90-tpac-identification')
+                for icon in ('phone','tablet','computer','network','nas','media','iot','printer','other'):
+                    data.getmember('./www/luci-static/resources/tpac-identification/' + icon + '.svg')
+                assert not any('/usr/lib/tpac/' in key for key in data.getnames())
+            elif name == 'tpac':
+                assert 'tpac-device-identification' not in control
+                assert not any('/tpac_identification/' in key for key in data.getnames())
                 assert data.getmember('./etc/config/tpac').mode == 0o600
                 assert data.getmember('./usr/sbin/tpacd').mode == 0o755
                 data.getmember('./usr/lib/tpac/product.py')
@@ -107,12 +118,13 @@ def verify(path):
 
 
 package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
+package('tpac-device-identification', 'tpac (>= 0.2.0-1), ca-bundle', [('tpac-device-identification/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
 package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',
         [('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
-assert len(packages) == 4 and {verify(p) for p in packages} == {'tpac', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
+assert len(packages) == 5 and {verify(p) for p in packages} == {'tpac', 'tpac-device-identification', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
 bundle = OUT/f'TPAC-{VERSION}-zh-cn.zip'
 with zipfile.ZipFile(bundle, 'w') as z:
     for path in packages:

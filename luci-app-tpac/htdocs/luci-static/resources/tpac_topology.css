@@ -189,3 +189,13 @@ html[data-darkmode="true"] .tpac.td-root {
  .tpac .tp-overview-tools .td-select { flex:1; max-width:45%; }
  .tpac .tp-overview-tools button { margin-left:auto; }
 }
+.td-root .td-toggle[hidden] { display:none; }
+.td-root .td-categories { display:grid; gap:8px; flex:1; max-height:235px; overflow:auto; min-width:0; }
+.td-root a.td-category { display:flex; align-items:center; gap:8px; text-decoration:none; color:inherit; padding:3px 2px; }
+.td-root a.td-category:hover { color:var(--td-accent); text-decoration:underline; }
+.td-root .td-category .td-label { min-width:0; overflow-wrap:anywhere; }
+.td-root .td-category .td-num { margin-left:auto; }
+.td-root .td-kind .td-track { flex:1; }
+.td-root .td-kind .td-label { width:32%; }
+.td-root .td-totals .td-category { background:var(--td-fill); padding:8px 10px; border-radius:8px; }
+.td-root .td-totals .td-num { font-size:1.15em; }

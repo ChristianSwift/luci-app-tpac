@@ -1,8 +1,8 @@
 # TPAC ISAPI V1 开发指南
 
-在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。V1 共有 36 个方法与路径组合。
+在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。V1 共有 45 个方法与路径组合。
 
-[快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
+[快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [本地设备识别](#本地设备识别) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
 
 ## 快速接入
 
@@ -24,7 +24,7 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 
 - 非回环地址必须设置非空令牌，否则 `tpacd` 拒绝启动。直接调用 HTTP 接口使用同一个令牌，无法按方法区分读写权限。服务自身提供明文 HTTP。跨主机调用可保留回环监听，通过 SSH 转发或带 TLS 和访问控制的代理接入。不要把令牌放进 URL、日志或前端代码。
 - 使用 UTF-8 JSON 对象，设置 `Content-Type: application/json` 并发送 `Content-Length`。空请求体按 `{}` 处理。布尔值用 `true`、`false`，例如 `"on":"false"` 会被当作开启。路径中的名称按 UTF-8 百分号编码，查询参数单独编码。
-- 除 `POST /port_vlans` 返回 202 外，成功状态码均为 200。读取接口常直接返回数据，没有统一的 `ok` 字段。检查 HTTP 状态码、`ok === false` 和各设备的执行结果。响应含 `Cache-Control: no-store`。
+- 成功通常返回 200。网口下发、数据库更新和合并的识别请求可返回 202。读取接口常直接返回数据，没有统一的 `ok` 字段。检查 HTTP 状态码、`ok === false` 和各设备的执行结果。响应含 `Cache-Control: no-store`。
 - 所有 ID、密码和网段示例仅供说明。写入前先从本机读取真实标识，备份配置。收养、绑定、重启和升级可能中断客户端连接。
 
 ## 状态与客户端
@@ -63,6 +63,76 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 - `status` 表示收养状态，`connected` 表示控制会话。已收养 AP 也可能离线。型号、`hardware`、`firmware`、`led`、`country` 和射频信息依赖设备上报，缺失或 `null` 时显示未知。
 - `stations[]` 中关注 `mac`、`radio`、`wlan`、`rssi`（dBm，可为空）、`slot`、`ssid`、`vlan`、`ip`、`ip_source`。`radio` 为 1、2 时分别对应 2.4 和 5 GHz。IP 来源为 `ap`、`dhcp`、`arp` 或 `null`。没有可靠匹配时地址留空。`clients` 是无线客户端快照，不含纯有线终端。
 - `dashboard.items` 依次为在线 AP、离线 AP、待收养 AP、无线客户端、2.4 GHz 客户端、5 GHz 客户端、启用的配置、已确认无线配置的 AP。仅统计在线 AP 的客户端，按 MAC 去重，频段未知只计入总数。摘要不含设备明细。拓扑、负载和信号图使用 `/aps`，产品图失败时可回退到本地图标。
+
+## 本地设备识别
+
+0.2.0 的九个新接口沿用 V1 的认证和 JSON 错误格式。读取前先看 `installed` 和 `active`。客户端和 AP 响应允许缺省增强字段，旧客户端可以继续访问原路径。
+
+| 方法 | 路径 | 输入与结果 |
+| --- | --- | --- |
+| GET | `/identification/status` | 始终可读。未装时返回 `{"installed":false,"active":false}`。已装时报告开关、采集可用性、库及更新状态 |
+| GET | `/clients/{mac}` | 返回 `client` 和最近 64 条 `history[]`，新记录在前。没有历史时为空数组。没有匹配客户端时返回 404 |
+| PUT | `/clients/{mac}/identity` | 只提交变更字段，例如 `{"brand":"Lab","type":"computer"}`。也接受 `{"fields":{…}}`。空字符串或 `null` 清除该字段。成功返回 `{"ok":true}` |
+| DELETE | `/clients/{mac}/identity` | 移除全部识别修正，保留旧版名称表，重复调用仍成功 |
+| PUT | `/identification/settings` | 部分更新，直接发送字段或包在 `settings` 对象内。仅接受下表中的键 |
+| POST | `/identification/refresh` | 重新计算并刷新快照。10 秒内重复请求返回 202 与 `{"ok":true,"queued":false}` |
+| POST | `/identification/clear` | 清理采集线索和识别缓存，保留连接历史与手动修正。当前租约和 OUI 可立即重新生成结果 |
+| POST | `/identification/update` | `{"source":"remote"}` 从选定渠道下载，`{"source":"local"}` 从预置文件导入。默认 remote。返回 202 与 `ok,queued`，已有任务时 `queued=false`。两次启动至少间隔 30 秒 |
+| POST | `/identification/rollback` | 切换到上一份有效的库并重新识别。无可用版本或有进行中的更新时返回 400 |
+
+### 客户端与 AP 响应
+
+`GET /clients` 保留原有字段和旧版名称表语义。指定 `?scope=online`、`offline` 或 `all` 会附带顶层 `identification_active` 和逐行 `online`。只有在线且已收养的 AP 参与在线计数，同一 MAC 只计算一次。停用扩展时 `offline` 返回空列表，`all` 回退到控制器当前快照。过期离线记录不再返回。
+
+MAC 使用六组十六进制字节，以冒号分隔。接受大小写，拒绝全零和组播地址。允许修正 `name`、`brand`、`model`、`type`，每项最多 96 个可显示字符。类型枚举为 `phone`、`tablet`、`computer`、`network`、`nas`、`iot`、`media`、`printer`、`other`。旧版 `/clients/names` 维护独立别名。显示名优先使用识别包的人工名称，其次是旧别名、自动名称。别名与识别结果不参与设备鉴权。
+
+以下为模拟的详情响应节选。列表只返回摘要，省略 `evidence`、`overrides` 和 `rules_version`。字段的可信度为 `unknown`、`low`、`medium` 或 `high`。低可信和缺失的字段返回 `null`。存在分歧时，查看 `conflicts` 和该字段的全部依据。
+
+```json
+{
+  "client": {
+    "mac": "02:00:00:aa:00:00", "ip": "192.0.2.10", "online": true, "name": null,
+    "identification": {
+      "name": "iPhone-Lab", "brand": "Apple", "model": null, "type": "phone",
+      "os": "iOS", "private_mac": true, "nic_vendor": null, "icon": "phone",
+      "manual": false, "manual_name": false, "overrides": {}, "conflicts": [],
+      "sources": ["hostname"], "rules_version": "2026.12.22.1",
+      "confidence": {"name":"high","brand":"medium","type":"medium","model":"unknown","os":"medium"},
+      "evidence": {"brand":[{"source":"hostname","value":"Apple","reason":"iphone"}]}
+    }
+  },
+  "history": []
+}
+```
+
+`GET /aps` 可返回 `distribution.brand[]` 和 `distribution.type[]`。每项为 `{"label":"Apple","count":2}`，空 `label` 表示未知。两组均按在线设备去重。Vantage 的匿名 `/dashboard` 摘要保持原样。客户端事件可附带可靠名称 `client_name` 和频段编号 `data.radio`。原始 MAC 始终用于检索。漫游还含 `data.previous_ap` 与 `data.ap`。
+
+`GET /aps` 及 `GET /aps/{identity}` 的设备对象可包含只读 `capabilities`。核对 `matched` 和 `reason`（`exact`、`unknown_profile`、`firmware_changed`、`conflict`），再读取 `join`、`reported`、`radios` 和 `features`。功能的 `state` 为 `verified`、`declared`、`experimental`、`unsupported` 或 `unknown`，`source` 可为 `test`、`join`、`profile` 或 `controller`。精确匹配时返回验证日期 `verified_on` 和条件 `conditions`。此版本始终 `writable=false`。固件变化时旧快照会失效。
+
+### 设置和更新
+
+| 键 | 默认值与限制 |
+| --- | --- |
+| `enabled`、`oui`、`hostname`、`option60`、`option55` | 默认 `true`，缺少 DHCP 字段时跳过 |
+| `mdns`、`ssdp`、`auto_update` | 默认 `false`，采集监听和每周更新分别启用 |
+| `interface` | 初始为控制器接口。填内核设备名，如 `br-lan`，最长 15 个字符 |
+| `retention_days` | 1 至 365 的整数，默认 30。缩短保留期可立即清理旧数据 |
+| `channel` | `stable` 使用 main，`preview` 使用 codex/0.2.0。仅对在线更新生效 |
+
+`GET /identification/status` 的 `settings` 为保存的设置，`sources` 反映租约文件、可用 DHCP 数据和监听状态，`source_errors` 报告监听失败。库状态包括 `version`、`prefixes`、`database`、`updated_at`（Unix 秒，0 表示未切换）、`can_rollback`。收到 202 后轮询 `updating` 和 `update_status`（初始为 `null`，其余为 `pending`、`current`、`updated`、`failed` 或 `rolled_back`）。更新失败时原库继续服务。库损坏回退时 `error` 可为 `invalid_database`，此时仍需检查 `active`。
+
+以下命令使用测试 MAC。开启认证时按前文加令牌。最后两次写操作演示按字段修正和清除同一字段。
+
+```sh
+curl -sS "$BASE/identification/status"
+curl -sS "$BASE/clients?scope=offline"
+MAC='02:00:00:aa:00:00'
+curl -sS "$BASE/clients/$MAC"
+curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":"Lab"}' "$BASE/clients/$MAC/identity"
+curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/clients/$MAC/identity"
+```
+
+缺包、停用、超时或坏库时，基础查询仍可使用。增强写入可能返回 503，例如 `{"ok":false,"error":"unavailable","message":"Identification request failed"}`。无效字段、MAC、更新来源和更新限频返回 400，缺少或错误令牌返回 401。只读 LuCI 会话可以读取 `clients_all`、`client` 和 `identification_status`，无权调用 `client_identity`、`client_reset` 和任何识别写操作。直接 HTTP 访问沿用 V1 单令牌权限。
 
 ## 事件轮询
 
@@ -297,6 +367,7 @@ JSON
 | 401 | `unauthorized` | 检查令牌和请求头 |
 | 404 | `not_found` | 检查路径、方法、AP 标识、配置名或固件文件 |
 | 409 | `not_ready`、`refused` | 检查收养、在线状态和操作前提，查看返回原因 |
+| 503 | `unavailable`、`disabled`、`invalid_database`、`busy`、`storage_error` | 先读识别状态，检查安装、开关、存储和任务队列 |
 | 500 | `internal`、`dhcp_sync_failed` | 检查服务日志或 DHCP 脚本。先回读状态，再决定是否重试 |
 
 客户端按 HTTP 状态与 `error` 判断，`message` 用于排障。已处理的四种方法访问未知路由返回 JSON 404，其他 HTTP 方法可能由底层服务器返回非 JSON 的 501。写请求超时可能已经生效，先读取实际状态。

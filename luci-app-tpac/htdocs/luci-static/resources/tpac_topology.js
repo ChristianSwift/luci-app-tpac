@@ -179,13 +179,51 @@ function loadChart(data, selected, choose) {
 		rows.length ? el('loads',rows) : text('muted',_('No adopted access points'))]);
 }
 
+// Counts originate from the same deduplicated, online snapshot as the AP list.
+function deviceCharts(groups) {
+	var types = {phone:_('Phone'), tablet:_('Tablet'), computer:_('Computer'), network:_('Network device'),
+		nas:'NAS', iot:_('Smart home'), media:_('Media device'), printer:_('Printer'), other:_('Other')};
+	var palette = ['var(--td-low)','var(--td-high)','#9a77cd','#db974e','#458b9c','#df7382'];
+	var total = groups.brand.reduce(function (n,g) { return n + g.count; },0);
+	function link(key,label,n,children) {
+		return el('category',children.concat(text('num',n)),'a',{
+			href:L.url('admin','services','tpac','clients') + '#' + key + '=' + encodeURIComponent(label)
+		});
+	}
+	var stops = [], from = 0;
+	var brands = groups.brand.map(function (g,i) {
+		var color = g.label ? palette[i%palette.length] : 'var(--td-unknown)';
+		var mark = dot('unknown'), to = from + 100*g.count/Math.max(total,1);
+		mark.style.background = color;
+		stops.push(color+' '+from+'% '+to+'%');
+		from = to;
+		return link('brand',g.label,g.count,[mark,text('label',g.label || _('Unknown'))]);
+	});
+	var ring = el('donut',[el('core',[text('total',total),text('muted',_('Online'))])]);
+	if (stops.length) ring.style.background = 'conic-gradient('+stops.join(',')+')';
+	var byType = groups.type.map(function (g) {
+		var bar = el('fill td-low',[]);
+		bar.style.width = 100*g.count/Math.max(total,1) + '%';
+		return link('type',g.label,g.count,[text('label',types[g.label] || _('Unknown')),el('track',[bar])]);
+	});
+	var counts = ['phone','computer','iot'].map(function (k) {
+		var row = groups.type.find(function (g) { return g.label === k; });
+		return link('type',k,row ? row.count : 0,[cards.icon(k === 'iot' ? 'wifi' : 'clients'),text('label',types[k])]);
+	});
+	return [
+		el('chart',[head('clients',_('Brands')),el('dist',[ring,el('categories',brands.length ? brands : [_('No connected clients')])])]),
+		el('chart',[head('pulse',_('Device types')),el('categories td-kind',byType.length ? byType : [_('No connected clients')])]),
+		el('chart',[head('wifi',_('Online devices'),go('clients',_('Clients'))),el('categories td-totals',counts)])
+	];
+}
+
 function attach(tile) {
 	if (!document.getElementById('tpac-charts-style'))
-		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_topology.css')+'?v=34.1'}));
+		document.head.appendChild(E('link',{id:'tpac-charts-style',rel:'stylesheet',href:L.resource('tpac_topology.css')+'?v=020.1'}));
 	var root = cards.root(tile ? 'embedded' : 'topology');
 	root.classList.add('td-root');
 	var selected = '', current, previous, fetching, dispose, summary = false;
-	var layout = 'full', gridObserver;
+	var layout = 'full', gridObserver, deviceMode = false, switcher;
 	// Vantage writes --w on the tile when the user resizes it. It also
 	// updates position and height in the same style attribute.
 	function syncLayout() {
@@ -199,16 +237,23 @@ function attach(tile) {
 
 	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
 	if (tile) {
+		switcher = btn('toggle',[_('Device distribution')],function () {
+			deviceMode = !deviceMode;
+			paint();
+		},_('Device distribution'));
+		switcher.hidden = true;
 		var toggle = btn('toggle',[_('Summary')],function () {
 			summary = !summary;
 			tile.classList.toggle('td-rich',!summary);
-			content.hidden = picker.hidden = summary;
+			content.hidden = summary;
+			picker.hidden = summary || !current || !current.aps.length || (deviceMode && layout === 'full');
+			switcher.hidden = summary || layout !== 'full' || !current || !current.distribution;
 			toggle.textContent = summary ? _('Charts') : _('Summary');
 			toggle.setAttribute('aria-label',toggle.textContent);
 			toggle.title = toggle.textContent;
 			if (!summary) refresh();
 		},_('Summary'));
-		tools.append(picker,toggle,go('overview',_('Expand')));
+		tools.append(picker,switcher,toggle,go('overview',_('Expand')));
 		root.append(tools);
 		root.hidden = true;
 		tile.append(root);
@@ -233,11 +278,19 @@ function attach(tile) {
 		picker.value = selected;
 		var c = filtered ? filtered.counts : current.all;
 		var old = root.querySelector('.td-viewport'), scroll = old ? old.scrollTop : 0;
-		var top = topology(current,selected,!!tile);
+		if (!current.distribution) deviceMode = false;
+		var showDevices = deviceMode && layout === 'full';
+		if (tile) {
+			switcher.hidden = summary || layout !== 'full' || !current.distribution;
+			switcher.title = switcher.textContent = showDevices ? _('Radio charts') : _('Device distribution');
+			switcher.setAttribute('aria-label',switcher.title);
+			picker.hidden = summary || showDevices || !current.aps.length;
+		}
+		var top = topology(current,showDevices ? '' : selected,!!tile);
 		var sections = [top];
 		if (layout === 'signal') sections.push(signals(c));
 		if (layout === 'full' && (tile || current.aps.length))
-			sections.push(el('charts',[distribution(c,!!tile),signals(c),loadChart(current,selected,choose)]));
+			sections.push(el('charts',showDevices ? deviceCharts(current.distribution) : [distribution(c,!!tile),signals(c),loadChart(current,selected,choose)]));
 		content.setAttribute('data-layout',layout);
 		dom.content(content,sections);
 		var map = top.querySelector('.td-map');
@@ -245,7 +298,7 @@ function attach(tile) {
 		if (map) map.parentElement.scrollTop = scroll;
 		if (focus) Array.from(root.querySelectorAll('.td-loadrow')).find(function (b) {return b.dataset.ap === focus;})?.focus({preventScroll:true});
 	}
-	function update(devices) {
+	function update(devices, groups) {
 		if (!devices) {
 			if (dispose) dispose();
 			dispose = previous = current = null;
@@ -254,14 +307,16 @@ function attach(tile) {
 			notice.textContent = _('Controller unavailable');
 			return;
 		}
-		var next = stats.collect(devices,!tile), key = JSON.stringify(next);
+		var next = stats.collect(devices,!tile);
+		if (tile && groups && Array.isArray(groups.brand) && Array.isArray(groups.type)) next.distribution = groups;
+		var key = JSON.stringify(next);
 		if (key !== previous) {
 			current = next;
 			paint();
 			previous = key;
 		}
 		notice.textContent = '';
-		picker.hidden = summary || !current.aps.length;
+		picker.hidden = summary || !current.aps.length || (deviceMode && layout === 'full');
 	}
 	// The overview owns the AP snapshot and the only polling timer on its page.
 	if (!tile) return {root:root, picker:picker, update:update, destroy:function () { if (dispose) dispose(); }};
@@ -270,7 +325,7 @@ function attach(tile) {
 		if (fetching || summary || document.hidden || !tile.getClientRects().length) return fetching;
 		fetching = query().then(function (res) {
 			if (res.ok === false || !Array.isArray(res.devices)) throw Error('unavailable');
-			update(res.devices);
+			update(res.devices,res.distribution);
 			root.hidden = false;
 			if (!summary) tile.classList.add('td-rich');
 		}).catch(function () {

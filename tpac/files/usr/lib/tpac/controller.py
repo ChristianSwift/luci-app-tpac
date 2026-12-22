@@ -126,6 +126,7 @@ class Controller:
         self._left_at: dict[str, float] = {}
         self._last_saved = 0.0
         self._presence: dict[str, str] = {}
+        self._presence_slot: dict[str, tuple] = {}
         self.disassoc_grace = stations.DISASSOC_GRACE
         self.client_grace: dict[str, float] = {}
         self.retention_days = 7
@@ -1264,19 +1265,25 @@ class Controller:
             owners = dict(self._client_ap)
         listed = self._stations.listed(owners)
         for mac, (identity, entry) in listed.items():
+            self._presence_slot[mac] = (entry.get("radio"), entry.get("wlan"))
             if mac in self._presence:
                 self._presence[mac] = identity
                 continue
             self._presence[mac] = identity
             networks = self._networks_for_identity(identity)
             network = networks.get(f"radio{entry['radio']}_wlan{entry['wlan']}") if entry.get("radio") is not None else None
-            self.record(mac, "client_connect", "Connected", {"ap": identity, "ssid": network.ssid if network else None})
+            self.record(mac, "client_connect", "Connected",
+                        {"ap": identity, "ssid": network.ssid if network else None, "radio": entry.get("radio")})
         now = time.time()
         for mac in [m for m in self._presence if m not in listed]:
             identity = self._presence.pop(mac)
             with self._lock:
                 self._left_at[mac] = now
-            self.record(mac, "sta_disassoc", "Disassociated", {"ap": identity, "ssid": None, "left_at": now}, at=now)
+            radio, wlan = self._presence_slot.pop(mac, (None, None))
+            network = self._networks_for_identity(identity).get(f"radio{radio}_wlan{wlan}") if radio else None
+            self.record(mac, "sta_disassoc", "Disassociated",
+                        {"ap": identity, "ssid": network.ssid if network else None, "radio": radio, "left_at": now},
+                        at=now)
 
     def grace_for(self, mac: str) -> float:
         return self.client_grace.get(mac) or self.disassoc_grace
@@ -1305,11 +1312,12 @@ class Controller:
                 self._client_ap.pop(mac, None)
                 self._left_at[mac] = departure["left_at"]
                 self._presence.pop(mac, None)
+                self._presence_slot.pop(mac, None)
             self._save_state()
             network = self._networks_for_identity(identity).get(f"radio{departure['radio']}_wlan{departure['wlan']}")
             self.record(
                 mac, "sta_disassoc", "Disassociated",
-                {"ap": identity, "ssid": network.ssid if network else None, "left_at": departure["left_at"]},
+                {"ap": identity, "ssid": network.ssid if network else None, "left_at": departure["left_at"], "radio": departure["radio"]},
                 at=departure["left_at"],
             )
 
@@ -1565,7 +1573,7 @@ class Controller:
             if roaming:
                 self.record(
                     mac, "client_roam", "Roamed",
-                    {"ap": identity, "previous_ap": previous, "ssid": ssid_of(event)},
+                    {"ap": identity, "previous_ap": previous, "ssid": ssid_of(event), "radio": event.get("radio")},
                 )
 
     def _set_led(self, identity: str, state: str) -> None:

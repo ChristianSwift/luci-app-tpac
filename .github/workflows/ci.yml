@@ -30,6 +30,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tpac-device-identification-openwrt-24.10
+          path: artifacts/tpac-device-identification_*.ipk
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -53,4 +60,4 @@ jobs:
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" ./*.ipk ./*.zip ./SHA256SUMS --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "luci-app-tpac $TAG" --notes "OpenWrt 24.10 · TPAC 控制器、LuCI 插件、Vantage 仪表盘扩展和简体中文语言包。支持 Vantage 状态卡、双频及 VLAN 管理。请下载 ZIP 完整包并使用 SHA256SUMS 校验。" "${flags[@]}"
+            --verify-tag --title "luci-app-tpac $TAG" --notes "OpenWrt 24.10 · TPAC 控制器、LuCI 插件、独立可选的 tpac-device-identification 识别包、Vantage 仪表盘扩展和简体中文语言包。请下载 ZIP 完整包并使用 SHA256SUMS 校验。" "${flags[@]}"

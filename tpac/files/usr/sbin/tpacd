@@ -10,6 +10,9 @@ import sys
 import threading
 from pathlib import Path
 
+# Avoid Flash writes and stale extension bytecode across opkg installations.
+sys.dont_write_bytecode = True
+
 # Package lives at /usr/lib/tpac (import as tpac.*).
 for candidate in ("/usr/lib", str(Path(__file__).resolve().parents[1] / "lib")):
     if candidate not in sys.path and (Path(candidate) / "tpac").is_dir():
@@ -102,6 +105,8 @@ def main() -> int:
         token=cfg["isapi_token"],
         dhcp_sync=DHCP_SYNC,
     )
+    app.identification.interface = cfg["interface"]
+    app.identification.check()
     httpd = serve_isapi(app, cfg["isapi_bind"], cfg["isapi_port"])
 
     stopping = threading.Event()
@@ -126,6 +131,9 @@ def main() -> int:
     )
     exit_code = 0
     while not stopping.wait(1.0):
+        if stopping.is_set():
+            break
+        app.identification.check()
         if not thread.is_alive():
             LOG.error("controller thread exited")
             exit_code = 1
@@ -137,6 +145,7 @@ def main() -> int:
     except Exception:
         LOG.exception("final state save failed")
         exit_code = 1
+    app.identification.close()
     httpd.server_close()
     return exit_code
 

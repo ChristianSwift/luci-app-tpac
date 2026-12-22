@@ -16,6 +16,7 @@ from . import event_history, firmware, product
 from . import firmware_http
 from . import wifi_profile as wp
 from .client_names import ClientNameStore
+from .identification import Identification, device_key
 from .controller import Controller
 from .ssid_status import access_points_for_ssid, clients_for_ssid, wlans_by_ssid
 
@@ -108,6 +109,7 @@ class IsapiApp:
         self.dhcp_sync = dhcp_sync
         self.firmware_dir = self.state_dir / "firmware"
         self.client_names = ClientNameStore(self.state_dir / "tpac_client_names.json")
+        self.identification = Identification(controller, self.state_dir, "br-lan")
         self._latest_cache: dict[tuple[str, str], tuple[Any, float]] = {}
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
@@ -135,15 +137,30 @@ class IsapiApp:
         if route == f"{PREFIX}/product_photo" and method == "POST":
             return 200, {"png": product.photo(data.get("model"))}
         if route == f"{PREFIX}/aps" and method == "GET":
-            return 200, {"devices": self.controller.devices(), "vlan_devices": vlan_devices()}
+            devices = self.controller.devices()
+            snapshot = self.identification.read()
+            payload = {"devices": devices, "vlan_devices": vlan_devices()}
+            if snapshot.get("status", {}).get("active"):
+                for device in devices:
+                    self._capabilities(device, snapshot)
+                payload["distribution"] = self._distribution(devices, snapshot)
+            return 200, payload
         if route.startswith(f"{PREFIX}/aps/") and method == "GET":
             identity = route[len(f"{PREFIX}/aps/") :].lower()
             device = self._device(identity)
+            self._capabilities(device, self.identification.read())
             return 200, {"device": device}
         if route == f"{PREFIX}/ssids" and method == "GET":
             return 200, {"ssids": self._ssids()}
         if route == f"{PREFIX}/clients" and method == "GET":
-            return 200, {"clients": self._clients()}
+            scope = query.get("scope", ["legacy"])[0]
+            if scope not in ("online", "offline", "all", "legacy"):
+                raise ApiError(400, "bad_request", "Invalid client scope")
+            snapshot = self.identification.read()
+            result = {"clients": self._clients(snapshot, scope)}
+            if scope != "legacy":
+                result["identification_active"] = bool(snapshot.get("status", {}).get("active"))
+            return 200, result
         if route == f"{PREFIX}/clients/names" and method == "GET":
             return 200, {"names": self.client_names.list()}
         if route == f"{PREFIX}/clients/names" and method == "PUT":
@@ -153,6 +170,31 @@ class IsapiApp:
                 raise ApiError(400, "bad_request", "mac is required")
             self.client_names.set(mac, name)
             return 200, {"ok": True, "names": self.client_names.list()}
+        if route.startswith(f"{PREFIX}/clients/"):
+            parts = route.removeprefix(f"{PREFIX}/clients/").split("/")
+            mac = parts[0].lower()
+            if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac) or int(mac[:2], 16) & 1 or mac == "00:00:00:00:00:00":
+                raise ApiError(400, "bad_request", "Invalid client MAC")
+            if len(parts) == 1 and method == "GET":
+                snapshot = self.identification.read()
+                client = next((c for c in self._clients(snapshot, "all") if c["mac"].lower() == mac), None)
+                if not client:
+                    raise ApiError(404, "not_found", "Client not found")
+                detail = snapshot.get("details", {}).get(mac)
+                if detail:
+                    client["identification"] = detail
+                return 200, {"client": client, "history": snapshot.get("history", {}).get(mac, [])}
+            if parts[1:] == ["identity"] and method in ("PUT", "DELETE"):
+                return self._identification_write("edit" if method == "PUT" else "reset",
+                                                  {"mac": mac, "fields": data.get("fields", data)})
+        if route == f"{PREFIX}/identification/status" and method == "GET":
+            return 200, self.identification.read().get("status", {"installed": False, "active": False})
+        if route.startswith(f"{PREFIX}/identification/"):
+            action = route.rsplit("/", 1)[1]
+            if route == f"{PREFIX}/identification/{action}" and (
+                    (method == "PUT" and action == "settings")
+                    or (method == "POST" and action in ("refresh", "clear", "update", "rollback"))):
+                return self._identification_write(action, data.get("settings", data) if action == "settings" else data)
         if route == f"{PREFIX}/events" and method == "GET":
             if "history" in query:
                 try:
@@ -161,12 +203,12 @@ class IsapiApp:
                         raise ValueError
                 except ValueError as exc:
                     raise ApiError(400, "bad_request", "Use history=1..500 without since") from exc
-                return 200, self.controller.history(limit)
+                return 200, self._named_events(self.controller.history(limit))
             try:
                 since = int((query.get("since") or ["0"])[0])
             except (TypeError, ValueError) as exc:
                 raise ApiError(400, "bad_request", "since must be an integer") from exc
-            return 200, self.controller.events(since=since)
+            return 200, self._named_events(self.controller.events(since=since))
         if route == f"{PREFIX}/profiles" and method == "GET":
             return 200, {"profiles": self.controller.profile_list()}
         if route == f"{PREFIX}/profiles" and method == "POST":
@@ -347,26 +389,85 @@ class IsapiApp:
             )
         return out
 
-    def _clients(self) -> list[dict]:
-        names = self.client_names.list()
-        out = []
-        seen: set[str] = set()
-        for device in self.controller.devices():
-            for station in device.get("stations") or []:
+    def _identification_write(self, action, data):
+        status, payload = self.identification.request(action, data)
+        if status >= 400:
+            raise ApiError(status, payload, "Identification request failed")
+        return status, payload
+
+    @staticmethod
+    def _capabilities(device, snapshot):
+        stored = snapshot.get("caps", {}).get(device.get("identity") or device.get("base_mac"))
+        if stored and stored[0] == device_key(device):
+            device["capabilities"] = stored[1]
+
+    @staticmethod
+    def _distribution(devices, snapshot):
+        counts = {"brand": {}, "type": {}}
+        seen = set()
+        for d in devices:
+            if d.get("status") != "adopted" or not d.get("connected"):
+                continue
+            for station in d.get("stations") or []:
                 mac = (station.get("mac") or "").lower()
                 if not mac or mac in seen:
                     continue
                 seen.add(mac)
-                out.append(
-                    {
-                        **station,
-                        "ap": device.get("identity") or device.get("base_mac"),
-                        "ap_alias": device.get("alias", ""),
-                        "ap_model": device.get("model"),
-                        "name": names.get(mac),
-                    }
-                )
-        return out
+                info = snapshot.get("summaries", {}).get(mac, {})
+                for field, groups in counts.items():
+                    label = info.get(field) or ""
+                    groups[label] = groups.get(label, 0) + 1
+        # Array entries preserve an empty (unknown) category across ubus.
+        return {k: [{"label": name, "count": n} for name, n in sorted(groups.items(), key=lambda p: (-p[1], p[0]))]
+                for k, groups in counts.items()}
+
+    def _named_events(self, payload):
+        names = self.client_names.list()
+        summaries = self.identification.read().get("summaries", {})
+        for row in payload.get("events", ()):
+            if row.get("event") not in ("client_connect", "client_ip", "client_roam", "sta_disassoc"):
+                continue
+            mac = row["identity"].lower()
+            info = summaries.get(mac, {})
+            name = info.get("name") if info.get("confidence", {}).get("name") == "high" else None
+            if names.get(mac) or name:
+                row["client_name"] = (name if info.get("manual_name") else names.get(mac)) or name
+        return payload
+
+    def _clients(self, snapshot=None, scope="legacy") -> list[dict]:
+        if snapshot is None:
+            snapshot = self.identification.read()
+        names = self.client_names.list()
+        active = snapshot.get("status", {}).get("active")
+        online, disconnected = {}, {}
+        for device in self.controller.devices():
+            connected = device.get("status") == "adopted" and bool(device.get("connected"))
+            for station in device.get("stations") or []:
+                mac = (station.get("mac") or "").lower()
+                if mac:
+                    (online if connected else disconnected).setdefault(mac, {
+                        **station, "ap": device.get("identity") or device.get("base_mac"),
+                        "ap_alias": device.get("alias", ""), "ap_model": device.get("model"),
+                    })
+        if scope == "online":
+            rows = online
+        elif scope == "legacy" or not active:
+            rows = {**disconnected, **online} if scope != "offline" else {}
+        else:
+            rows = {} if scope == "offline" else online.copy()
+            for mac, record in snapshot.get("offline", {}).items():
+                if mac not in online:
+                    rows[mac] = dict(record, mac=mac)
+        result = []
+        for mac, row in rows.items():
+            client = dict(row, name=names.get(mac))
+            if scope != "legacy":
+                client["online"] = mac in online
+            info = snapshot.get("summaries", {}).get(mac)
+            if info:
+                client["identification"] = info
+            result.append(client)
+        return result
 
     def _save_profile(self, data: dict) -> dict:
         name = str(data.get("name") or "")

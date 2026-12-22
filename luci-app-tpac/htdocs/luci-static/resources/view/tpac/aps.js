@@ -89,6 +89,40 @@ function apHeader(viewSelf, dev) {
 	return header;
 }
 
+function capabilityPanel(cap) {
+	var box = cards.box, join = cap.join || {};
+	var status = {verified:_('Verified on hardware'),declared:_('Reported by AP'),experimental:_('Experimental'),
+		unsupported:_('Unsupported'),unknown:_('Unknown')};
+	var keys = {ssid_slots:_('SSID slots per radio'),ports:_('LAN ports'),wireless_vlan:_('Wireless VLAN'),
+		wired_vlan:_('Wired VLAN'),roaming:_('Roaming'),band_steering:_('Band steering')};
+	var origin = {controller:_('Controller limit'),profile:_('Model profile'),test:_('Hardware test')};
+	var why = {unknown_profile:_('No matching model profile'),firmware_changed:_('Firmware changed. Verification required.'),
+		conflict:_('AP report conflicts with the profile')};
+	var rows = Object.keys(cap.features).map(function (key) {
+		var feat = cap.features[key];
+		return box('row tp-between',[box('stack',[E('strong',{},[keys[key] || key]),
+			box('muted',[(origin[feat.source] || feat.source) + (feat.value ? ' · ' + feat.value : '')])]),
+			cards.badge(status[feat.state],feat.state === 'verified' ? 'good' : feat.state === 'experimental' ? 'warn' : 'neutral')]);
+	});
+	var radios = cap.radios.map(function (radio) {
+		return box('row tp-between',[box('stack',[
+			E('strong',{},[_('Radio') + ' ' + radio.id + ' · ' + radio.band]),
+			box('muted',[_('Controller defaults') + ' · ' + _('Channel') + ' ' + radio.channel +
+				' · ' + radio.width + ' MHz · ' + radio.mode])]),cards.badge(status[radio.state],'warn')]);
+	});
+	return box('column',[
+		box('row tp-between',[E('strong',{},[cap.matched ? _('Exact firmware match') : why[cap.reason]]),
+			cards.badge(cap.version)]),
+		box('muted',[_('Read-only profile. Radio defaults are not live measurements.')]),
+		cap.verified_on ? box('muted',[_('Last verified') + ' · ' + cap.verified_on + ' · ' + cap.conditions]) : '',
+		Object.keys(join).length ? box('cap-facts',[
+			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
+			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')
+		]) : '',
+		box('cap-features',radios.concat(rows))
+	]);
+}
+
 function apCard(viewSelf, dev, actions) {
 	var box = cards.box, choices = [], id = 'panel-' + encodeURIComponent(idOf(dev));
 	var ports = actions[0], maintenance = actions[1], country = actions[2], firmware = actions[3];
@@ -127,6 +161,20 @@ function apCard(viewSelf, dev, actions) {
 		country,maintenance
 	]);
 	section(_('Firmware'),'server',[cards.fact(_('Firmware'),dev.firmware || '—'),firmware]);
+	var capIndex = choices.length;
+	function syncCap(value) {
+		var old = choices[capIndex];
+		if (value) {
+			if (!old) section(_('Capabilities'),'scan',[capabilityPanel(value)]);
+			else old.panel.replaceChildren(capabilityPanel(value));
+			choices[capIndex].tab.hidden = false;
+		} else if (old) {
+			if (!old.panel.hidden) select(0);
+			choices.pop();
+			old.tab.remove(); old.panel.remove();
+		}
+	}
+	syncCap(dev.capabilities);
 	select(0);
 	var header = apHeader(viewSelf, dev), delivery = box('row tp-delivery');
 	var card = box('card tp-device tp-ap-card',[header,box('ap-nav',[tabs,delivery]),panels]);
@@ -140,6 +188,15 @@ function apCard(viewSelf, dev, actions) {
 	card.refresh = function (latest) {
 		if (dev.model !== latest.model)
 			header.querySelector('.tp-unit').replaceWith(cards.productImage(latest));
+		if (JSON.stringify(dev.capabilities) !== JSON.stringify(latest.capabilities)) {
+			syncCap(latest.capabilities);
+			dev.capabilities = latest.capabilities;
+			if (choices[capIndex] && !choices[capIndex].tab.hasAttribute('aria-selected')) {
+				choices[capIndex].tab.setAttribute('aria-selected','false');
+				choices[capIndex].tab.tabIndex = -1;
+				choices[capIndex].panel.hidden = true;
+			}
+		}
 		Object.assign(dev,latest);
 		header.refresh();
 		status();

@@ -12,7 +12,7 @@ with tarfile.open(ipk) as package:
         catalog = data.extractfile('./usr/lib/lua/luci/i18n/tpac.zh-cn.lmo').read()
         offset = int.from_bytes(catalog[-4:], 'big')
         assert 0 < offset < len(catalog)-4 and (len(catalog)-4-offset) % 16 == 0
-        assert all(s.encode() in catalog[:offset] for s in ('无线控制器', '在线 AP', '待收养'))
+        assert all(s.encode() in catalog[:offset] for s in ('无线控制器', '在线 AP', '待收养', '设备识别', '能力档案', '设备分布', '恢复自动识别'))
     with tarfile.open(fileobj=io.BytesIO(package.extractfile('./control.tar.gz').read())) as archive:
         control = archive.extractfile('./control').read().decode().splitlines()
         assert 'Package: luci-i18n-tpac-zh-cn' in control and 'Architecture: all' in control

@@ -1644,3 +1644,330 @@ msgstr "停用 %s"
 
 msgid "Only existing networks in the default profile can be edited"
 msgstr "只能编辑默认配置中已有的无线网络"
+
+msgid "AP report conflicts with the profile"
+msgstr "AP 上报与档案冲突"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Already requested"
+msgstr "已提交请求"
+
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgid "Apply local database"
+msgstr "应用本地数据库"
+
+msgid "Band"
+msgstr "频段"
+
+msgid "Band steering"
+msgstr "频段导航"
+
+msgid "Brand"
+msgstr "品牌"
+
+msgid "Brands"
+msgstr "品牌分布"
+
+msgid "Bundled database"
+msgstr "内置数据库"
+
+msgid "Cannot listen on interface"
+msgstr "无法在该接口上监听"
+
+msgid "Capabilities"
+msgstr "能力档案"
+
+msgid "Channel"
+msgstr "信道"
+
+msgid "Check interface name and retention days (1–365)"
+msgstr "请检查接口名称和保留天数（1–365）"
+
+msgid "Clear cached evidence? Manual corrections and connection history are retained."
+msgstr "清除识别依据缓存？人工修正和连接历史将保留。"
+
+msgid "Clear filters"
+msgstr "清除筛选"
+
+msgid "Clear identification cache"
+msgstr "清除识别缓存"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Collection interface"
+msgstr "采集接口"
+
+msgid "Computer"
+msgstr "电脑"
+
+msgid "Conflicting evidence"
+msgstr "依据冲突"
+
+msgid "Connection history"
+msgstr "连接历史"
+
+msgid "Controller defaults"
+msgstr "控制器默认值"
+
+msgid "Controller limit"
+msgstr "控制器上限"
+
+msgid "Copy a trusted database to /etc/tpac/identification/incoming.db, then apply it here."
+msgstr "将可信的数据库复制到 /etc/tpac/identification/incoming.db，再在此处应用。"
+
+msgid "DHCP fingerprint (option 55)"
+msgstr "DHCP 指纹（选项 55）"
+
+msgid "DHCP hostname"
+msgstr "DHCP 主机名"
+
+msgid "Database updated"
+msgstr "数据库已更新"
+
+msgid "Database validation failed"
+msgstr "数据库校验失败"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Device details"
+msgstr "设备详情"
+
+msgid "Device distribution"
+msgstr "设备分布"
+
+msgid "Device identification"
+msgstr "设备识别"
+
+msgid "Device type"
+msgstr "设备类型"
+
+msgid "Device types"
+msgstr "类型分布"
+
+msgid "Done"
+msgstr "已完成"
+
+msgid "Exact firmware match"
+msgstr "固件版本完全匹配"
+
+msgid "Experimental"
+msgstr "实验性"
+
+msgid "Filters"
+msgstr "筛选"
+
+msgid "Firmware changed. Verification required."
+msgstr "固件已更改，需要重新验证。"
+
+msgid "Globally administered"
+msgstr "全球管理地址"
+
+msgid "Hardware test"
+msgstr "实机测试"
+
+msgid "High"
+msgstr "高可信"
+
+msgid "Identification evidence"
+msgstr "识别依据"
+
+msgid "Identification timed out"
+msgstr "识别超时"
+
+msgid "Identification unavailable"
+msgstr "设备识别不可用"
+
+msgid "Identification works offline. Multicast listeners are passive."
+msgstr "设备识别可离线运行，组播采集仅被动监听。"
+
+msgid "Identify again"
+msgstr "重新识别"
+
+msgid "Inferred"
+msgstr "推测"
+
+msgid "Invalid settings or request limit reached"
+msgstr "设置无效或请求过于频繁"
+
+msgid "Last database update"
+msgstr "数据库上次更新"
+
+msgid "Last seen"
+msgstr "最后在线"
+
+msgid "Last verified"
+msgstr "最后验证"
+
+msgid "Local identification"
+msgstr "本地设备识别"
+
+msgid "Low"
+msgstr "低可信"
+
+msgid "MAC type"
+msgstr "MAC 类型"
+
+msgid "Manual"
+msgstr "人工指定"
+
+msgid "Media device"
+msgstr "影音设备"
+
+msgid "Model profile"
+msgstr "型号档案"
+
+msgid "Network adapter vendor"
+msgstr "网卡注册厂商"
+
+msgid "Network adapter vendor (OUI)"
+msgstr "网卡注册厂商（OUI）"
+
+msgid "Network device"
+msgstr "网络设备"
+
+msgid "No data"
+msgstr "暂无数据"
+
+msgid "No matching devices"
+msgstr "没有符合条件的设备"
+
+msgid "No matching model profile"
+msgstr "无匹配的型号档案"
+
+msgid "Offline database update"
+msgstr "离线更新数据库"
+
+msgid "Offline retention (days)"
+msgstr "离线记录保留天数"
+
+msgid "Online devices"
+msgstr "在线设备"
+
+msgid "Online duration"
+msgstr "在线时长"
+
+msgid "Online updates download the TPAC database from GitHub. No client data is sent."
+msgstr "在线更新从 GitHub 下载 TPAC 数据库，不上传客户端信息。"
+
+msgid "Operating system"
+msgstr "操作系统"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "Phone"
+msgstr "手机"
+
+msgid "Possibly a private address"
+msgstr "可能使用私有地址"
+
+msgid "Previous database restored"
+msgstr "已恢复上一版数据库"
+
+msgid "Printer"
+msgstr "打印机"
+
+msgid "Radio"
+msgstr "射频"
+
+msgid "Radio charts"
+msgstr "无线图表"
+
+msgid "Radios"
+msgstr "个射频"
+
+msgid "Read-only profile. Radio defaults are not live measurements."
+msgstr "档案仅供查看。射频默认值不代表实时测量结果。"
+
+msgid "Reported by AP"
+msgstr "AP 声明支持"
+
+msgid "Reported channels"
+msgstr "上报信道"
+
+msgid "Restore automatic identification"
+msgstr "恢复自动识别"
+
+msgid "Restore previous database"
+msgstr "恢复上一版数据库"
+
+msgid "Restore the previous database?"
+msgstr "恢复上一版数据库？"
+
+msgid "Roaming"
+msgstr "漫游"
+
+msgid "Rules version"
+msgstr "规则库版本"
+
+msgid "SSID slots per radio"
+msgstr "每个射频的 SSID 槽位"
+
+msgid "Save identification settings"
+msgstr "保存识别设置"
+
+msgid "Search clients"
+msgstr "搜索客户端"
+
+msgid "Search name, IP, MAC, brand or model"
+msgstr "搜索名称、IP、MAC、品牌或型号"
+
+msgid "Smart home"
+msgstr "智能家居"
+
+msgid "Starting…"
+msgstr "正在启动…"
+
+msgid "Tablet"
+msgstr "平板电脑"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unknown device"
+msgstr "未知设备"
+
+msgid "Unsupported"
+msgstr "不支持"
+
+msgid "Update database"
+msgstr "更新数据库"
+
+msgid "Update failed. Previous database retained."
+msgstr "更新失败，已保留原数据库。"
+
+msgid "Updating database…"
+msgstr "正在更新数据库…"
+
+msgid "Verified on hardware"
+msgstr "实机已验证"
+
+msgid "View device logs"
+msgstr "查看设备日志"
+
+msgid "Weekly database updates"
+msgstr "每周自动更新数据库"
+
+msgid "Wired VLAN"
+msgstr "有线 VLAN"
+
+msgid "Wireless VLAN"
+msgstr "无线 VLAN"
+
+msgid "d"
+msgstr "天"
+
+msgid "Database channel"
+msgstr "数据库更新渠道"
+
+msgid "Development (codex/0.2.0)"
+msgstr "开发版（codex/0.2.0）"
+
+msgid "Stable (main)"
+msgstr "稳定版（main）"

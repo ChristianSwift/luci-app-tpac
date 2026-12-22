@@ -90,6 +90,27 @@ case "$1" in
 		json_add_object aps; json_close_object
 		json_add_object ssids; json_close_object
 		json_add_object clients; json_close_object
+		json_add_object clients_all; json_close_object
+		json_add_object client
+			json_add_string mac ""
+		json_close_object
+		json_add_object client_identity
+			json_add_string mac ""
+			json_add_object fields; json_close_object
+		json_close_object
+		json_add_object client_reset
+			json_add_string mac ""
+		json_close_object
+		json_add_object identification_status; json_close_object
+		json_add_object identification_settings
+			json_add_object settings; json_close_object
+		json_close_object
+		json_add_object identification_refresh; json_close_object
+		json_add_object identification_clear; json_close_object
+		json_add_object identification_update
+			json_add_string source ""
+		json_close_object
+		json_add_object identification_rollback; json_close_object
 		json_add_object events
 			json_add_int since 0
 			json_add_int history 0
@@ -191,6 +212,25 @@ case "$1" in
 			aps) emit_raw_or_error "$(http_call GET /aps)" ;;
 			ssids) emit_raw_or_error "$(http_call GET /ssids)" ;;
 			clients) emit_raw_or_error "$(http_call GET /clients)" ;;
+			clients_all) http_call GET "/clients?scope=all" ;;
+			client|client_identity|client_reset)
+				input="$(read_input)"
+				json_load "$input"
+				json_get_var mac mac
+				case "$mac" in
+					*[!a-fA-F0-9:]*|'') echo '{"ok":false,"error":"bad_request"}'; exit 0 ;;
+				esac
+				case "$2" in
+					client) http_call GET "/clients/$mac" ;;
+					client_identity) http_call PUT "/clients/$mac/identity" "$input" ;;
+					client_reset) http_call DELETE "/clients/$mac/identity" ;;
+				esac
+				;;
+			identification_status) http_call GET /identification/status ;;
+			identification_settings) http_call PUT /identification/settings "$(read_input)" ;;
+			identification_refresh|identification_clear|identification_update|identification_rollback)
+				http_call POST "/identification/${2#identification_}" "$(read_input)"
+				;;
 			events)
 				input="$(read_input)"
 				json_load "$input"

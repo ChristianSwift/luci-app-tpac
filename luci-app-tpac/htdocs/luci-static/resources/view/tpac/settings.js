@@ -21,13 +21,114 @@ function notifyError(err) {
 	ui.addNotification(null, E('p', {}, document.createTextNode(err.message || String(err))), 5000);
 }
 
+function identifyRpc(name, params) {
+	return rpc.declare({object:'tpac',method:'identification_' + name,params:params || [],expect:{}});
+}
+var getId = identifyRpc('status'), setId = identifyRpc('settings',['settings']);
+var refreshId = identifyRpc('refresh'), clearId = identifyRpc('clear'), updateId = identifyRpc('update',['source']);
+var rollbackId = identifyRpc('rollback');
+
+function idSection(owner, current) {
+	var box = cards.box, root = cards.root('identification'), writable = L.hasViewPermission() === true;
+	var labels = {enabled:_('Local identification'),oui:_('Network adapter vendor (OUI)'),hostname:_('DHCP hostname'),
+		option60:_('Vendor class (option 60)'),option55:_('DHCP fingerprint (option 55)'),
+		mdns:'mDNS / Bonjour',ssdp:'SSDP / UPnP',auto_update:_('Weekly database updates')};
+	var messages = {pending:_('Updating database…'),updated:_('Database updated'),current:_('Already up to date'),
+		failed:_('Update failed. Previous database retained.'),rolled_back:_('Previous database restored'),
+		invalid_database:_('Database validation failed'),starting:_('Starting…'),timeout:_('Identification timed out'),
+		unavailable:_('Identification unavailable')};
+	var notice = E('span',{role:'status'}), dirty = false;
+	root.addEventListener('input',function () { dirty = true; });
+	function load() {
+		return getId().then(function (res) { if (!dirty) render(ensureOk(res,_('Request failed'))); });
+	}
+	function render(info) {
+		root.hidden = !info.installed;
+		if (!info.installed) { root.replaceChildren(); return; }
+		if (!info.settings) {
+			root.replaceChildren(cards.section(_('Device identification'),[
+				box('muted',[messages[info.error] || _('Identification unavailable')])
+			]));
+			if (info.error === 'starting') setTimeout(function () { if (root.isConnected) load().catch(notifyError); },2000);
+			return;
+		}
+		var values = info.settings, inputs = {}, supported = info.sources || {};
+		var switches = Object.keys(labels).map(function (key) {
+			var input = inputs[key] = E('input',{type:'checkbox'});
+			input.disabled = !writable;
+			input.checked = values[key];
+			var state = info.source_errors[key] ? cards.badge(_('Cannot listen on interface'),'bad') :
+				(info.active && values[key] && supported[key] === false) ? cards.badge(_('No data')) : '';
+			return E('label',{'class':'tp-id-switch'},[input,labels[key],state]);
+		});
+		var iface = E('input',{type:'text',maxlength:15,value:values.interface});
+		var retention = E('input',{type:'number',min:1,max:365,value:String(values.retention_days)});
+		iface.disabled = retention.disabled = !writable;
+		function button(label, fn, disabled, css) {
+			var b = E('button',{type:'button','class':'btn cbi-button ' + (css || ''),click:ui.createHandlerFn(owner,function () {
+				if (dirty && label !== _('Save identification settings')) { notice.textContent = _('Save identification settings'); return; }
+				notice.textContent = '';
+				return Promise.resolve().then(fn).then(function (res) {
+					if (!res) return;
+					if (res.ok === false) throw Error(res.error === 'bad_request' ? _('Invalid settings or request limit reached') : _('Request failed'));
+					notice.textContent = res.queued === false ? _('Already requested') : _('Done');
+					return load();
+				}).catch(notifyError);
+			})},[label]);
+			b.disabled = !writable || !!disabled;
+			return b;
+		}
+		var channel = E('select',{},[E('option',{value:'stable'},[_('Stable (main)')]),
+			E('option',{value:'preview'},[_('Development (codex/0.2.0)')])]);
+		channel.value = values.channel || 'stable';
+		channel.disabled = !writable;
+		var save = button(_('Save identification settings'),function () {
+			var patch = {channel:channel.value, interface:iface.value.trim(), retention_days:Number(retention.value)};
+			Object.keys(inputs).forEach(function (k) { patch[k] = inputs[k].checked; });
+			if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,14}$/.test(patch.interface) ||
+				!Number.isInteger(patch.retention_days) || patch.retention_days < 1 || patch.retention_days > 365)
+				throw Error(_('Check interface name and retention days (1–365)'));
+			return setId(patch).then(function (res) { if (res.ok !== false) dirty = false; return res; });
+		},false,'cbi-button-save');
+		var db = info.version ? info.version + ' · ' + info.prefixes + ' OUI' : '—';
+		root.replaceChildren(cards.section(_('Device identification'),[
+			box('muted',['tpac-device-identification · ' + _('Identification works offline. Multicast listeners are passive.')]),
+			box('cap-facts tp-id-sources',switches),
+			box('cap-facts',[E('label',{},[_('Collection interface'),iface]), E('label',{},[_('Offline retention (days)'),retention]),
+				E('label',{},[_('Database channel'),channel])]),
+			box('row',[save,notice]),
+			box('row',[button(_('Identify again'),refreshId,!info.active),
+				button(_('Clear identification cache'),function () {
+					if (confirm(_('Clear cached evidence? Manual corrections and connection history are retained.'))) return clearId();
+				},!info.active)]),
+			box('cap-facts',[cards.fact(_('Rules version'),db),cards.fact(_('Last database update'),
+				info.updated_at ? new Date(info.updated_at*1000).toLocaleString() : _('Bundled database'))]),
+			box('muted',[_('Online updates download the TPAC database from GitHub. No client data is sent.')]),
+			box('row',[
+				button(_('Update database'),function () { return updateId('remote'); },!values.enabled || info.updating),
+				button(_('Restore previous database'),function () {
+					if (confirm(_('Restore the previous database?'))) return rollbackId();
+				},!info.can_rollback || info.updating),
+				box('muted',[messages[info.error] || messages[info.update_status] || ''])
+			]),
+			E('details',{},[E('summary',{},[_('Offline database update')]),
+				box('muted',[_('Copy a trusted database to /etc/tpac/identification/incoming.db, then apply it here.')]),
+				button(_('Apply local database'),function () { return updateId('local'); },!values.enabled || info.updating)])
+		], cards.badge(info.active ? _('Enabled') : _('Disabled'),info.active ? 'good' : 'neutral')));
+		root.querySelector('.tp-card').classList.add('tp-id-settings');
+		if (info.updating) setTimeout(function () { if (root.isConnected) load().catch(notifyError); },2500);
+	}
+	render(current || {});
+	return root;
+}
+
 return view.extend({
 	load: function () {
-		return Promise.all([uci.load('tpac'), callDhcpStatus()]);
+		return Promise.all([uci.load('tpac'), callDhcpStatus(), getId().catch(function () { return {}; })]);
 	},
 
 	render: function (data) {
-		var dhcp = data[1] || {};
+		var dhcp = data[1] || {}, identification = idSection(this,data[2]);
 		var m, s, o;
 
 		m = new form.Map('tpac', _('TPAC settings'));
@@ -132,11 +233,11 @@ return view.extend({
 
 		return m.render().then(function (node) {
 			var sections = node.querySelectorAll('.cbi-section');
-			if (sections.length < 3) return E([], [node, dhcpInfo]);
+			if (sections.length < 3) return E([], [node, dhcpInfo, identification]);
 			sections[1].appendChild(dhcpInfo);
 			var api = sections[2], title = api.querySelector('h3');
 			var panel = E('details', { 'class': 'tp-api' }, [E('summary', {}, [_('ISAPI')])]);
-			api.before(panel);
+			api.before(identification,panel);
 			if (title) title.remove();
 			panel.appendChild(api);
 			return node;

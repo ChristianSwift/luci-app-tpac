@@ -16,6 +16,20 @@
 
 [简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
 
+## 0.2.0 本地设备识别
+
+[查看开发分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Acodex%2F0.2.0) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
+
+在 **服务 → TPAC → 客户端** 中按名称、IP、MAC、品牌或型号搜索，按接入点、频段、SSID、VLAN、品牌和类型筛选。打开一行即可查看网络信息、逐字段识别依据和连接历史，可单独修正名称、品牌、型号和类型，或恢复自动识别。接入点页增加只读能力档案，显示型号和固件的匹配范围。
+
+| 客户端列表与详情 | Vantage 设备分布 |
+| :---: | :---: |
+| [![在客户端侧栏修正识别结果](docs/screenshots/identity.png)](docs/screenshots/identity.png) | [![按品牌和类型统计在线终端](docs/screenshots/distribution.png)](docs/screenshots/distribution.png) |
+
+以上两张图来自隔离的 OpenWrt 24.10.8 环境，使用合成设备数据。
+
+识别引擎、数据库、采集脚本和图标都在 **独立可选包 `tpac-device-identification`** 中。安装新版控制器与 LuCI 后再按需加装。默认使用本地数据，mDNS、SSDP 和每周联网更新均默认关闭。未装、停用或识别失败时仍可查看基础客户端信息、收养 AP 和下发配置。
+
 ## 功能
 
 - 按 AP 型号从官方规格书读取产品图，离线时显示本地示意图
@@ -40,6 +54,7 @@ luci-app-tpac/          # 本地 feed / git root
 ├── README.md
 ├── docs/isapi.md
 ├── tpac/               # 守护进程包
+├── tpac-device-identification/       # 可选的本地设备识别与 AP 能力档案
 ├── luci-app-tpac/      # LuCI 包
 └── luci-app-tpac-vantage-dashboard/  # 可选的 Vantage 仪表盘集成
 ```
@@ -49,6 +64,7 @@ luci-app-tpac/          # 本地 feed / git root
 | 包 | 依赖 |
 |----|------|
 | `tpac` | `python3`, `python3-cryptography`, `dnsmasq` |
+| `tpac-device-identification` | `tpac` 0.2.0-1 或更新版本、`ca-bundle` |
 | `luci-app-tpac` | `luci-base`, `tpac`, `rpcd`, `curl` |
 
 目标偏 x86_64 / 较新 ARM（`python3-cryptography` 体积较大）。勿与硬件 AC 并存；保证 UDP 5246 空闲。
@@ -62,9 +78,11 @@ luci-app-tpac/          # 本地 feed / git root
 src-link tpac /path/to/luci-app-tpac
 
 ./scripts/feeds update tpac
-./scripts/feeds install tpac luci-app-tpac
+./scripts/feeds install tpac luci-app-tpac tpac-device-identification luci-app-tpac-vantage-dashboard
 make menuconfig   # Network -> tpac ; LuCI -> luci-app-tpac
 make package/tpac/compile package/luci-app-tpac/compile V=s
+# 选装
+make package/tpac-device-identification/compile package/luci-app-tpac-vantage-dashboard/compile V=s
 ```
 
 也可将本仓库放入 `package/` 下作为本地包源。
@@ -111,7 +129,7 @@ LuCI：`服务 → TPAC`（总览/收养、Profiles、AP、客户端、设置）
 
 ## ISAPI
 
-[ISAPI V1 开发指南](docs/isapi.md) 包含鉴权、36 个接口、错误处理和调用示例。在路由器上运行以下命令可检查服务状态。
+[ISAPI V1 开发指南](docs/isapi.md) 包含鉴权、45 个接口、错误处理和调用示例。在路由器上运行以下命令可检查服务状态。
 
 ```bash
 curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
@@ -131,7 +149,7 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 使用 Vantage 1.4.1 时，安装 `luci-app-tpac-vantage-dashboard` 后，在 **仪表盘 → 自定义 → 无线控制器** 中启用卡片。登录后的默认首页和「仪表盘」菜单均会自动显示图表。首次安装扩展后若原标签页只显示摘要，请在新标签页打开 LuCI，让它重新扫描预加载模块。
 
-- 在 Vantage 中调整卡片宽度时，1 列仅显示无线拓扑，2 或 3 列增加信号质量，4 列再显示频段分布和 AP 负载。点击「展开」返回 TPAC 概览。
+- 在 Vantage 中调整卡片宽度时，1 列仅显示无线拓扑，2 或 3 列增加信号质量，4 列再显示频段分布和 AP 负载。启用识别包后，满宽卡片可切换到设备分布，点击分类进入筛选后的在线客户端列表。点击「展开」返回 TPAC 概览。
 - 拓扑按控制器、AP、频段展示。连线动画表示管理连接和频段分配状态，不代表实际流量或无线信号强度。点击「管理」定位对应 AP。无法取得产品图时使用本地图形。
 - 频段环形图和信号条形图统计在线 AP 的客户端，按 MAC 去重。点击负载行或选择 AP 可筛选这两张图。没有上报的值单列，离线 AP 不计入客户端。
 - 信号质量按 RSSI 分为优秀（≥ −55 dBm）、良好（−67 至 −56）、一般（−75 至 −68）和弱（< −75）。这是界面分档，实际吞吐量还受信道和终端影响。
@@ -143,7 +161,7 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并编译随仓库固定的中文包源码。两个平台均可独立构建。更新中文包后，在主仓库根目录执行 `sh ci/sync-language.sh ../luci-i18n-tpac-zh-cn`，核对 `ci/language` 的差异后一起提交。
 
-`artifacts/` 下包含 OpenWrt 24.10 的四个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
+`artifacts/` 下包含 OpenWrt 24.10 的五个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
 
 解压完整包后，在路由器上进入 IPK 所在目录执行以下命令。
 
@@ -155,7 +173,11 @@ if opkg list-installed | grep -q '^luci-app-tpac-dashboard - '; then
     opkg remove luci-app-tpac-dashboard
 fi
 opkg install ./luci-app-tpac-vantage-dashboard_*.ipk  # 可选
+opkg install ./tpac-device-identification_*.ipk       # 可选，支持单独安装
+ubus call tpac identification_status
 ```
+
+升级前备份 `/etc/config/tpac` 和 `/etc/tpac/`，妥善保管其中的密钥与密码。先校验下载包并确保依赖已安装。旧版已安装 Vantage 卡片时一并更新。执行 `opkg remove tpac-device-identification` 可单独卸载识别包，刷新页面后只显示基础功能。管理员修正、历史和已下载的库保留在 `/etc/tpac/identification/`，重装可恢复。
 
 从早期手工测试包升级时，若旧进程仍在运行，执行一次 `/etc/init.d/tpac restart`。AP 会短暂重新连接控制器。
 

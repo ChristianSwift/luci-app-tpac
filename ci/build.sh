@@ -2,6 +2,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 -B tests/test_regressions.py
+python3 -B tests/test_identification.py
+sh -n tpac-device-identification/files/etc/hotplug.d/dhcp/90-tpac-identification
 sh tests/test_dhcp_sync_unit.sh
 for f in tests/test_*.js; do node "$f"; done
 find luci-app-tpac*/htdocs -name "*.js" -type f -print | while IFS= read -r f; do node --check "$f"; done

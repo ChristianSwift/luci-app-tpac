@@ -8,7 +8,7 @@ String.prototype.format = function (...args) { return this.replace(/%s/g, () => 
 const fields = [], calls = [];
 function E(tag, attrs, body) {
     const node = { tag, ...attrs, body, addEventListener(type, fn) { this[type] = fn; }, replaceChildren(child) { this.body = [child]; },
-        setAttribute() {}, appendChild() {} };
+        setAttribute() {}, appendChild() {}, append(...nodes) { this.body = nodes; }, showModal() { this.open = true; } };
     fields.push(node);
     return node;
 }
@@ -107,11 +107,17 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
     assert.equal(calls.length, 2);
     assert.equal(refreshed, 2);
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
-        read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content() {}});
+        'location', 'L', 'requestAnimationFrame',
+        read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content(n,items) { n.body=items; }},
+            {hash:''}, {url:()=>'', hasViewPermission:()=>true}, ()=>{});
     clientView.render({clients: [
         { mac: '02:00:00:00:00:01', ssid: name, vlan: 208, ip: '192.168.208.11', ip_source: 'dhcp' },
         { mac: '02:00:00:00:00:02', ssid: name, vlan: 0, ip: null }
     ]});
+    // Secondary network details now live in the accessible client drawer.
+    const clientRows = fields.filter(e => e.class === 'tp-client-row');
+    assert.equal(clientRows.length,2);
+    for (const row of clientRows) await row.click();
     assert.ok(!fields.some(e => Array.isArray(e.body) && e.body.includes('Recent events')));
     for (const text of ['IP', '192.168.208.11', 'DHCP', 'VLAN', '208', 'Untagged'])
         assert.ok(fields.some(e => Array.isArray(e.body) && e.body.includes(text)), text);

@@ -331,6 +331,33 @@ class ControllerHaIndependenceTests(unittest.TestCase):
             peer.close.assert_called_once_with(notify=True)
             ctrl._socket.close.assert_called_once()
 
+    def test_adoption_and_live_assignment_are_independent_of_identification(self):
+        identity = "02:00:00:10:00:01"
+        for state in ("absent", "disabled", "timeout", "invalid_database", "active"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                ctrl = make_controller(Path(tmp))
+                addr = ("192.0.2.2", 5246)
+                ctrl._devices[identity] = dict(identity=identity, base_mac=identity, source_ip=addr[0],
+                                               status="discovered", model="Unlisted")
+                app = IsapiApp(ctrl, state_dir=Path(tmp))
+                if state != "absent":
+                    app.identification.publish({"status": {"installed": True, "active": state == "active",
+                                                           "error": None if state == "active" else state}})
+                def post(endpoint, **fields):
+                    data = json.dumps(dict(identity=identity, **fields)).encode()
+                    return app.handle("POST", "/ISAPI/TPAC/V1/" + endpoint, data, {})[1]
+                self.assertTrue(post("adopt")["ok"])
+                self.assertIn(identity, ctrl._adopted)
+                peer = ctrl._sessions[addr] = mock.Mock(established=True)
+                ctrl.profiles.save("Test", {"radio1_wlan2": wp.WifiNetwork("Synthetic")})
+                self.assertTrue(post("assign_profiles", names=["Test"])["ok"])
+                peer.queue_push.assert_called_once()
+                self.assertTrue(peer.queue_push.call_args.args[0])
+                self.assertEqual(ctrl._device_networks[identity]["radio1_wlan2"].ssid, "Synthetic")
+                ctrl._mark_wlan_confirmed(identity, "radio1_wlan2")
+                ctrl._session_event(identity, "config_complete", "Done")
+                self.assertEqual(ctrl._apply_status_locked(identity), "confirmed")
+
     def test_adopt_forget_do_not_import_homeassistant(self):
         with tempfile.TemporaryDirectory() as tmp:
             ctrl = make_controller(Path(tmp))

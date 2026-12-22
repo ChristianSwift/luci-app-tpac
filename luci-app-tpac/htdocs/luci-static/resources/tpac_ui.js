@@ -156,8 +156,9 @@ function eventInfo(ev) {
 	var leave = code === 'sta_disassoc' || code === 'dtls_alert' || code === 'forgotten';
 	var ap = ev.client_ap_alias || d.ap;
 	var from = ev.previous_ap_alias || d.previous_ap;
-	var who = client ? [ev.identity, d.ssid, d.ip, from && ap ? from + ' → ' + ap : ap]
+	var who = client ? [ev.client_name || ev.identity, d.ssid, d.ip, from && ap ? from + ' → ' + ap : ap]
 		: [ev.ap_alias || ev.identity, d.model, d.ssid];
+	if (client && (d.radio === 1 || d.radio === 2)) who.push(d.radio === 1 ? '2.4 GHz' : '5 GHz');
 	if (d.slot) {
 		var radio = /^radio([12])_wlan(\d+)$/.exec(d.slot);
 		if (radio) who.push((radio[1] === '1' ? '2.4 GHz' : '5 GHz') + ' / WLAN ' + radio[2]);
@@ -226,7 +227,7 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=34' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=020.1' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, heading: heading, badge: badge, section: section,

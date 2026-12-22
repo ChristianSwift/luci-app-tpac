@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build tpac + luci-app-tpac IPKs with the OpenWrt SDK without compiling
+# Build controller, optional identification and LuCI IPKs with the OpenWrt SDK without compiling
 # heavy runtime dependencies (python3-cryptography -> rust, etc.).
 set -eu
 
@@ -30,6 +30,7 @@ tar --zstd --extract --file "${CACHE_DIR}/${SDK_ARCHIVE}" --directory "${SDK_DIR
 
 # Copy packages (not symlink) so we can strip build-time DEPENDS safely.
 cp -a "${ROOT}/tpac" "${TPAC_FEED_DIR}/tpac"
+cp -a "${ROOT}/tpac-device-identification" "${TPAC_FEED_DIR}/tpac-device-identification"
 cp -a "${ROOT}/luci-app-tpac" "${TPAC_FEED_DIR}/luci-app-tpac"
 # Satisfy PKG_LICENSE_FILES:=../LICENSE for the tpac package.
 if [ -f "${ROOT}/LICENSE" ]; then
@@ -38,13 +39,13 @@ fi
 
 # These packages only install files; runtime deps come from the device opkg repos.
 # Compiling python3-cryptography in SDK pulls host rust and is unnecessary here.
-sed -i 's/^  DEPENDS:=.*/  DEPENDS:=/' "${TPAC_FEED_DIR}/tpac/Makefile"
+sed -i 's/^  DEPENDS:=.*/  DEPENDS:=/' "${TPAC_FEED_DIR}/tpac/Makefile" "${TPAC_FEED_DIR}/tpac-device-identification/Makefile"
 sed -i 's/^LUCI_DEPENDS:=.*/LUCI_DEPENDS:=/' "${TPAC_FEED_DIR}/luci-app-tpac/Makefile"
 
 cd "${SDK_DIR}"
 echo "src-link tpac ${TPAC_FEED_DIR}" >> feeds.conf.default
 ./scripts/feeds update base packages luci tpac
-./scripts/feeds install tpac luci-app-tpac
+./scripts/feeds install tpac luci-app-tpac tpac-device-identification
 
 # 24.10 SDK does not ship a top-level .config.
 make defconfig
@@ -55,6 +56,8 @@ sed --in-place --regexp-extended \
 	 s/^CONFIG_BUILDBOT=y/# CONFIG_BUILDBOT is not set/;
 	 /^CONFIG_PACKAGE_tpac[= ]/d;
 	 /^# CONFIG_PACKAGE_tpac is not set/d;
+	 /^CONFIG_PACKAGE_tpac-device-identification[= ]/d;
+	 /^# CONFIG_PACKAGE_tpac-device-identification is not set/d;
 	 /^CONFIG_PACKAGE_luci-app-tpac[= ]/d;
 	 /^# CONFIG_PACKAGE_luci-app-tpac is not set/d' \
 	.config
@@ -64,11 +67,12 @@ cat >> .config <<'EOF'
 # CONFIG_ALL_NONSHARED is not set
 # CONFIG_BUILDBOT is not set
 CONFIG_PACKAGE_tpac=m
+CONFIG_PACKAGE_tpac-device-identification=m
 CONFIG_PACKAGE_luci-app-tpac=m
 EOF
 make defconfig
 
-make -j"$(nproc)" package/tpac/compile package/luci-app-tpac/compile
+make -j"$(nproc)" package/tpac/compile package/tpac-device-identification/compile package/luci-app-tpac/compile
 
 set_ipk_depends() {
 	# OpenWrt 24.x ipk is a gzip-compressed tar (not Debian ar).
@@ -94,11 +98,14 @@ set_ipk_depends() {
 }
 
 rm -f "${ARTIFACTS_DIR}"/*.ipk "${ARTIFACTS_DIR}/SHA256SUMS"
-find "${SDK_DIR}/bin" -type f \( -name 'tpac_*.ipk' -o -name 'luci-app-tpac_*.ipk' \) \
+find "${SDK_DIR}/bin" -type f \( -name 'tpac_*.ipk' -o -name 'tpac-device-identification_*.ipk' -o -name 'luci-app-tpac_*.ipk' \) \
 	-exec cp -v '{}' "${ARTIFACTS_DIR}/" \;
 
 tpac_ipk=$(find "${ARTIFACTS_DIR}" -maxdepth 1 -type f -name 'tpac_*.ipk' | head -n 1)
 luci_ipk=$(find "${ARTIFACTS_DIR}" -maxdepth 1 -type f -name 'luci-app-tpac_*.ipk' | head -n 1)
+id_ipk=$(find "${ARTIFACTS_DIR}" -maxdepth 1 -type f -name 'tpac-device-identification_*.ipk' | head -n 1)
+test -n "${id_ipk}"
+set_ipk_depends "${id_ipk}" "tpac (>= 0.2.0-1), ca-bundle"
 test -n "${tpac_ipk}"
 test -n "${luci_ipk}"
 
@@ -111,6 +118,7 @@ show_ipk_depends() {
 
 echo "Package metadata:"
 show_ipk_depends "${tpac_ipk}"
+show_ipk_depends "${id_ipk}"
 show_ipk_depends "${luci_ipk}"
 
 (
