@@ -24,7 +24,7 @@
 
 ## 0.2.0 本地设备识别
 
-[识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-4 提供 131 条设备规则与十种品牌字母徽标，搭配 LuCI 0.2.0-3 显示。识别包使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。
+[识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-5 提供 131 条设备规则、6 条主机名精确匹配规则与十种品牌字母徽标，搭配 LuCI 0.2.0-3 显示。识别包使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。
 
 [查看开发分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Acodex%2F0.2.0) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
 
