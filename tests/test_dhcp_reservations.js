@@ -36,7 +36,7 @@ assert(check([host,host]).ambiguous);
 assert(check([{...host,mac:[client.mac,'02:00:00:00:00:01']}]).ambiguous);
 assert(inspect(client,[],[{interface:'guest',ignore:'1'}],devices,[]).validate(client.ip));
 (async()=>{
-	const body=panel(client);
+	const live={}; const body=panel(client,live);
 	await new Promise(resolve=>setImmediate(resolve));
 	const controls=()=>body.children.find(c=>c.class==='tp-reservation').children;
 	const [input,button]=controls();
@@ -46,6 +46,15 @@ assert(inspect(client,[],[{interface:'guest',ignore:'1'}],devices,[]).validate(c
 	assert.deepEqual(writes.pop(),['commit','dhcp']);
 	assert.deepEqual(writes.pop(),['add','dhcp','host',{mac:host.mac,ip:client.ip}]);
 	const [edit,action]=controls();
+	const lease=body.children.find(n=>n.tag==='small');
+	assert.match(lease.textContent,/Waiting for DHCP/);
+	client.online=false; live.syncReservation();
+	assert.match(lease.textContent,/Offline/);
+	client.online=true;
+	const oldIP=client.ip;
+	client.ip=host.ip; live.syncReservation();
+	assert.match(lease.textContent,/Using the reserved/);
+	client.ip=oldIP;
 	assert.equal(action.textContent,'Remove reservation');
 	edit.value=client.ip; edit.input();
 	assert.equal(action.textContent,'Update');

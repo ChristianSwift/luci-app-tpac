@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 -B tests/test_regressions.py
+python3 -B tests/test_radio.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export TPAC_ID_SOURCE="$tmp/identification"

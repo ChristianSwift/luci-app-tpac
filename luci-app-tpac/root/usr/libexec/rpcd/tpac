@@ -136,6 +136,10 @@ case "$1" in
 		json_add_object forget
 			json_add_string identity ""
 		json_close_object
+		json_add_object radio
+			json_add_string identity ""
+			json_add_object options; json_close_object
+		json_close_object
 		json_add_object port_vlans
 			json_add_string identity ""
 			json_add_array vlans; json_close_array
@@ -262,7 +266,7 @@ case "$1" in
 				input="$(read_input)"
 				emit_raw_or_error "$(http_call POST "/$2" "$input")"
 				;;
-			product_photo|ap_alias|port_vlans|profile_options|profile_vlans|profile_members|assign_profiles|set_country|led|check_ap_update|upgrade_ap)
+			product_photo|ap_alias|radio|port_vlans|profile_options|profile_vlans|profile_members|assign_profiles|set_country|led|check_ap_update|upgrade_ap)
 				input="$(read_input)"
 				emit_raw_or_error "$(http_call POST "/$2" "$input")"
 				;;

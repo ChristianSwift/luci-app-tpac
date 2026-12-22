@@ -2052,3 +2052,324 @@ msgstr "已固定 IP。"
 
 msgid "Reservation applied. Reconnect Wi-Fi or renew DHCP on the device to use the new IP."
 msgstr "固定 IP 已生效。请在设备上重新连接 Wi-Fi 或续租 DHCP 以使用新 IP。"
+
+msgid "Last known IP"
+msgstr "最后记录的 IP"
+
+msgid "Device profile"
+msgstr "设备档案"
+
+msgid "Save profile"
+msgstr "保存档案"
+
+msgid "Use the same unique profile name on each MAC to view combined history. Clear to unlink. DHCP reservations stay separate."
+msgstr "为同一设备的不同 MAC 填写相同的专属档案名，即可合并查看连接历史。清空并保存可解除关联。各地址的 DHCP 绑定保持独立。"
+
+msgid "Refresh failed. Showing the last known status. Retrying automatically."
+msgstr "刷新失败，当前显示上次获取的数据，正在自动重试。"
+
+msgid "Offline. Waiting for the device to reconnect."
+msgstr "设备离线，等待重新连接。"
+
+msgid "Using the reserved IP."
+msgstr "正在使用固定 IP。"
+
+msgid "Waiting for DHCP renewal. Reconnect Wi-Fi to request the reserved IP."
+msgstr "等待 DHCP 续租，重新连接 Wi-Fi 可请求固定 IP。"
+
+msgid "Radio management"
+msgstr "射频管理"
+
+msgid "Radio state"
+msgstr "射频开关"
+
+msgid "Channel width"
+msgstr "带宽"
+
+msgid "Wireless mode"
+msgstr "无线模式"
+
+msgid "Transmit power"
+msgstr "发射功率"
+
+msgid "Radio client limit"
+msgstr "最大客户端数"
+
+msgid "Reject below"
+msgstr "弱信号拒绝"
+
+msgid "Disconnect below"
+msgstr "弱信号剔除"
+
+msgid "Sending radio settings"
+msgstr "正在下发射频设置"
+
+msgid "Checking fresh radio reports"
+msgstr "正在核对本次射频回报"
+
+msgid "Test Wi-Fi now. Confirm only if all expected networks work."
+msgstr "请测试 Wi-Fi，确认各个预期网络均能连接后再保留设置。"
+
+msgid "Saving verified settings"
+msgstr "正在保存已验证的设置"
+
+msgid "Radio settings saved"
+msgstr "射频设置已保存"
+
+msgid "Waiting to restore"
+msgstr "等待恢复"
+
+msgid "Restoring previous settings"
+msgstr "正在恢复上次设置"
+
+msgid "Checking restored radios"
+msgstr "正在核对恢复后的射频状态"
+
+msgid "Saving restored settings"
+msgstr "正在保存恢复后的设置"
+
+msgid "Previous settings restored"
+msgstr "已恢复上次设置"
+
+msgid "Waiting for the AP to reconnect"
+msgstr "等待 AP 重连"
+
+msgid "Restoring settings on rejoin"
+msgstr "正在通过重连恢复射频设置"
+
+msgid "Recovery failed. Check the wired management connection."
+msgstr "恢复失败，请检查有线管理连接。"
+
+msgid "Timed out"
+msgstr "超时"
+
+msgid "Unexpected radio report"
+msgstr "射频回报与预期不符"
+
+msgid "AP rejected the request"
+msgstr "AP 拒绝了请求"
+
+msgid "Cancelled"
+msgstr "已取消"
+
+msgid "Connection interrupted"
+msgstr "连接中断"
+
+msgid "AP busy"
+msgstr "AP 忙碌"
+
+msgid "Could not store radio settings"
+msgstr "无法保存射频设置"
+
+msgid "Report expired"
+msgstr "回报已过期"
+
+msgid "Not reported"
+msgstr "未上报"
+
+msgid "AP default"
+msgstr "AP 默认值"
+
+msgid "AP reports show mode, channel and power. An acknowledgement does not prove an SSID is visible."
+msgstr "AP 上报模式、信道和发射功率。收到配置应答后，仍需用客户端确认能否搜到并连接各个 SSID。"
+
+msgid "Could not refresh radio status"
+msgstr "无法刷新射频状态"
+
+msgid "Reconnect the AP and restore the last verified settings?"
+msgstr "让 AP 重新连接并恢复上次验证通过的设置？"
+
+msgid "Keep settings"
+msgstr "保留设置"
+
+msgid "Restore previous settings"
+msgstr "恢复上次设置"
+
+msgid "Retry recovery"
+msgstr "重试恢复"
+
+msgid "Automatic rollback in %s s"
+msgstr "%s 秒后自动恢复"
+
+msgid "Time remaining: %s s"
+msgstr "剩余 %s 秒"
+
+msgid "Advanced radio settings"
+msgstr "高级射频设置"
+
+msgid "Radio settings changed, preview again"
+msgstr "射频设置已变化，请重新预览"
+
+msgid "Affected SSIDs"
+msgstr "受影响的 SSID"
+
+msgid "Wi-Fi may disconnect. Test the new settings and confirm within 120 seconds or the previous settings will be restored."
+msgstr "Wi-Fi 可能短暂断开。请在核对通过后 120 秒内测试并确认，超时将自动恢复上次设置。"
+
+msgid "Preview changes"
+msgstr "预览更改"
+
+msgid "Discard changes"
+msgstr "放弃更改"
+
+msgid "Save as template"
+msgstr "保存为模板"
+
+msgid "Name for this radio template"
+msgstr "射频模板名称"
+
+msgid "Parameter"
+msgstr "参数"
+
+msgid "Desired"
+msgstr "期望配置"
+
+msgid "Radio template"
+msgstr "射频模板"
+
+msgid "Load template"
+msgstr "载入模板"
+
+msgid "Delete template"
+msgstr "删除模板"
+
+msgid "Delete template %s?"
+msgstr "删除模板 %s？"
+
+msgid "AP report received"
+msgstr "已收到回报"
+
+msgid "Acknowledged"
+msgstr "已收到配置应答"
+
+msgid "AP result code %s"
+msgstr "AP 应答码 %s"
+
+msgid "No radio acknowledgement"
+msgstr "本轮无射频配置应答"
+
+msgid "Last report"
+msgstr "最近回报"
+
+msgid "Absent from the pre-configuration inventory"
+msgstr "下发前的 AP 清单中未找到"
+
+msgid "Only verified settings can be changed. Templates contain the changed fields only."
+msgstr "仅开放已验证的设置。模板只保存本次更改的参数。"
+
+msgid "Read-only. Radio controls require a supported AP, firmware and active dual-band configuration."
+msgstr "只读。射频控制需要匹配的 AP 型号、固件和双频无线配置。"
+
+msgid "No radio data. Check the AP connection and controller version."
+msgstr "暂无射频数据，请检查 AP 连接与控制器版本。"
+
+msgid "Unsupported radio setting"
+msgstr "当前设备不支持该射频设置"
+
+msgid "Invalid radio fields"
+msgstr "射频参数有误"
+
+msgid "Invalid radio value"
+msgstr "射频参数值无效"
+
+msgid "Radio value out of range"
+msgstr "射频参数超出范围"
+
+msgid "Incompatible radio settings"
+msgstr "射频参数组合不兼容"
+
+msgid "Radio control is unavailable for this AP"
+msgstr "此 AP 不支持射频控制"
+
+msgid "Invalid radio template name"
+msgstr "射频模板名称无效"
+
+msgid "Invalid radio ID"
+msgstr "射频编号无效"
+
+msgid "Unknown radio template"
+msgstr "未找到适用于当前射频的模板"
+
+msgid "Invalid or duplicate radio template"
+msgstr "射频模板无效、重名或超出数量限制"
+
+msgid "Keep one radio enabled and change radio state separately"
+msgstr "请至少保留一个频段开启，并单独修改射频开关"
+
+msgid "Radio trial has expired"
+msgstr "射频试用已结束或状态已改变"
+
+msgid "Unknown radio action"
+msgstr "未知的射频操作"
+
+msgid "Waiting for current AP radio reports"
+msgstr "请等待 AP 上报与当前配置相符的射频状态"
+
+msgid "Enable both radios before editing SSIDs"
+msgstr "编辑 SSID 前请开启两个频段"
+
+msgid "Radio configuration"
+msgstr "射频配置"
+
+msgid "Radio recovery failed"
+msgstr "射频恢复失败"
+
+msgid "AP readback"
+msgstr "AP 实际回报"
+
+msgid "Rebuilding SSIDs on this radio"
+msgstr "正在重建本频段 SSID"
+
+msgid "Rebuild SSIDs on this radio"
+msgstr "重建本频段 SSID"
+
+msgid "SSIDs rebuilt. Check them with a wireless client."
+msgstr "已重建 SSID，请用无线终端验证。"
+
+msgid "Awaiting new report"
+msgstr "等待新回报"
+
+msgid "SSID replay acknowledged"
+msgstr "AP 已确认重建"
+
+msgid "Restoring SSID on radio"
+msgstr "正在恢复无线网络"
+
+msgid "Missing a wireless network?"
+msgstr "找不到无线网络？"
+
+msgid "Check that the SSID is visible and the client supports this channel. Rebuild only if it is still missing."
+msgstr "请先检查 SSID 是否隐藏、终端是否支持该信道。若仍无法发现网络，可重建本频段的所有 SSID。"
+
+msgid "Rebuild all listed SSIDs using the applied settings? Clients on this band will disconnect briefly."
+msgstr "按照已应用的配置重建以上全部 SSID？该频段的终端会短暂断线。"
+
+msgid "WLAN reported by AP"
+msgstr "AP 已上报该 WLAN"
+
+msgid "SSID missing from AP report"
+msgstr "AP 回报缺少该 SSID"
+
+msgid "Current channel %s"
+msgstr "当前信道 %s"
+
+msgid "Check radio reports"
+msgstr "请检查射频回报"
+
+msgid "For 802.11a/n choose a width below 80 MHz."
+msgstr "802.11a/n 模式需要选择低于 80 MHz 的带宽。"
+
+msgid "For 802.11b/g choose 20 MHz."
+msgstr "802.11b/g 模式需要选择 20 MHz 带宽。"
+
+msgid "Keep at least one radio enabled."
+msgstr "请至少保留一个开启的频段。"
+
+msgid "Just configured. If the SSID is missing, scan again in %s s before rebuilding."
+msgstr "刚完成无线配置。如果暂时搜不到 SSID，建议 %s 秒后复扫，再决定是否重建。"
+
+msgid "Reject applies to new connections. Disconnect applies to connected clients. Test at the edge of coverage before keeping these settings."
+msgstr "弱信号拒绝会阻止新终端接入，弱信号剔除会断开已连接的终端。请在覆盖边缘实测后再保留设置。"
+
+msgid "AP client count %s · Listed clients %s"
+msgstr "AP 上报 %s 台 · 终端列表 %s 台"

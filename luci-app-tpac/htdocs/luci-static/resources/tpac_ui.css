@@ -404,3 +404,25 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 .tpac .tp-reservation { display:flex; align-items:center; gap:8px; }
 .tpac .tp-reservation input { flex:1; width:0; min-width:0; margin:0; }
 .tpac .tp-reservation button { flex:none; white-space:nowrap; margin:0; }
+
+/* Radio status and per-band pending changes */
+.tpac .tp-rf-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:var(--gap); align-items:start; }
+.tpac .tp-rf-card { border:1px solid var(--edge); padding:14px; border-radius:10px; }
+.tpac .tp-rf-card strong { font-size:1.1em; }
+.tpac .tp-rf-line { display:grid; align-items:center; gap:8px; grid-template-columns:1fr minmax(0,1.35fr) 1fr; padding:6px 3px; border-bottom:1px solid var(--edge); }
+.tpac .tp-rf-line > * { min-width:0; }
+.tpac .tp-rf-line:not(.tp-muted) { min-height:49px; box-sizing:border-box; }
+.tpac .tp-rf-actual { font-variant-numeric:tabular-nums; }
+.tpac .tp-rf-card select { min-width:0!important; max-width:100%; width:100%; }
+.tpac .tp-rf-card .tp-row select { width:auto; flex:1 1 90px; }
+.tpac .tp-rf-card summary { cursor:pointer; font-weight:580; }
+.tpac .tp-rf-card details[open] summary { margin-bottom:10px; }
+.tpac .tp-rf-changed { background:var(--inset); color:var(--accent-text,#147567); }
+.tpac .tp-radio [hidden] { display:none!important; }
+.tpac .tp-radio > .tp-column:empty { display:none; }
+@media(max-width:540px) {
+ .tpac .tp-rf-card { padding:9px; }
+ .tpac .tp-rf-line { gap:5px; font-size:.94em; grid-template-columns:.87fr minmax(0,1.48fr) 1fr; }
+ .tpac .tp-rf-line select { font-size:13px!important; padding-inline:5px 21px!important; }
+ .tpac .tp-rf-actual { overflow-wrap:anywhere; }
+}

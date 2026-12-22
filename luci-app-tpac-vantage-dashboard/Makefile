@@ -4,6 +4,9 @@
 #
 include $(TOPDIR)/rules.mk
 
+PKG_VERSION:=0.3.0
+PKG_RELEASE:=1
+
 LUCI_TITLE:=TPAC charts for the Vantage dashboard
 LUCI_DEPENDS:=+luci-app-tpac
 PKG_CONFLICTS:=luci-app-tpac-dashboard

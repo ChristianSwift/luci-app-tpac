@@ -49,7 +49,7 @@ function duration(c) {
 function matches(c, state) {
 	var id = c.identification || {};
 	if (state.scope !== 'all' && (state.scope === 'offline') !== (c.online === false)) return false;
-	if (state.q && ![title(c),c.name,c.mac,c.ip,id.name,id.brand,id.model,types[id.type],c.ap_alias,c.ap,c.ssid]
+	if (state.q && ![title(c),c.name,c.mac,c.ip,id.profile,id.name,id.brand,id.model,types[id.type],c.ap_alias,c.ap,c.ssid]
 			.join(' ').toLowerCase().includes(state.q)) return false;
 	return Object.keys(state.filters).every(function (key) {
 		return keyValue(c,key) === state.filters[key];
@@ -90,7 +90,7 @@ function macAddress(mac) {
 }
 function identity(c, detailView) {
 	var id = c.identification || {}, medium = id.confidence || {};
-	var subtitle = [id.brand,types[id.type]].filter(Boolean).join(' · ');
+	var subtitle = [id.profile,id.brand,types[id.type]].filter(Boolean).join(' · ');
 	var inferred = ['brand','type','model','name','os'].some(function (k) { return medium[k] === 'medium' && id[k]; });
 	return box('client-name',[avatar(c),box('stack',[
 		detailView ? E('strong',{},[title(c)]) : E('button',{type:'button','class':'tp-client-open'},[title(c)]),
@@ -154,25 +154,69 @@ function editor(c, owner, done) {
 function addressFields(c) {
 	return [E('span',{},[c.ip || '—']), c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(),'blue') : ''];
 }
-function detail(c, history, owner, done, close, live) {
+function networkFacts(c, live) {
 	var id = c.identification, online = c.online !== false;
-	live.address = box('row',addressFields(c));
 	var facts = [
-		cards.fact(_('IP'),live.address),
+		cards.fact(online ? _('IP') : _('Last known IP'),live.address),
 		cards.fact(_('MAC'), macAddress(c.mac)), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
-		cards.fact('VLAN',vlan(c)),cards.fact(_('Band'),band(c)),cards.fact(_('Signal'),c.rssi == null ? '—' : c.rssi + ' dBm'),
+		cards.fact('VLAN',vlan(c)),cards.fact(_('Band'),band(c)),cards.fact(_('Signal'),!online || c.rssi == null ? '—' : c.rssi + ' dBm'),
 		cards.fact(online ? _('Online duration') : _('Last seen'),online ? duration(c) : (c.last_seen ? new Date(c.last_seen*1000).toLocaleString() : '—'))
 	];
 	if (id) facts.push(cards.fact(fields.os,id.os || '—'),cards.fact(fields.nic_vendor,id.nic_vendor || '—'),
 		cards.fact(_('MAC type'),id.private_mac ? _('Possibly a private address') : _('Globally administered')),
 		cards.fact(fields.model,id.model || '—'));
+	return facts;
+}
+function onlineBadge(c) {
+	return c.online === false ? cards.badge(_('Offline'),'neutral') : cards.badge(_('Online'),'good');
+}
+function profilePanel(c, result, live) {
+	var id = c.identification;
+	if (!id || typeof id.profile !== 'string') return '';
+	var input = E('input',{type:'text',maxlength:48,'aria-label':_('Device profile')});
+	input.value = id.profile;
+	var heading = E('summary',{}), members = box('muted',[]), events = box('column',[]);
+	var last;
+	live.syncProfile = function (data) {
+		var profile = (data.client.identification || {}).profile || '';
+		var key = JSON.stringify([profile,data.profile_macs,data.profile_history]);
+		if (key === last) return;
+		last = key;
+		heading.textContent = _('Device profile') + (profile ? ' · '+profile : '');
+		members.textContent = (data.profile_macs || []).join(' · ');
+		dom.content(events,data.profile_history ? [cards.eventRows(data.profile_history.map(cards.eventInfo))] : []);
+	};
+	live.syncProfile(result);
+	var save = E('button',{type:'button','class':'btn cbi-button',click:function () {
+		input.disabled = save.disabled = true;
+		return saveIdentity(c.mac,{profile:input.value.trim()}).then(checked).then(function () {
+			return live.refresh();
+		}).catch(error).finally(function () { input.disabled = save.disabled = false; });
+	}},[_('Save profile')]);
+	input.disabled = save.disabled = !L.hasViewPermission();
+	return E('details',{'class':'tp-evidence'},[
+		heading,
+		E('p',{},[_('Use the same unique profile name on each MAC to view combined history. Clear to unlink. DHCP reservations stay separate.')]),
+		E('div',{'class':'tp-reservation'},[input,save]),
+		members, events
+	]);
+}
+function detail(c, result, owner, done, close, live) {
+	var id = c.identification;
+	live.address = box('row',addressFields(c));
+	live.facts = box('identity-facts',networkFacts(c,live));
+	live.presence = E('span',{},[onlineBadge(c)]);
+	live.warning = E('small',{role:'status'});
+	live.warning.hidden = true;
+	live.heading = box('column',[identity(c,true)]);
+	live.activity = box('column',[cards.eventRows((result.history || []).map(cards.eventInfo))]);
 	return [
-		box('row tp-between',[cards.badge(online ? _('Online') : _('Offline'),online ? 'good' : 'neutral'),
+		box('row tp-between',[live.presence,
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
-		identity(c,true), editor(c,owner,done),box('identity-facts',facts),
-		reservations.panel(c,live), id ? evidence(id) : '',
+		live.warning, live.heading, editor(c,owner,done), live.facts,
+		reservations.panel(c,live), profilePanel(c,result,live), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
-			cards.eventRows(history.map(cards.eventInfo))]) : '',
+			live.activity]) : '',
 		E('a',{'class':'tp-link',href:L.url('admin','services','tpac','logs') + '#client=' + encodeURIComponent(c.mac)},[_('View device logs'),cards.icon('arrow')])
 	];
 }
@@ -199,19 +243,39 @@ return view.extend({
 		var more = E('button',{type:'button','class':'btn cbi-button',click:function () {
 			state.filters = {}; search.value = state.q = ''; page = 0; populate(); paint();
 		}},[_('Clear filters')]);
-		// Refresh only the address. Rebuilding the drawer would discard unsaved edits.
+		// Keep editable fields and expanded sections mounted across polls.
 		function refreshAddress() {
 			if (!root.isConnected) { poll.remove(refreshAddress); return; }
 			var view = live;
-			if (!drawer.open || !view || document.hidden) return;
+			if (!drawer.open || !view || document.hidden || view.busy) return;
+			function current() { return root.isConnected && drawer.open && live === view; }
+			view.busy = true;
 			return readClient(view.item.mac).then(checked).then(function (result) {
+				if (!current()) return;
 				var next = result.client, item = view.item;
-				if (!root.isConnected || !drawer.open || view !== live || !next || next.mac !== item.mac) return;
-				if (item.ip === next.ip && item.ip_source === next.ip_source && item.online === next.online) return;
-				Object.assign(item,{ip:next.ip,ip_source:next.ip_source,online:next.online});
+				if (!next || next.mac !== item.mac) throw Error();
+				var changed = item.ip !== next.ip || item.online !== next.online;
+				var identityChanged = JSON.stringify(item.identification) !== JSON.stringify(next.identification) ||
+					item.name !== next.name;
+				['ip','ip_source','online','ap','ap_alias','ssid','radio','vlan','rssi','since','last_seen',
+				 'first_seen','name','identification'].forEach(function (key) { item[key] = next[key]; });
+				if (identityChanged) dom.content(view.heading,[identity(item,true)]);
+				dom.content(view.presence,[onlineBadge(item)]);
 				dom.content(view.address,addressFields(item));
-				if (view.syncReservation) view.syncReservation();
-			}).catch(function () { /* Keep the last reading during a temporary disconnect. */ });
+				dom.content(view.facts,networkFacts(item,view));
+				if (view.syncProfile) view.syncProfile(result);
+				var history = JSON.stringify(result.history || []);
+				if (view.history !== history) {
+					view.history = history;
+					dom.content(view.activity,[cards.eventRows((result.history || []).map(cards.eventInfo))]);
+				}
+				if ((changed || !view.warning.hidden) && view.syncReservation) view.syncReservation();
+				view.warning.hidden = true;
+			}).catch(function () {
+				if (!current()) return;
+				view.warning.textContent = _('Refresh failed. Showing the last known status. Retrying automatically.');
+				view.warning.hidden = false;
+			}).finally(function () { view.busy = false; });
 		}
 		function open(c) {
 			live = null;
@@ -221,8 +285,8 @@ return view.extend({
 			function show(result) {
 				if (ticket !== request || !drawer.open) return;
 				var item = Object.assign({},result.client || c);
-				live = {item:item};
-				dom.content(drawer,detail(item,result.history || [],owner,function () {
+				live = {item:item,refresh:refreshAddress};
+				dom.content(drawer,detail(item,result,owner,function () {
 					return owner.load().then(update).then(function () { open(item); });
 				},function () { drawer.close(); },live));
 			}

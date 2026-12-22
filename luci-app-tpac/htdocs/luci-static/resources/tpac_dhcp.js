@@ -119,6 +119,12 @@ function panel(c, live) {
 			}
 			if (!state.write) { body.append(_('DHCP write permission required.')); return; }
 			var status = E('div',{role:'status'});
+			var lease = E('small',{'class':'tp-muted'});
+			function syncLease() {
+				lease.hidden = !ip;
+				lease.textContent = !ip ? '' : c.online === false ? _('Offline. Waiting for the device to reconnect.') :
+					ip === current() ? _('Using the reserved IP.') : _('Waiting for DHCP renewal. Reconnect Wi-Fi to request the reserved IP.');
+			}
 			var edited = false;
 			function current() { return c.online !== false && address(c.ip) != null ? c.ip : ''; }
 			var input = E('input',{type:'text',inputmode:'decimal',maxlength:15,'aria-label':heading,
@@ -129,9 +135,7 @@ function panel(c, live) {
 				input.disabled = action.disabled = true;
 				status.textContent = '';
 				return applyReservation(c,host,next).then(function () {
-					return open(next === null ? _('Reservation removed. The current lease may keep the same IP.') :
-						next === c.ip ? _('Reservation applied.') :
-						_('Reservation applied. Reconnect Wi-Fi or renew DHCP on the device to use the new IP.'));
+					return open(next === null ? _('Reservation removed. The current lease may keep the same IP.') : '');
 				}).catch(function (e) {
 					status.textContent = e.message || _('Request failed');
 					input.disabled = action.disabled = false;
@@ -145,6 +149,7 @@ function panel(c, live) {
 				status.textContent = '';
 			}
 			if (live) live.syncReservation = function () {
+				syncLease();
 				if (input.disabled) return;
 				if (!ip && !edited && document.activeElement !== input) {
 					input.value = current();
@@ -153,8 +158,9 @@ function panel(c, live) {
 				if (ip && ip === current() && !edited) status.textContent = '';
 			};
 			refresh();
-			status.textContent = message || '';
-			body.append(E('div',{'class':'tp-reservation'},[input,action]),status);
+			syncLease();
+			status.textContent = ip ? '' : (message || '');
+			body.append(E('div',{'class':'tp-reservation'},[input,action]),lease,status);
 		}).catch(function () {
 			body.replaceChildren(_('Could not read OpenWrt DHCP settings.'),link);
 		});

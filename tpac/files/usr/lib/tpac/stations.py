@@ -14,6 +14,7 @@ STATS_ENTRY = 38
 STATION_TTL = 3600.0
 DISASSOC_GRACE = 180.0
 SILENT_AFTER = 120.0
+EXPLICIT_GRACE = 10.0
 
 
 def bridge_activity(interface):
@@ -42,6 +43,24 @@ def bridge_activity(interface):
 
 def _mac(raw: bytes) -> str:
     return ":".join(f"{b:02x}" for b in raw)
+
+
+def legacy_rssi(message: bytes):
+    """AP1308GI V2 element 51 reports MAC and RSSI per radio, without a WLAN ID."""
+    if (len(message) < cc.CONTROL_HEADER + 9 or cc.message_type(message) != cc.WTP_EVENT_REQUEST
+            or int.from_bytes(message[13:15], "big") != len(message) - 13):
+        return None
+    kind, length, number, count = struct.unpack_from(">HHBI", message, cc.CONTROL_HEADER)
+    if (kind != 51 or number not in (1, 2) or count > 1000 or length != 5 + 7 * count
+            or len(message) != cc.CONTROL_HEADER + 4 + length):
+        return None
+    signals = {}
+    for addr, rssi in struct.iter_unpack(">6sb", message[cc.CONTROL_HEADER + 9:]):
+        mac = _mac(addr)
+        if addr[0] & 1 or not any(addr) or mac in signals or not -127 <= rssi < 0:
+            return None
+        signals[mac] = rssi
+    return number, signals
 
 
 def parse(message: bytes) -> list[dict]:
@@ -75,17 +94,53 @@ class LegacyAssociations:
 
     def __init__(self):
         self.pending = {}
+        self.surveys = {}
+
+    def activity(self, message, readings, networks, now):
+        """A signal alone can refresh known clients but cannot establish a slot.
+
+        On warm JOIN the AP need not repeat admission. Require two independent
+        rounds, each with a fresh, complete type 45 report and a single occupied
+        WLAN covering the entire type 51 list. Never guess between guest and LAN.
+        """
+        survey = legacy_rssi(message)
+        if survey is None:
+            self.surveys.clear()
+            return []
+        number, signals = survey
+        previous = self.surveys.pop(number, None)
+        slot = None
+        counts = readings.slots(number, now - 3)
+        if (not signals or not counts or sum(counts.values()) != len(signals)
+                or not readings.complete(number, networks, now - 3)):
+            return []
+        occupied = [k for k, total in counts.items() if total]
+        if len(occupied) == 1:
+            txid = cc.transaction_id(message)
+            candidate = occupied[0]
+            if previous:
+                stamp, last_tx, last_slot, last_macs = previous
+                if (10 <= now - stamp <= 70 and txid != last_tx and candidate == last_slot
+                        and signals.keys() == last_macs):
+                    slot = candidate
+            self.surveys[number] = now, txid, candidate, set(signals)
+        return [dict(op="signal", mac=mac, radio=number, rssi=rssi, wlan=slot)
+                for mac, rssi in signals.items() if mac not in self.pending]
 
     def confirmed(self, message, events, now):
         self.pending = {mac: item for mac, item in self.pending.items() if item[0] > now}
         out = []
         for event in events:
             mac = event["mac"]
+            if event["op"] in ("assoc", "disassoc"):
+                self.surveys.clear()
             if event["op"] == "assoc":
                 self.pending[mac] = (now + 15, event)
                 continue
             if event["op"] == "disassoc":
-                self.pending.pop(mac, None)
+                pending = self.pending.get(mac)
+                if not pending or all(pending[1].get(k) == event.get(k) for k in ("radio", "wlan")):
+                    self.pending.pop(mac, None)
             elif event["op"] in ("seen", "ip") and mac in self.pending:
                 out.append(self.pending.pop(mac)[1])
             out.append(event)
@@ -120,10 +175,21 @@ class StationTable:
             mac, op = event["mac"], event["op"]
             if op == "disassoc":
                 entry = table.get(mac)
+                # A delayed leave for the previous radio must not tear down a new association.
+                if entry and any(event.get(k) and entry.get(k) and event[k] != entry[k]
+                                 for k in ("radio", "wlan")):
+                    continue
                 if entry is not None and (not entry.get("left") or entry["left"].get("silent")):
                     entry["left"] = {"at": self._wall(), "radio": event["radio"], "wlan": event["wlan"]}
                 continue
             entry = table.get(mac)
+            if entry and entry.get("left") and not entry["left"].get("silent") and op != "assoc":
+                # An IP notification or delayed statistics alone do not confirm a new association.
+                continue
+            if op == "signal":
+                if entry and entry.get("radio") == event["radio"]:
+                    entry.update(rssi=event["rssi"], heard=now, left=None)
+                continue
             if entry is None:
                 entry = table[mac] = {"mac": mac, "radio": None, "wlan": None, "rssi": None,
                                       "ip": None, "since": None, "first_seen": int(self._wall())}
@@ -176,7 +242,12 @@ class StationTable:
             for identity, table in self._by_ap.items():
                 for mac, entry in list(table.items()):
                     left = entry.get("left")
-                    if left and now - left["at"] >= grace_of(mac):
+                    if not left:
+                        continue
+                    grace = grace_of(mac)
+                    if not left.get("silent") and grace == DISASSOC_GRACE:
+                        grace = EXPLICIT_GRACE
+                    if now - left["at"] >= grace:
                         del table[mac]
                         out.append({"identity": identity, "mac": mac, "radio": left["radio"],
                                     "wlan": left["wlan"], "left_at": left["at"]})

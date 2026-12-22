@@ -5,6 +5,7 @@
 'require ui';
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
+'require tpac_radio as radios';
 
 var callForget = rpc.declare({ object: 'tpac', method: 'forget', params: ['identity'], expect: {} });
 var callAlias = rpc.declare({ object: 'tpac', method: 'ap_alias', params: ['identity', 'alias'], expect: {} });
@@ -158,6 +159,10 @@ function apCard(viewSelf, dev, actions) {
 		section(_('LAN ports'),'ethernet',[ports]);
 		choices[1].tab.append(warning);
 	}
+	var rf = radios.panel(dev);
+	section(_('Radio management'),'scan',[rf]);
+	var radioWarning = E('span',{'class':'tp-alert-dot',title:_('Check radio reports')},['!']);
+	choices[choices.length-1].tab.append(radioWarning);
 	section(_('Maintenance'),'settings',[
 		box('row tp-equipment',[cards.fact(_('Hardware'),dev.hardware || '—'),cards.fact(_('Indicator light'),tr.state(dev.led))]),
 		country,maintenance
@@ -182,6 +187,8 @@ function apCard(viewSelf, dev, actions) {
 	var card = box('card tp-device tp-ap-card',[header,box('ap-nav',[tabs,delivery]),panels]);
 	function status() {
 		warning.hidden = !/^(failed|timed_out)$/.test(dev.port_vlan_status);
+		radioWarning.hidden = !(dev.radio_transaction && dev.radio_transaction.phase === 'recovery_failed') &&
+			!(dev.radio_status || []).some(function (r) { return ['missing_ssid','mismatch','stale'].includes(r.condition); });
 		delivery.replaceChildren(box('muted',[_('Wireless delivery')]),
 			cards.badge(tr.state(dev.apply_status,'apply'),cards.tone(dev.apply_status)));
 	}
@@ -199,13 +206,14 @@ function apCard(viewSelf, dev, actions) {
 				choices[capIndex].panel.hidden = true;
 			}
 		}
-		Object.assign(dev,latest);
+		Object.assign(dev,{radio_transaction:null,radio_templates:{},radio_status:[]},latest);
 		header.refresh();
 		status();
 		choices[0].panel.replaceChildren(cards.networks(dev));
 		card.querySelector('.tp-equipment').replaceChildren(cards.fact(_('Hardware'),dev.hardware || '—'),
 			cards.fact(_('Indicator light'),tr.state(dev.led)));
 		if (ports) ports.refresh();
+		rf.refresh();
 	};
 	return card;
 }

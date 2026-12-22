@@ -10,6 +10,7 @@ from typing import Callable
 from . import capwap_control
 from . import config_file
 from . import control
+from . import radio
 from . import led
 from . import stations
 from . import upgrade
@@ -20,6 +21,7 @@ LOG = logging.getLogger("tpac.dtls")
 
 CONFIG_RETRY_SECONDS = 3.0
 CONFIG_RETRIES = 5
+VERIFY_SECONDS = 75
 
 SendBack = Callable[[bytes], None]
 
@@ -47,16 +49,21 @@ class DtlsSession:
         ac_identity=None,
         hardware: str = "",
         firmware: str = "",
+        radio_for: Callable | None = None,
         port_vlans_for: Callable[[], list[int] | None] | None = None,
     ) -> None:
         from .dtls import DtlsServer
 
+        self._radio_for = radio_for
+        self.radio = radio.Readings()
         self._port_vlans_for = port_vlans_for
         self._hardware = hardware
         self._firmware = firmware
         self._legacy_radio = False
         self._radio_reports: dict[int, tuple[int, int]] = {}
         self._wait_radios = False
+        self._verify_started = None
+        self.incomplete_join = False
         self._verify_pair = False
         self._associations = stations.LegacyAssociations()
         self.remote = remote
@@ -116,6 +123,8 @@ class DtlsSession:
             self._on_event("dtls_alert", "Control channel closed by the AP", {
                 "alert": names.get(description, description), "level": level,
             })
+            self.established = False
+            self.radio = radio.Readings()
             LOG.warning(
                 "AP %s DTLS alert: level=%d(%s) description=%d(%s)",
                 self.remote,
@@ -158,11 +167,14 @@ class DtlsSession:
                         self._local_ip, country=self._country, networks=self._networks_for(),
                         ap_mac=self._ap_mac, identity=self._ac_identity)
                     if self._legacy_radio:
-                        self._config.use_legacy_radio()
+                        settings, recover = self._radio_for(self) if self._radio_for else (None, False)
+                        self._expected = radio.expected(settings) if settings else control.LEGACY_EXPECTED
+                        self._config.use_legacy_radio(settings, force_rebuild=recover)
                     self._sync = self._config.sync
                     self._verify_pair = self._sync is not None
         if self._sync and mtype == capwap_control.CONFIG_STATUS_REQUEST and not self._config.started:
             self._sync.inventory(message)
+            self.radio.inventory = self._sync.listed
         name = capwap_control.MESSAGE_NAMES.get(mtype, f"type {mtype}")
         if mtype == capwap_control.RESET_RESPONSE and capwap_control.transaction_id(message) == self._upgrade_reset_txid:
             self._upgrade_reset_txid = None
@@ -201,21 +213,31 @@ class DtlsSession:
                         if self._sync.action == self._sync.KEEP:
                             self._config.reuse()
                             self._wait_radios = True
+                            self._verify_started = time.monotonic()
                             self._on_event("config_reused", "AP configuration matched, verifying both radios")
                         else:
                             self._start_config()
                     return
             if self._live_update:
                 self._live_update.observe(message)
+            current = self.radio.observe(message) if self._config.started else {}
             if self._verify_pair and self._config.started:
-                for kind, payload in capwap_control.vendor_payloads(message):
-                    if kind == 37 and len(payload) == 5 and payload[0] in control.LEGACY_RADIOS:
-                        self._radio_reports[payload[0]] = (payload[1], payload[2])
+                for number, sample in current.items():
+                    if number in self._expected:
+                        self._radio_reports[number] = (sample["mode"], sample["channel"])
                 if self._wait_radios:
                     self._finish_pair()
             client_events = stations.parse(message)
             if self._legacy_radio:
-                client_events = self._associations.confirmed(message, client_events, time.monotonic())
+                now = time.monotonic()
+                client_events = self._associations.confirmed(message, client_events, now)
+                if (self._firmware == radio.MODEL[2] and self.can_update_pair()
+                        and not self._wlan_rejected and not self._push_queue):
+                    if message.startswith(b"\x00\x33", capwap_control.CONTROL_HEADER):
+                        client_events.extend(self._associations.activity(
+                            message, self.radio, self._networks_for() or {}, now))
+                else:
+                    self._associations.surveys.clear()
             if client_events:
                 self._on_stations(client_events)
 
@@ -227,7 +249,7 @@ class DtlsSession:
                 return
         if wlan is not None:
             slot, code = wlan
-            if self._live_update:
+            if self._live_update or self._radio_request:
                 # Legacy Add WLAN responses use the literal (radio, WLAN)
                 # in vendor 31. Delete responses only contain the result.
                 for kind, data in capwap_control.vendor_payloads(message):
@@ -235,10 +257,19 @@ class DtlsSession:
                         if control.wlan_request_slot(self._awaiting) != f"radio{data[0]}_wlan{data[1]}":
                             return
             slot = control.wlan_request_slot(self._awaiting) or slot
+            if (code == 0 and self._legacy_radio and slot in wp.SLOT_BY_NAME
+                    and any(k == wp.ELEMENT_WLAN for k, _ in capwap_control.elements(self._awaiting))):
+                self.radio.last_add[wp.SLOT_BY_NAME[slot].radio_id] = time.monotonic()
             LOG.info(
                 "WLAN %s %s by %s (result code %d)", slot,
                 "accepted" if code == 0 else "REJECTED", self.remote, code,
             )
+            if self._radio_request:
+                # A trial owns its WLAN ACKs. Leave the last applied profile's
+                # status intact even if one of the trial requests is rejected.
+                self._awaiting = self._radio_request = None
+                self._on_event("radio_ack", "Radio WLAN result", {"transaction": message[12], "code": code})
+                return
             if code == 0:
                 self._on_wlan_confirmed(slot)
             else:
@@ -254,6 +285,12 @@ class DtlsSession:
             self._awaiting = None
             code = next((int.from_bytes(v, "big") for k, v in capwap_control.elements(message)
                          if k == 33 and len(v) == 4), None)
+            if self._radio_request and acknowledged == self._radio_request:
+                self._radio_request = None
+                self._on_event("radio_ack", "Radio command result", {"transaction": message[12], "code": code})
+                return
+            if self._legacy_radio and acknowledged[12] in (13, 14):
+                self.radio.acks[acknowledged[12] - 12] = dict(code=code, at=int(time.time()), scope="join")
             if self._port_request and acknowledged == self._port_request:
                 if code == 0:
                     self._finish_ports("port_confirmed", "AP accepted port VLANs", code)
@@ -261,8 +298,11 @@ class DtlsSession:
                     self._finish_ports("port_failed", "AP rejected port VLANs", code)
                 return
             if self._live_update and self._live_update.committing:
+                update = self._live_update
                 if code != 0:
                     self._fail_update()
+                elif not self.radio.layout_matches(update.expected, update.slots, update.wait_since):
+                    self._fail_update("Dual-band radio verification failed")
                 else:
                     self._live_update = None
                     self._on_event("config_complete", "Configuration complete")
@@ -279,7 +319,10 @@ class DtlsSession:
                 self._on_country_confirmed()
             if self._tag_pending:
                 self._tag_pending = False
-                self._on_event("radio_check", "Radio status reported", dict(self._radio_reports))
+                if not self.radio.layout_matches(self._expected, self._sync.slots):
+                    self._on_event("config_failed", "Dual-band radio verification failed")
+                else:
+                    self._on_event("radio_check", "Radio status reported", dict(self._radio_reports))
                 return
             nxt = self._config.advance(capwap_control.transaction_id(message))
             if nxt is not None:
@@ -291,6 +334,7 @@ class DtlsSession:
                 return
             if self._verify_pair:
                 self._wait_radios = True
+                self._verify_started = time.monotonic()
                 self._finish_pair()
                 return
             LOG.info("CAPWAP configuration sequence complete for %s", self.remote)
@@ -314,17 +358,36 @@ class DtlsSession:
             self._on_event("joined", "Joined; sending configuration")
             self._send_config(first)
 
+    _expected = control.LEGACY_EXPECTED
+    _radio_request: bytes | None = None
+
+    def queue_radio(self, message):
+        if not self.can_update_pair() or self._push_queue:
+            return False
+        self._radio_request = message
+        return True
+
     def _finish_pair(self) -> None:
         # Reports may arrive before or after the last ACK. An ACK alone
         # cannot distinguish the warm-rejoin fault from a working BSS.
-        if self._radio_reports.keys() != control.LEGACY_RADIOS.keys():
+        if not self._expected.keys() <= self._radio_reports.keys():
             return
+        if self._sync and self.radio.reporting_slots:
+            # The 37 and 45 messages arrive separately. Defer committing the
+            # tag until the entire layout is reported after the final ACK.
+            # A disabled radio must send an explicit empty list.
+            after = self._verify_started or 0
+            if any(self.radio.complete(n, self._sync.slots, after) is not True for n in radio.BASE):
+                return
+            if any(self.radio.read(n, after) is None for n in self._expected):
+                return
         self._verify_pair = self._wait_radios = False
+        self._verify_started = None
         LOG.info("AP %s reports (mode, channel) %s", self.remote, self._radio_reports)
         # Commit only after both WLAN responses and fresh radio reports. The
         # tag survives an AP reboot, even after an otherwise failed join.
         if (self._sync and self._sync.action == self._sync.REBUILD and not self._wlan_rejected
-                and self._radio_reports == control.LEGACY_EXPECTED):
+                and radio.matches(self._radio_reports, self._expected)):
             self._tag_pending = True
             self._send_config(self._sync.commit())
             return
@@ -337,11 +400,14 @@ class DtlsSession:
             self._send_back(self._server.application_record(part))
 
     def _send_config(self, message: bytes) -> None:
+        self._associations.surveys.clear()
         self._send_control(message)
         slot = control.wlan_request_slot(message)
         if self._live_update and slot is not None:
             self._live_update.sent(message)
-        if slot is not None:
+        if slot is not None and not self._radio_request:
+            self.radio.wlans.pop(slot, None)
+            self.radio.bsses.pop(wp.SLOT_BY_NAME[slot].radio_id, None)
             if self._verify_pair:
                 self._radio_reports.pop(wp.SLOT_BY_NAME[slot].radio_id, None)
             self._on_wlan_sent(slot)
@@ -374,7 +440,7 @@ class DtlsSession:
         # A wired request does not depend on a particular pair of SSIDs.
         return (self.established and self._config.started
                 and not self._verify_pair and not self._tag_pending and not self._live_update
-                and not self._port_request and not self._awaiting and not self._upload and not self._factory_reset
+                and not self._radio_request and not self._port_request and not self._awaiting and not self._upload and not self._factory_reset
                 and self._reset_txid is None and self._clear_txid is None)
 
     def queue_pair(self, update: control.LegacyUpdate) -> None:
@@ -390,11 +456,11 @@ class DtlsSession:
         update = self._live_update
         if update is None or update.wait_since is None or update.committing:
             return
-        if update.verified():
+        if update.verified() and self.radio.layout_matches(update.expected, update.slots, update.wait_since):
             LOG.info("Live radio verification for %s: %s", self.remote, update.reports)
             update.committing = True
             self._send_config(update.commit)
-        elif time.monotonic() - update.wait_since > 35:
+        elif time.monotonic() - update.wait_since > VERIFY_SECONDS:
             self._fail_update("Dual-band radio verification failed")
 
     def queue_push(self, messages: list[bytes]) -> None:
@@ -446,6 +512,10 @@ class DtlsSession:
             self._upload = None
 
     def _drain_push(self) -> None:
+        if self._radio_request:
+            if self._awaiting is None:
+                self._send_config(self._radio_request)
+            return
         if self._port_request:
             if self._awaiting is None:
                 self._send_config(self._port_request)
@@ -470,6 +540,15 @@ class DtlsSession:
 
     def tick(self) -> None:
         if self.established:
+            if (self._wait_radios and self._verify_started is not None
+                    and time.monotonic() - self._verify_started >= VERIFY_SECONDS):
+                # A missing BSS must not wedge the session indefinitely. Let
+                # an operator repair a single band after the last successful
+                # WLAN response, or retry the full configuration explicitly.
+                self._wait_radios = self._verify_pair = False
+                self._verify_started = None
+                self.incomplete_join = not self._wlan_rejected
+                self._on_event("config_timeout", "Radio reports incomplete after configuration")
             self._drain_push()
             if self._reset_txid is not None:
                 self._send_control(capwap_control.reset_request(self._reset_txid, reboot_device=self._legacy_radio))
@@ -486,12 +565,17 @@ class DtlsSession:
             return
         # Older firmware can take over four seconds to create a BSS.
         slow = self._legacy_radio and (
-            self._awaiting[12] in (1, 13, 14, 20, 21, 22, 23) or control.wlan_request_slot(self._awaiting) is not None
+            self._radio_request is not None or self._awaiting[12] in (1, 13, 14, 20, 21, 22, 23) or control.wlan_request_slot(self._awaiting) is not None
         )
         interval = 9.0 if slow else CONFIG_RETRY_SECONDS
         if time.monotonic() - self._awaiting_at < interval:
             return
         if self._awaiting_tries >= CONFIG_RETRIES:
+            if self._radio_request and self._awaiting == self._radio_request:
+                txid = self._awaiting[12]
+                self._radio_request = self._awaiting = None
+                self._on_event("radio_ack", "Radio command timeout", {"transaction": txid, "code": None})
+                return
             if self._port_request and self._awaiting == self._port_request:
                 self._finish_ports("port_timeout", "Port VLAN confirmation timed out")
                 return

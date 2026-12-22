@@ -84,22 +84,35 @@ function productImage(dev) {
 }
 
 function networks(dev) {
-	var groups = new Map(), slots = dev.apply_slots || {};
+	var groups = new Map(), slots = Object.assign({},dev.apply_slots || {}), reports = new Map();
+	(dev.radio_status || []).forEach(function (rf) {
+		(rf.ssids || []).forEach(function (w) {
+			// A radio disabled during JOIN has no apply slot. Keep showing
+			// its applied SSIDs after a later successful enable as well.
+			if (!slots[w.slot]) slots[w.slot] = {ssid:w.ssid};
+			reports.set(w.slot,w);
+		});
+	});
 	Object.keys(slots).sort().forEach(function (name) {
 		var slot = slots[name];
 		if (slot.op === 'delete' && slot.state === 'succeeded') return;
 		var match = /^radio([12])_wlan(\d+)$/.exec(name);
 		var radio = match ? Number(match[1]) : null, key = radio || name;
 		if (!groups.has(key)) groups.set(key, []);
-		var vlan = dev.assigned_vlans && dev.assigned_vlans[name];
+		var vlan = reports.has(name) ? reports.get(name).vlan : dev.assigned_vlans && dev.assigned_vlans[name];
 		var count = (dev.stations || []).filter(function (s) { return s.slot === name; }).length;
+		var reported = reports.has(name) ? reports.get(name).reported_clients : null;
+		var countTitle = reported != null && reported !== count ?
+			_('AP client count %s · Listed clients %s').format(reported,count) : _('Clients');
+		var missing = reports.has(name) && reports.get(name).reported === false;
 		var state = slot.state && !/^(confirmed|succeeded|unchanged)$/.test(slot.state);
 		groups.get(key).push(box('wlan', [
 			box('row tp-between tp-network-row', [
 				box('ssid', [slot.ssid || '—']),
 				box('row tp-wlan-extra', [
+					missing ? badge(_('SSID missing from AP report'),'bad') : '',
 					vlan ? vlanBadge(vlan) : '',
-					dev.connected ? E('span', {'class':'tp-joined', title:_('Clients')}, [icon('clients'), String(count)]) : ''
+					dev.connected ? E('span', {'class':'tp-joined', title:countTitle}, [icon('clients'), String(count)]) : ''
 				])
 			]),
 			state || slot.message ? box('row', [state ? badge(tr.state(slot.state,'apply'),tone(slot.state)) : '',
@@ -110,7 +123,12 @@ function networks(dev) {
 	return box('radios',Array.from(groups,function (entry) {
 		var radio = entry[0], high = radio === 2, known = high || radio === 1;
 		var band = known ? (high ? '5 GHz' : '2.4 GHz') : radio;
-		var channel = dev.radio_admin_only && known ? _('Configured channel %s').format(high ? 36 : 1) : '';
+		var rf = (dev.radio_status || []).find(function (r) { return r.radio_id === radio; });
+		if (rf) band = rf.band || _('Radio') + ' ' + radio;
+		var channel = '';
+		if (rf && rf.condition === 'disabled') channel = _('Disabled');
+		else if (rf && rf.observed && rf.observed.channel) channel = _('Current channel %s').format(rf.observed.channel);
+		else if (rf && rf.desired && rf.desired.channel) channel = _('Configured channel %s').format(rf.desired.channel);
 		return box('radio ' + (high ? 'tp-blue' : 'tp-green'), [
 			box('row tp-between tp-radio-head', [box('row tp-band-label', [icon('wifi'),band]),box('muted',[channel])])
 		].concat(entry[1]));

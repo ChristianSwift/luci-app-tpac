@@ -45,7 +45,8 @@ for asset in sorted(Path('artifacts').iterdir()):
         print('Verified', asset.name)
     links.append(dict(name=asset.name, url=base + path, link_type='package'))
 
-body = dict(name=title, tag_name=tag, description='OpenWrt 24.10 · 客户端详情侧栏每 3 秒刷新实际 IP 和地址来源，保留未提交的编辑。已安装 v0.2.1 的用户只需升级 luci-app-tpac 至 0.2.2-1。已知限制：TL-AP1308GI-PoE V2 重连期间 LAN 1 曾短暂回到默认网络，不能保证持续隔离。TPAC 控制器、LuCI 插件、独立可选的 tpac-device-identification 识别包、Vantage 仪表盘扩展和简体中文语言包。请下载 ZIP 完整包并使用 SHA256SUMS 校验。', assets=dict(links=links))
+notes = Path(__file__).with_name("release-notes.md").read_text(encoding="utf-8")
+body = dict(name=title, tag_name=tag, description=notes, assets=dict(links=links))
 try:
     upload('/releases', 'POST', json.dumps(body).encode(), 'application/json')
 except HTTPError as error:

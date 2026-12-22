@@ -25,6 +25,7 @@ jobs:
         run: |
           PATH="/usr/bin:$PATH" sh ci/build.sh
           (cd artifacts && sha256sum -c SHA256SUMS)
+          cp ci/release-notes.md artifacts/
       - uses: actions/upload-artifact@v6
         with:
           name: luci-app-tpac-openwrt-24.10
@@ -62,4 +63,4 @@ jobs:
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" ./*.ipk ./*.zip ./SHA256SUMS --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "luci-app-tpac $TAG" --notes "OpenWrt 24.10 · 客户端详情侧栏每 3 秒刷新实际 IP 和地址来源，保留未提交的编辑。已安装 v0.2.1 的用户只需升级 luci-app-tpac 至 0.2.2-1。已知限制：TL-AP1308GI-PoE V2 重连期间 LAN 1 曾短暂回到默认网络，不能保证持续隔离。TPAC 控制器、LuCI 插件、独立可选的 tpac-device-identification 识别包、Vantage 仪表盘扩展和简体中文语言包。请下载 ZIP 完整包并使用 SHA256SUMS 校验。" "${flags[@]}"
+            --verify-tag --title "luci-app-tpac $TAG" --notes-file release-notes.md "${flags[@]}"

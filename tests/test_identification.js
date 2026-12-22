@@ -6,7 +6,7 @@ const root = __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/';
 const read = file => fs.readFileSync(root + file,'utf8');
 const client = read('view/tpac/clients.js');
 const lang = fs.readFileSync(__dirname + '/../ci/language/po/zh_Hans/tpac.po','utf8');
-for (const file of ['tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
+for (const file of ['tpac_radio.js','tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
 	for (const [,label] of read(file).matchAll(/_\('([^']+)'\)/g))
 		assert.ok(lang.includes('msgid "'+label+'"\nmsgstr "'),file+' - '+label);
 }
@@ -28,10 +28,11 @@ const station = {mac:'02:00:00:00:00:01',online:true,ip:'192.0.2.2',radio:2,ssid
 		overrides:{brand:'Apple'},manual:true,conflicts:[],sources:['manual'],evidence:{}}};
 const unknown = {mac:'02:00:00:00:00:02',online:true,identification:{confidence:{},icon:'../../path'}};
 const snapshot = {identification_active:true,clients:[station,unknown,{...station,online:false,mac:'02:00:00:00:00:03'}]};
+let failed=false;
 const rpc = {declare:spec=>async(...args)=>{
 	calls.push([spec.method,...args]);
 	if(spec.method==='clients_all') return snapshot;
-	if(spec.method==='client') return {client:station,history:[]};
+	if(spec.method==='client') { if(failed) throw Error(); return {client:station,history:[]}; }
 	return {ok:true};
 }};
 const cards = {icon:n=>E('i',{name:n}),root:n=>E('div',{id:n}),box:(n,c)=>E('div',{class:n},c),
@@ -93,6 +94,20 @@ assert.equal(links.length,7);
 	const fact=nodes.find(n=>n.children[0]==='IP' && n.children[1]?.class==='row');
 	assert.equal(fact.children[1].children[0].children[0],station.ip);
 	assert.equal(name.value,'North');
+	const warning=nodes.find(n=>n.tag==='small' && n.role==='status');
+	failed=true;
+	await refreshAddress();
+	assert.equal(warning.hidden,false);
+	assert.equal(fact.children[1].children[0].children[0],station.ip);
+	failed=false;
+	Object.assign(station,{online:false,last_seen:12345,ssid:'New SSID',radio:1,vlan:77,ap_alias:'New AP'});
+	await refreshAddress();
+	assert.equal(warning.hidden,true);
+	const facts=nodes.find(n=>n.class==='identity-facts');
+	const values=JSON.stringify(facts.children);
+	for(const key of ['New SSID','New AP','2.4 GHz','77','Last seen','Last known IP']) assert.ok(values.includes(key),key);
+	assert.equal(name.value,'North');
+	station.online=true;
 	station.ip=original;
 	await buttons.find(b=>b.class && b.class.endsWith('cbi-button-save')).click();
 	assert.deepEqual(calls.find(c=>c[0]==='client_identity'),['client_identity',station.mac,{name:'North'}]);

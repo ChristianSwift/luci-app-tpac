@@ -19,6 +19,8 @@ def field(key, source=makefile):
 VERSION = field('PKG_VERSION') + '-' + field('PKG_RELEASE')
 luci = Path('luci-app-tpac/Makefile').read_text()
 LUCI_VERSION = field('PKG_VERSION', luci) + '-' + field('PKG_RELEASE', luci)
+dashboard = Path('luci-app-tpac-vantage-dashboard/Makefile').read_text()
+assert field('PKG_VERSION', dashboard) + '-' + field('PKG_RELEASE', dashboard) == VERSION
 HOOK = """#!/bin/sh
 [ "$IPKG_NO_SCRIPT" = 1 ] && exit 0
 [ -s "$IPKG_INSTROOT/lib/functions.sh" ] || exit 0
@@ -115,13 +117,15 @@ def verify(path):
                 assert not any('/usr/lib/tpac/' in key for key in data.getnames())
             elif name == 'tpac':
                 data.getmember('./usr/lib/tpac/identification.py')
+                data.getmember("./usr/lib/tpac/radio.py")
+                data.getmember("./usr/lib/tpac/radio_manager.py")
                 assert data.getmember('./etc/config/tpac').mode == 0o600
                 assert data.getmember('./usr/sbin/tpacd').mode == 0o755
                 data.getmember('./usr/lib/tpac/product.py')
             elif name == 'luci-app-tpac':
                 assert data.getmember('./usr/libexec/rpcd/vantage.tile.tpac').mode == 0o755
                 data.getmember('./www/luci-static/resources/tpac_advanced.js')
-                for asset in ('tpac_dhcp.js', 'tpac_counts.js', 'tpac_topology.js', 'tpac_topology.css', 'view/tpac/overview.js'):
+                for asset in ('tpac_radio.js', 'tpac_dhcp.js', 'tpac_counts.js', 'tpac_topology.js', 'tpac_topology.css', 'view/tpac/overview.js'):
                     data.getmember('./www/luci-static/resources/' + asset)
             elif name == 'luci-app-tpac-vantage-dashboard':
                 data.getmember('./www/luci-static/resources/preload/tpacdash.js')

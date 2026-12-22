@@ -183,7 +183,15 @@ class IsapiApp:
                 detail = snapshot.get("details", {}).get(mac)
                 if detail:
                     client["identification"] = detail
-                return 200, {"client": client, "history": snapshot.get("history", {}).get(mac, [])}
+                histories = snapshot.get("history", {})
+                result = {"client": client, "history": histories.get(mac, [])}
+                if detail and detail.get("profile"):
+                    members = sorted(key for key, row in snapshot["details"].items()
+                                     if row.get("profile") == detail["profile"])
+                    events = (event for key in members for event in histories.get(key, []))
+                    result["profile_macs"] = members
+                    result["profile_history"] = sorted(events, key=lambda e: e["timestamp"], reverse=True)[:64]
+                return 200, result
             if parts[1:] == ["identity"] and method in ("PUT", "DELETE"):
                 return self._identification_write("edit" if method == "PUT" else "reset",
                                                   {"mac": mac, "fields": data.get("fields", data)})
@@ -261,6 +269,15 @@ class IsapiApp:
             except OSError as exc:
                 raise ApiError(500, "internal", "Could not save AP alias") from exc
             return 200, {"ok": True, "alias": alias}
+        if route == f"{PREFIX}/radio" and method == "POST":
+            try:
+                result = self.controller.radio_action(str(data.get("identity", "")).lower(), data.get("options"))
+                return (202 if result.get("phase") in ("applying", "committing", "rolling_back", "cancelling",
+                                                        "recovering", "repairing") else 200), result
+            except ValueError as exc:
+                raise ApiError(400, "bad_request", str(exc)) from exc
+            except OSError as exc:
+                raise ApiError(500, "internal", "Could not store radio settings") from exc
         if route == f"{PREFIX}/port_vlans" and method == "POST":
             try:
                 return 202, self.controller.set_port_vlans(str(data.get("identity", "")).lower(), data.get("vlans"))

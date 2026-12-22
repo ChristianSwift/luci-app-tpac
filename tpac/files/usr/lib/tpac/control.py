@@ -5,6 +5,7 @@ import hashlib
 import logging
 
 from . import capwap
+from . import radio
 from . import capwap_control as cc
 from . import config_file as cf
 from . import wifi_profile as wp
@@ -130,10 +131,10 @@ def response_for(
 
 # AP1308GI V2 legacy binding. Each tuple is (channel, mode, channel width).
 # 6 = b/g/n, 9 = a/n/ac. Width 0 = HT20, 3 = VHT80.
-LEGACY_RADIOS = {1: (1, 6, 0), 2: (36, 9, 3)}
+LEGACY_RADIOS = {n: (ch, mode, radio.WIDTH[width]) for n, (ch, mode, width) in radio.BASE.items()}
 
 
-def legacy_radio_sequence(messages: list[bytes]) -> list[bytes]:
+def legacy_radio_sequence(messages: list[bytes], settings=None) -> list[bytes]:
     """Adapt the AP1308GI V2 (20180831) radio fields to its older binding."""
     result = []
     for message in messages:
@@ -143,29 +144,32 @@ def legacy_radio_sequence(messages: list[bytes]) -> list[bytes]:
         if tx in (_FILE_TXID, 0x14, 0x15, 0x16, 0x17):
             continue
         if cc.message_type(message) == cc.CONFIG_UPDATE_REQUEST and tx in (13, 14):
-            body = bytearray()
-            for kind, value in cc.elements(message):
-                if kind == 1028:
-                    channel = LEGACY_RADIOS[value[0]][0]
-                    # Old Direct Sequence Control has eleven extra bytes.
-                    value = value[:2] + bytes([channel]) + value[3:] + bytes.fromhex("000000080032001e001400")
-                elif kind == 1041:
-                    value = value[:2] + min(20, int.from_bytes(value[2:], "big")).to_bytes(2, "big")
-                elif kind == 37:
-                    subtype = int.from_bytes(value[6:8], "big")
-                    if subtype == 8:
-                        # Legacy custom radio parameters end at byte 20.
-                        _, mode, width = LEGACY_RADIOS[value[10]]
-                        value = (value[:8] + bytes.fromhex("0014") + value[10:11]
-                                 + bytes([mode, width]) + value[13:30])
-                    elif subtype == 43 and value[10] == 2:
-                        pass  # 11ac rate set, 5 GHz only
-                    elif subtype != 10:
-                        continue
-                body.extend(wp._tlv(kind, value))
-            message = cc.build(cc.CONFIG_UPDATE_REQUEST, tx, bytes(body))
+            number = tx - 12
+            cfg = (settings or {}).get(number, radio.defaults(number))
+            message = radio.request(number, cfg, tx)
         result.append(message)
     return result
+
+
+def legacy_psk(message: bytes) -> bytes:
+    # AP1308GI V2 (20180831) expects vendor subtype 9 for PSK
+    # instead of 99. Only change the vendor header, never user data.
+    offset = 16
+    for kind, value in cc.elements(message):
+        if (kind == wp.ELEMENT_VENDOR and len(value) >= 10
+                and value[:8] == wp.VENDOR_ID.to_bytes(4, "big") + wp.VENDOR_PREFIX):
+            start = offset + 8
+            message = message[:start] + bytes.fromhex("00090009") + message[start + 4:]
+            break
+        offset += 4 + len(value)
+    return message
+
+
+def radio_slots(networks, number):
+    # The applied snapshot can include additional VLANs and hidden SSIDs.
+    # Replay the primary first, without touching uncommitted profile edits.
+    return sorted((k for k in networks if wp.SLOT_BY_NAME[k].radio_id == number),
+                  key=lambda k: (k not in LEGACY_PAIR, wp.SLOT_BY_NAME[k].wlan_id))
 
 
 def matches_request(request: bytes | None, response: bytes) -> bool:
@@ -194,6 +198,7 @@ class LegacySync:
 
     def __init__(self, networks: dict[str, wp.WifiNetwork], ap_mac: bytes | None,
                  country: str | None, commands: list[bytes]) -> None:
+        self.slots = tuple(networks)
         self.wlans = {(wp.SLOT_BY_NAME[k].radio_id, networks[k].ssid.encode()) for k in networks}
         # The WTP stores and echoes an opaque 16-byte value. Include the entire
         # intended configuration (including PSKs), never log or expose the tag.
@@ -201,6 +206,8 @@ class LegacySync:
         for message in commands:
             digest.update(wp.maybe_patch_country(message, country))
         self.tag = digest.digest()[:16]
+        self.listed = None
+        self.force_rebuild = False
         self.inventory_matches = False
         self.tag_matches = False
         self.action = None
@@ -208,16 +215,17 @@ class LegacySync:
 
     def inventory(self, message: bytes) -> None:
         # Vendor 30: format, count, then (radio, 32-byte SSID) records.
+        self.listed = None
         self.inventory_matches = False
         records = [d for k, d in cc.vendor_payloads(message) if k == 30]
         if len(records) != 1:
             return
         data = records[0]
-        count = len(self.wlans)
-        if len(data) == 8 + 33 * count and data[:8] == bytes.fromhex("00000001") + count.to_bytes(4, "big"):
-            self.inventory_matches = {
-                (data[i], data[i+1:i+33].rstrip(b"\0")) for i in range(8, len(data), 33)
-            } == self.wlans
+        count = int.from_bytes(data[4:8], "big")
+        if data[:4] != bytes.fromhex("00000001") or len(data) != 8 + 33 * count:
+            return
+        self.listed = {(data[i], data[i+1:i+33].rstrip(b"\0")) for i in range(8, len(data), 33)}
+        self.inventory_matches = count == len(self.wlans) and self.listed == self.wlans
 
     def reply(self, message: bytes) -> bytes | None:
         """Return None for unrelated notifications, and decide only once per join."""
@@ -233,7 +241,8 @@ class LegacySync:
         if kind != 64 or value != bytes.fromhex("00000001"):
             return None
         if self.action is None:
-            self.action = self.KEEP if self.inventory_matches and self.tag_matches else self.REBUILD
+            self.action = (self.KEEP if not self.force_rebuild and self.inventory_matches and self.tag_matches
+                           else self.REBUILD)
             self.switch_txid = txid
         elif self.switch_txid != txid:
             return ack
@@ -268,22 +277,34 @@ class ConfigSequence:
         self.sent = 0
         self._answered: set[int] = set()
 
-    def use_legacy_radio(self) -> None:
+    def use_legacy_radio(self, settings=None, *, force_rebuild=False) -> None:
         if not self._started and not self._legacy_wlan:
             self._legacy_wlan = True
-            self._pending = legacy_radio_sequence(self._pending)
+            self._pending = legacy_radio_sequence(self._pending, settings)
             if self._networks and set(LEGACY_PAIR) <= self._networks.keys():
-                # The modern template appends extra BSSes last. On this WTP,
-                # install radio 1 before radio 2, keeping each BSS's updates with it.
+                # The V2 must get the primary 2.4 GHz BSS first. The modern
+                # template can put WLAN 3 (e.g. a tagged guest SSID) before
+                # both primary BSSes. Move complete add/enable/detail blocks.
                 items = [m for m in self._pending if m[12] != 0x2c]
-                offset = {wlan_request_slot(m): i for i, m in enumerate(items)}
-                first, second = (offset[name] for name in LEGACY_PAIR)
-                if first > second:
-                    block = items[first:first + 3]  # create, enable, details
-                    del items[first:first + 3]
-                    items[second:second] = block
-                self._pending = items
-                self.sync = LegacySync(self._networks, self._ap_mac, self._country, items)
+                blocks = {wlan_request_slot(m): items[i:i+3] for i, m in enumerate(items)
+                          if wlan_request_slot(m)}
+                order = [k for n in radio.BASE for k in radio_slots(blocks, n)]
+                ordered = iter(order)
+                enabled = set(radio.expected(settings)) if settings else set(radio.BASE)
+                i = 0
+                self._pending = []
+                while i < len(items):
+                    if wlan_request_slot(items[i]):
+                        k = next(ordered)
+                        if wp.SLOT_BY_NAME[k].radio_id in enabled:
+                            self._pending.extend(blocks[k])
+                        i += 3
+                    else:
+                        self._pending.append(items[i])
+                        i += 1
+                networks = {k: w for k, w in self._networks.items() if wp.SLOT_BY_NAME[k].radio_id in enabled}
+                self.sync = LegacySync(networks, self._ap_mac, self._country, self._pending)
+                self.sync.force_rebuild = force_rebuild
 
     def advance(self, txid: int) -> bytes | None:
         if txid in self._answered:
@@ -324,16 +345,7 @@ class ConfigSequence:
             )
             return self.next()
         if self._legacy_wlan and wlan_request_slot(message):
-            # AP1308GI V2 (20180831) expects vendor subtype 9 for PSK
-            # instead of 99. Only change the vendor header, never user data.
-            offset = 16
-            for kind, value in cc.elements(message):
-                if (kind == wp.ELEMENT_VENDOR and len(value) >= 10
-                        and value[:8] == wp.VENDOR_ID.to_bytes(4, "big") + wp.VENDOR_PREFIX):
-                    start = offset + 8
-                    message = message[:start] + bytes.fromhex("00090009") + message[start + 4:]
-                    break
-                offset += 4 + len(value)
+            message = legacy_psk(message)
         self.sent += 1
         return message
 
@@ -370,11 +382,13 @@ _FILE_TXID = 0xF0
 class LegacyUpdate:
     """A single live batch. The old AP persists the tag even across a reboot."""
 
-    def __init__(self, changes, networks, ap_mac, country, txid):
+    def __init__(self, changes, networks, ap_mac, country, txid, settings=None):
         # Compute exactly the version a later join will compare, without
         # sending the full join sequence or installing it in the active queue.
         target = ConfigSequence(country=country, networks=networks, ap_mac=ap_mac)
-        target.use_legacy_radio()
+        target.use_legacy_radio(settings)
+        self.expected = radio.expected(settings) if settings else LEGACY_EXPECTED
+        self.slots = target.sync.slots
         self.commit = target.sync.commit(txid)
         self.messages = [m for _, _, batch in changes for m in batch]
         self.radios = {wp.SLOT_BY_NAME[slot].radio_id for _, slot, _ in changes}
@@ -392,12 +406,12 @@ class LegacyUpdate:
                 self.started.add(radio)
 
     def observe(self, message: bytes) -> None:
-        for kind, data in cc.vendor_payloads(message):
-            if kind == 37 and len(data) == 5 and data[0] in self.started:
-                self.reports[data[0]] = (data[1], data[2])
+        for number, row in radio.reports(message).items():
+            if number in self.started:
+                self.reports[number] = (row["mode"], row["channel"])
 
     def verified(self) -> bool:
-        return all(self.reports.get(r) == LEGACY_EXPECTED[r] for r in self.radios)
+        return all(self.reports.get(r) == self.expected[r] for r in self.radios if r in self.expected)
 
 
 def live_changes(

@@ -52,6 +52,27 @@ class BridgeActivityTests(unittest.TestCase):
         with mock.patch.object(Path, "open", side_effect=FileNotFoundError):
             self.assertEqual(stations.bridge_activity("eth0"), {})
 
+    def test_leave_grace_and_delayed_radio_events(self):
+        from tpac import stations
+        now = 1
+        t = stations.StationTable(clock=lambda: now)
+        t._wall = lambda: now
+        event = dict(op="assoc", mac="aa", radio=1, wlan=1, rssi=-60)
+        leave = dict(event, op="disassoc")
+        t.apply("ap", [event, dict(event,radio=2), leave])
+        now += 15
+        self.assertFalse(t.departures())
+        t.apply("ap", [dict(leave,radio=2),dict(event,op="ip",ip="192.0.2.1")])
+        now += 8
+        self.assertFalse(t.departures())
+        t.apply("ap", [event])
+        now += 4
+        self.assertFalse(t.departures())
+        t.apply("ap", [leave])
+        now += 11
+        self.assertFalse(t.departures(lambda mac:60))
+        self.assertEqual(t.departures()[0]["mac"],"aa")
+
     def test_silence_vs_disassociation(self):
         from tpac import stations
         now = 0
@@ -1059,6 +1080,7 @@ class LegacySyncTests(unittest.TestCase):
         for mode, rejected, commit in [(7, False, False), (9, True, False), (9, False, True)]:
             session = object.__new__(tls.DtlsSession)
             session._sync = self.sync
+            session.radio = tls.radio.Readings()
             self.sync.reply(self.switch)
             session._wlan_rejected = rejected
             session.remote = ("192.0.2.1", 5246)

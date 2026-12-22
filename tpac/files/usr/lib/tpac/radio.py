@@ -1,0 +1,237 @@
+"""Radio binding for the reviewed AP1308GI V2. The optional catalog is display-only."""
+from __future__ import annotations
+
+import struct
+import time
+
+from . import capwap_control as cc
+from . import wifi_profile as wp
+
+MODEL = ("TL-AP1308GI-PoE", "2.0", "1.0.2 Build 20180831 Rel.15")
+BANDS = {1: "2.4 GHz", 2: "5 GHz"}
+BASE = {1: (1, 6, 20), 2: (36, 9, 80)}
+WIDTH = {20: 0, 40: 1, 80: 3}
+MAX_AGE = 100
+RESCAN_SECONDS = 60
+# Narrower than the AC's general syntax. Values outside this binding may
+# describe another AP, another regulatory domain, or a different wire format.
+CHANNELS = {1: [1, 6, 11], 2: [36, 40, 44, 48]}
+MODES = {1: [6, 5], 2: [9, 7]}
+WIDTHS = {1: [20, 40], 2: [20, 40, 80]}
+RANGES = {"power": (10, 20), "beacon": (40, 1000), "dtim": (1, 255), "rts": (1, 2347),
+          "max_clients": (1, 100), "reject": (-95, -40), "kick": (-95, -40)}
+# Only populate an editable choice after testing both application and recovery.
+VERIFIED = {
+    1: dict(enabled=[True, False], channel=[1, 6, 11], width=[20, 40], power=[17, 20],
+            beacon=[100, 110], reject=[0, -85], kick=[0, -90]),
+    2: dict(enabled=[True, False], channel=[36, 40, 44, 48], width=[20, 40, 80],
+            mode=[9, 7], power=[17, 20], beacon=[100, 110], reject=[0, -85], kick=[0, -90]),
+}
+
+
+def supported(device, country):
+    return (tuple(device.get(k) for k in ("model", "hardware", "firmware")) == MODEL
+            and country in (None, "", "CN") and device.get("max_radios") == 2)
+
+
+def defaults(number):
+    channel, mode, width = BASE[number]
+    # 256 is the existing template's 0x0100 sentinel. Never substitute an
+    # invented client limit or rewrite the current BSS during an upgrade.
+    return dict(enabled=True, channel=channel, mode=mode, width=width, power=20,
+                beacon=100, dtim=1, rts=2346, max_clients=256, wmm=True,
+                short_gi=True, reject=0, kick=0)
+
+
+def validate(number, values, *, writable=False):
+    base = defaults(number)
+    if not isinstance(values, dict) or values.keys() - base.keys():
+        raise ValueError("Invalid radio fields")
+    for key, value in values.items():
+        if type(value) is not type(base[key]):
+            raise ValueError("Invalid radio value")
+        if writable and (key not in VERIFIED[number] or value not in VERIFIED[number][key]):
+            raise ValueError("Unsupported radio setting")
+        if key in RANGES and value != base[key] and not RANGES[key][0] <= value <= RANGES[key][1]:
+            raise ValueError("Radio value out of range")
+        for field, allowed in (("channel", CHANNELS), ("mode", MODES), ("width", WIDTHS)):
+            if key == field and value not in allowed[number]:
+                raise ValueError("Unsupported radio setting")
+    return dict(base, **values)
+
+
+def combination(cfg):
+    # Templates can be sparse. An omitted width is inherited from the AP
+    # when previewing, not necessarily from the factory defaults.
+    if (cfg.get("width") == 80 and cfg.get("mode") == 7 or
+            cfg.get("width", 20) != 20 and cfg.get("mode") == 5 or
+            cfg.get("kick") and cfg.get("reject") and cfg["kick"] > cfg["reject"]):
+        raise ValueError("Incompatible radio settings")
+
+
+def template(number, patch):
+    validate(number, patch, writable=True)
+    if not patch or "enabled" in patch and len(patch) != 1:
+        raise ValueError("Invalid radio fields")
+    combination(patch)
+
+
+def expected(config):
+    return {n: (row["mode"], row["channel"]) for n, row in config.items() if row["enabled"]}
+
+
+def matches(pairs, target):
+    return all(pairs.get(n) == pair for n, pair in target.items())
+
+
+def request(number, cfg, txid):
+    """The 2018 WTP consumes a complete single-radio bundle, or admin-off only."""
+    if not cfg["enabled"]:
+        return cc.build(cc.CONFIG_UPDATE_REQUEST, txid, wp._tlv(31, bytes([number, 2])))
+    template = next(m for m in cc.CONFIG_UPDATE_SEQUENCE if m[12] == 12 + number)
+    body = bytearray()
+    for kind, raw in cc.elements(template):
+        value = bytearray(raw)
+        if kind == 1028:
+            value[2] = cfg["channel"]
+            value.extend(bytes.fromhex("000000080032001e001400"))
+        elif kind == 1030:
+            struct.pack_into(">H", value, 2, cfg["rts"])
+        elif kind == 1041:
+            struct.pack_into(">H", value, 2, cfg["power"])
+        elif kind == 1046:
+            value[3] = cfg["dtim"]
+            struct.pack_into(">H", value, 10, cfg["beacon"])
+        elif kind == 37:
+            subtype = int.from_bytes(value[6:8], "big")
+            if subtype == 8:
+                # The byte after scan type in the AC's C structure is padding.
+                # The legacy on-wire variant ends after the two signed thresholds.
+                adv = value[10:30]
+                adv[1:3] = bytes([cfg["mode"], WIDTH[cfg["width"]]])
+                struct.pack_into(">H", adv, 4, cfg["max_clients"])
+                adv[7:9] = bytes([cfg["short_gi"], cfg["wmm"]])
+                struct.pack_into(">BbBb", adv, 16, bool(cfg["reject"]), cfg["reject"],
+                                 bool(cfg["kick"]), cfg["kick"])
+                value = value[:8] + b"\x00\x14" + adv
+            elif subtype != 10 and not (subtype == 43 and number == 2 and cfg["mode"] == 9):
+                continue
+        body.extend(wp._tlv(kind, bytes(value)))
+    return cc.build(cc.CONFIG_UPDATE_REQUEST, txid, bytes(body))
+
+
+def _resources(message, subtype):
+    """Take only complete event records. A truncated second TLV can hide a duplicate."""
+    if (len(message) < cc.CONTROL_HEADER or cc.message_type(message) != cc.WTP_EVENT_REQUEST
+            or int.from_bytes(message[13:15], "big") != len(message) - 13):
+        return []
+    size = cc.CONTROL_HEADER
+    values = []
+    for kind, data in cc.elements(message):
+        size += 4 + len(data)
+        if kind != 37 or data[:4] != cc.VENDOR_ID or data[6:8] != subtype:
+            continue
+        if len(data) < 10 or int.from_bytes(data[8:10], "big") != len(data) - 10:
+            return []
+        values.append(data[10:])
+    return values if size == len(message) else []
+
+
+def reports(message):
+    """Private AP resource info (37), never WLAN inventory or JOIN candidates."""
+    result = {}
+    for body in _resources(message, b'\x00\x25'):
+        if len(body) != 5:
+            return {}
+        number, mode, channel, power = struct.unpack(">BBBH", body)
+        if number in result or not 1 <= number <= 31 or mode > 13 or not 1 <= channel <= 233:
+            return {}
+        result[number] = dict(mode=mode, channel=channel, power=power if power <= 100 else None)
+    return result
+
+
+def slot_reports(message):
+    """Private 45 (WTP wireless resource extension), not standard element 45.
+
+    A radio ID and big-endian count precede (WLAN ID, station count) tuples.
+    Never use a partial inventory as negative evidence against a live WLAN.
+    """
+    result = {}
+    for body in _resources(message, b'\x00\x2d'):
+        if len(body) < 3:
+            return {}
+        number, count = struct.unpack_from(">BH", body)
+        if not 1 <= number <= 31 or count > 16 or len(body) != 3 + count * 3 or number in result:
+            return {}
+        entries = {}
+        for wlan, clients in struct.iter_unpack(">BH", body[3:]):
+            if not 1 <= wlan <= 16 or wlan in entries:
+                return {}
+            entries[wlan] = clients
+        result[number] = entries
+    return result
+
+
+class Readings:
+    """Per-DTLS-session telemetry, with monotonic freshness and wall time for display."""
+
+    def __init__(self):
+        self.samples = {}
+        self.acks = {}
+        self.wlans = {}
+        self.inventory = None
+        self.bsses = {}
+        self.reporting_slots = False
+        self.last_add = {}
+
+    def rescan_in(self, number):
+        # A client may need another survey even though the AP has reported
+        # all 2.4 GHz slots. This hint is never used to acknowledge a trial.
+        stamp = self.last_add.get(number)
+        if stamp is None or number != 1:
+            return 0
+        return max(0, RESCAN_SECONDS - int(time.monotonic() - stamp))
+
+    def observe(self, message):
+        current = reports(message)
+        for n, entries in slot_reports(message).items():
+            self.reporting_slots = True
+            self.bsses[n] = (time.monotonic(), int(time.time()), entries)
+        for n, data in current.items():
+            self.samples[n] = (time.monotonic(), int(time.time()), data)
+        return current
+
+    def complete(self, n, networks, after=0):
+        if not self.reporting_slots:
+            return True
+        live = self.slots(n, after)
+        if live is None:
+            return None
+        expected_ids = {wp.SLOT_BY_NAME[k].wlan_id for k in networks if wp.SLOT_BY_NAME[k].radio_id == n}
+        return set(live) == expected_ids
+
+    def layout_matches(self, expected, networks, after=0):
+        """Check current PHYs and the entire active WLAN layout before saving a tag."""
+        if not self.reporting_slots:
+            # Older peers without type 45 use the original PHY checks.
+            return True
+        for n in BASE:
+            if self.complete(n, networks, after) is not True:
+                return False
+            if n in expected:
+                row = self.read(n, after)
+                if not row or (row["mode"], row["channel"]) != expected[n]:
+                    return False
+        return True
+
+    def slots(self, n, after=0):
+        row = self.bsses.get(n)
+        if row and time.monotonic() - row[0] <= MAX_AGE and row[0] >= after:
+            return row[2]
+        return None
+
+    def read(self, n, after=0):
+        sample = self.samples.get(n)
+        if sample and time.monotonic() - sample[0] <= MAX_AGE and sample[0] >= after:
+            return sample[2]
+        return None

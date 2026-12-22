@@ -183,6 +183,58 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 {"identity":"02:00:00:00:00:01","alias":"会议室"}
 ```
 
+## 单 AP 射频管理
+
+从 0.3.0 起，`GET /aps` 与 `GET /aps/{identity}` 在设备对象中增加以下可选字段。旧客户端原有的 `apply_status` 仍表示无线配置下发状态。射频试用单独查询 `radio_transaction`。查看这些数据不会触发写入。未安装识别包时也能使用。
+
+| 字段 | 语义 |
+| --- | --- |
+| `radio_status[]` | 每行按 `radio_id` 关联。仅在核心确认型号绑定时给出 `band` 和 `desired`。未知型号可能只有射频编号，频段为 `null` |
+| `desired` | 已保存的期望配置。试写时为候选值，恢复时为上次确认值 |
+| `ack` | 本控制会话的射频指令应答，含 `scope`、`code` 和 Unix 秒 `at`。范围为 `join`、`applying` 或 `rolling_back`。零表示指令被接受。未发送时为空 |
+| `observed`、`source`、`observed_at` | 私有资源回报中的模式、信道及功率。有效时来源为 `ap_resource`。超过 100 秒后值和来源为空，保留本次会话最后回报时间。断线或切换连接后清空。无法回读的字段不填默认值 |
+| `condition` | `offline`、`disabled`、`unreported`、`waiting`、`stale`、`mismatch`、`missing_ssid` 或 `null`。分别表示离线、已关闭且上报空清单、未上报、等待新回报、回报过期、参数不符、缺少槽位和未发现异常 |
+| `rescan_in` | 建议复扫前等待的秒数。2.4 GHz 新增 WLAN 获得应答后最多提示 60 秒。仅作提示，不参与确认或回退 |
+| `ssids[]` | 期望的 `slot`、`ssid`、`hidden`、`vlan`。配置前的清单为 `listed_at_join`。运行清单匹配槽位为 `reported`，终端数为 `reported_clients`，射频对象上的 `reported_wlans` 给出 WLAN 数量，`reported_clients` 给出本次清单内各 WLAN 终端数之和，`slots_at` 给出清单时间。关闭射频需收到空清单。缺报为 `null`。最近的重建应答在 `last_replay` |
+| `allowed`、`can_apply`、`can_repair` | 该 AP 支持的可写字段和值、当前能否试用、能否重建单频 SSID。仅最终回报超时、其他 WLAN 已成功下发且另一频段正常时，可单独恢复异常频段。服务端仍会检查并发、回读及组合 |
+| `radio_templates` | 以名称为键的本机模板。每项仅含 `number` 与 `patch`，不含 SSID 密码。每台 AP 最多 16 份 |
+| `radio_transaction` | 无记录时为空。进行中含 `number`、`phase`、`token`、`diff` 及可选的 `reason`、`slot`、`remaining`。剩余时间按阶段给出，单位为秒。终态只在本次控制器运行期间展示 |
+
+`reported_clients` 和 `stations[]` 的更新节奏不同。前者是 AP 在该次清单中上报的数量，后者是控制器已同步的终端明细。在刚关联、离线确认期或重连时两者可能不同。上报数为零和缺报 `null` 含义不同。控制器不会根据计数虚构终端，也不会根据 DHCP 租约判断无线关联。
+
+JOIN 的 `channels` 是候选列表。识别包的 `capabilities` 是只读档案，数据库在线更新不会扩大写入权限。无线终端扫描、关联、获取地址和连通性需在终端侧核实。槽位存在仍可能是隐藏网络，AP 发射功率回报无法代替射频仪器测量。
+
+### 预览、试用与恢复
+
+`POST /radio` 与 `ubus call tpac radio` 使用同一个对象。需要写权限。先读 `/aps` 取得目标的 `identity` 和该射频的 `allowed`，每次只改一台 AP 的一个频段。下面采用合成地址。先提交预览。
+
+```json
+{"identity":"02:00:00:00:00:01","options":{"action":"preview","number":1,"patch":{"channel":6}}}
+```
+
+预览返回 `phase=preview`、受影响的 `ssids` 和差异对象 `diff`。若目标与当前值相同则返回 `unchanged`，不发送指令。确认影响范围后，必须按原类型回传本次预览得到的完整差异和原顺序的 `ssids`。字段值、类型或受影响的网络名称发生变化时，请重新预览。
+
+```json
+{"identity":"02:00:00:00:00:01","options":{"action":"apply","number":1,"patch":{"channel":6},"diff":{"channel":[1,6]},"ssids":["Office","Guest"]}}
+```
+
+接受试用时 HTTP 返回 202。轮询设备状态。只有在 `confirming` 阶段、终端实测通过后才提交 `{"action":"confirm","token":"本次试用返回的编号"}` 作为 `options`。用 `rollback` 替换 `confirm` 可主动撤销。过期编号、重复确认、预览后原值变化均会被拒绝。HTTP 400 表示操作无效或设备忙，500 表示本地状态保存失败，收到异常后先重新查询状态。
+
+| 阶段 | 下一步 |
+| --- | --- |
+| `applying`、`verifying` | 下发目标射频并重建其所有启用的 SSID，等待最后应答之后的新回报。核对开启的频段及可用的运行清单 |
+| `confirming` | 开始 120 秒确认窗口。此时用无线终端测试。到期自动恢复 |
+| `committing`、`confirmed` | AP 确认配置标记后，再核对当前回报和槽位。通过才保存为上次可用配置，否则撤销 |
+| `cancelling`、`rolling_back`、`checking_restore`、`restoring_tag`、`rolled_back` | 等待在途请求结束，重发旧配置和原 SSID，核对回报并恢复配置标记 |
+| `recovering`、`rejoining`、`recovery_failed` | 中断后等待重连，用已保存配置重建一次。恢复失败时停止继续写入。检查有线管理路径后，使用当前编号和 `action=recover` 显式重试 |
+| `repairing`、`repaired` | 只重建当前频段的 SSID，沿用已应用的配置。完成后再从终端检查 |
+
+### 模板及单频重建
+
+- `{"action":"save","name":"办公区","number":1,"patch":{"channel":6}}` 保存一份差异模板。名称为 1–48 个可打印字符，不能重名。预览和应用时可将 `patch` 换为 `"template":"办公区"`。使用 `{"action":"delete","name":"办公区"}` 删除。
+- `{"action":"repair","number":1,"ssids":["Office","Guest"]}` 按当前射频的 `ssids` 顺序提交所有名称。仅在两频段均已启用且另一个频段回报正常时允许，可能导致目标频段短暂断线。不会带上已保存但尚未下发的无线配置编辑。
+- `enabled`、`wmm`、`short_gi` 为布尔量。其余字段用整数。信道为 `channel`，带宽 `width` 使用 MHz，模式 `mode` 使用 AP 模式编号，功率 `power` 使用 dBm。高级字段有 `max_clients`、`reject`、`kick`、`beacon`、`dtim` 和 `rts`。字段未列在 `allowed` 时只供查看。启停须独立提交，不能关闭最后一个启用的频段。
+
 ## 无线配置
 
 | 方法 | 路径 | 输入与结果 |
@@ -407,3 +459,9 @@ for ap in get("/aps")["devices"]:
     label = ap.get("alias") or ap.get("model") or ap["identity"]
     print(label, ap.get("connected"), ap.get("apply_status"))
 ```
+
+### 0.2.3 开发版的设备档案
+
+启用配套识别包后，单设备详情的 `client.identification.profile` 为档案名，空字符串表示未关联，缺少该字段表示不支持。通过原有 `PUT /clients/{mac}/identity` 单独提交 `{"fields":{"profile":"Lab-A"}}`。使用相同的档案名关联其他 MAC，提交空字符串解除当前地址的关联。名称区分大小写，最多 48 个字符，不能含控制字符或多余空白。不支持将档案名和识别覆盖项混在一次写入中。
+
+`GET /clients/{mac}` 对已关联设备附加 `profile_macs` 和 `profile_history`。只包含仍在本地历史缓存中的成员，合并历史按时间倒序最多 64 条。原始 `history`、客户端数、手动修正、DHCP 绑定按 MAC 保持独立。恢复自动识别不解除档案关联。关联文件位于识别包状态目录的 `profiles.json`，清理缓存不会删除手工关联。使用同名档案会把两台设备的历史放在一起，建议使用唯一名称。

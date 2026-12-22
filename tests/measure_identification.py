@@ -60,22 +60,28 @@ def measure(root, args):
             assert len(bridge.read()["summaries"]) == min(args.clients, history.MAX_CLIENTS)
 
     def sample():
+        if args.drawer:
+            result = app.handle("GET", PREFIX + "/clients/02:00:00:aa:00:00", b"", {})[1]
+            assert result["client"]["mac"] == "02:00:00:aa:00:00"
+            return len(json.dumps(result, ensure_ascii=False).encode())
         response = app.handle("GET", PREFIX + "/clients?scope=all", b"", {})[1]
         assert len(response["clients"]) == args.clients
         assert response["identification_active"] == (mode in ("default", "passive"))
-        json.dumps(response, ensure_ascii=False).encode()
-        json.dumps(app.handle("GET", PREFIX + "/aps", b"", {})[1]).encode()
+        size = len(json.dumps(response, ensure_ascii=False).encode())
+        if not args.list_only:
+            size += len(json.dumps(app.handle("GET", PREFIX + "/aps", b"", {})[1]).encode())
+        return size
 
     def run(duration):
         t0, cpu = time.monotonic(), time.process_time()
-        readings = []
+        readings, payload = [], 0
         while time.monotonic() - t0 < duration:
-            sample()
+            payload += sample()
             readings.append(rss())
             time.sleep(max(0, min(duration, len(readings) * args.interval) - (time.monotonic() - t0)))
         elapsed = time.monotonic() - t0
         return dict(elapsed=round(elapsed, 2), cpu_pct=round(100*(time.process_time()-cpu)/elapsed, 4),
-                    rss_median_kib=statistics.median(readings), rss_max_kib=max(readings), samples=len(readings))
+                    rss_median_kib=statistics.median(readings), rss_max_kib=max(readings), samples=len(readings), json_bytes=payload)
 
     try:
         sample()
@@ -95,6 +101,9 @@ def measure(root, args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("absent", "disabled", "default", "passive"))
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--drawer", action="store_true")
+    scope.add_argument("--list-only", action="store_true")
     parser.add_argument("--clients", type=int, default=32)
     parser.add_argument("--warmup", type=int, default=300)
     parser.add_argument("--seconds", type=int, default=600)

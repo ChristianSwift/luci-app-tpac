@@ -154,6 +154,16 @@ return baseclass.extend({
 		case 'port_confirmed': return _('AP accepted port VLANs');
 		case 'port_failed': return _('AP rejected port VLANs');
 		case 'port_timeout': return _('Port VLAN confirmation timed out');
+		case 'radio_wlan': return _('Restoring SSID on radio') + ' · ' + (d.slot || '');
+		case 'radio_repairing': return _('Rebuilding SSIDs on this radio');
+		case 'radio_repaired': return _('SSIDs rebuilt. Check them with a wireless client.');
+		case 'radio_applying': return _('Sending radio settings');
+		case 'radio_committing': return _('Saving verified settings');
+		case 'radio_confirmed': return _('Radio settings saved');
+		case 'radio_rolling_back': return _('Restoring previous settings');
+		case 'radio_restoring_tag': return _('Saving restored settings');
+		case 'radio_rolled_back': return _('Previous settings restored');
+		case 'radio_recovery_failed': return _('Radio recovery failed');
 		case 'radio_recovery': return _('Dual-band radio recovery initiated');
 		case 'upgrade_requested': return _('AP firmware upload requested');
 		case 'upgrade_started': return _('AP firmware upload started');

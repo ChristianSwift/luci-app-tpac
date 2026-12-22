@@ -238,6 +238,26 @@ class Service(unittest.TestCase):
             ap["firmware"] = "other"
             self.assertNotIn("capabilities",self.api("/aps/"+ap["identity"])["device"])
 
+    def test_profile_link_retains_per_mac_identity(self):
+        self.start()
+        other = "00:1b:21:aa:00:01"
+        for key in (MAC, other):
+            self.api("/clients/"+key+"/identity","PUT",{"profile":"Desk"})
+        self.start()
+        self.api(PATH+"/identity","DELETE")
+        result = self.api(PATH)
+        self.assertEqual(set(result["profile_macs"]), {MAC, other})
+        self.assertEqual({e["identity"] for e in result["profile_history"]}, {MAC, other})
+        self.assertEqual({e["identity"] for e in result["history"]}, {MAC})
+        self.assertFalse(result["client"]["identification"]["manual"])
+        self.assertEqual(len(self.api("/clients?scope=all")["clients"]), 8)
+        for invalid in (None, 7, "a"*49, "x\ny"):
+            with self.assertRaises((ValueError,ApiError)):
+                self.api(PATH+"/identity","PUT",{"profile":invalid})
+        self.api(PATH+"/identity","PUT",{"profile":""})
+        self.assertNotIn("profile_history",self.api(PATH))
+        self.assertEqual(self.api("/clients/"+other)["profile_macs"], [other])
+
     def test_manual_per_field_refresh_restart_clear_reset(self):
         self.start()
         def detail():
