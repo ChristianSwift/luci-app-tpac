@@ -22,7 +22,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc libc6-dev gettext python3 python3-cryptography git
       - name: Test, build OpenWrt packages and verify checksums
-        run: PATH="/usr/bin:$PATH" sh ci/build.sh
+        run: |
+          PATH="/usr/bin:$PATH" sh ci/build.sh
+          (cd artifacts && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v6
         with:
           name: luci-app-tpac-openwrt-24.10

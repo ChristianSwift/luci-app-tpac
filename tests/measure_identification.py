@@ -55,7 +55,7 @@ def measure(root, args):
             time.sleep(0.1)
         assert info["active"] == opts["enabled"] and not info["source_errors"], info
         if opts["enabled"]:
-            assert len(bridge.read()["summaries"]) == args.clients
+            assert len(bridge.read()["summaries"]) == min(args.clients, history.MAX_CLIENTS)
 
     def sample():
         response = app.handle("GET", PREFIX + "/clients?scope=all", b"", {})[1]
@@ -99,7 +99,7 @@ if __name__ == "__main__":
     parser.add_argument("--interval", type=int, default=10)
     parser.add_argument("--interface", default="br-lan")
     args = parser.parse_args()
-    if not 0 < args.clients <= 512 or min(args.seconds, args.interval) <= 0 or args.warmup < 0:
+    if not 0 < args.clients <= 1024 or min(args.seconds, args.interval) <= 0 or args.warmup < 0:
         parser.error("Invalid sample window or station count")
     with tempfile.TemporaryDirectory() as temp:
         measure(Path(temp), args)

@@ -82,7 +82,7 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 
 ### 客户端与 AP 响应
 
-`GET /clients` 保留原有字段和旧版名称表语义。指定 `?scope=online`、`offline` 或 `all` 会附带顶层 `identification_active` 和逐行 `online`。只有在线且已收养的 AP 参与在线计数，同一 MAC 只计算一次。停用扩展时 `offline` 返回空列表，`all` 回退到控制器当前快照。过期离线记录不再返回。
+`GET /clients` 保留原有字段和旧版名称表语义。指定 `?scope=online`、`offline` 或 `all` 会附带顶层 `identification_active` 和逐行 `online`。只有在线且已收养的 AP 参与在线计数，同一 MAC 只计算一次。停用扩展时 `offline` 返回空列表，`all` 回退到控制器当前快照。过期离线记录不再返回。同时在线超过 512 台时，超出识别缓存容量的行仍包含基础字段，可能缺少 `identification`，设备分布将其计入未知。
 
 MAC 使用六组十六进制字节，以冒号分隔。接受大小写，拒绝全零和组播地址。允许修正 `name`、`brand`、`model`、`type`，每项最多 96 个可显示字符。类型枚举为 `phone`、`tablet`、`computer`、`network`、`nas`、`iot`、`media`、`printer`、`other`。旧版 `/clients/names` 维护独立别名。显示名优先使用识别包的人工名称，其次是旧别名、自动名称。别名与识别结果不参与设备鉴权。
 

@@ -87,20 +87,29 @@ def verify(path):
             control = inner.extractfile('./control').read().decode()
             name = control.splitlines()[0].split()[1]
             assert 'Architecture: all' in control and 'Depends:' in control
+            version, = (line.split()[1] for line in control.splitlines() if line.startswith('Version: '))
+            # The pinned language repository has its own package release number.
+            assert name == 'luci-i18n-tpac-zh-cn' or version == VERSION
+            assert path.name == f'{name}_{version}_all.ipk'
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
             assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
+            if name != 'tpac-device-identification':
+                assert 'tpac-device-identification' not in control
+                assert not any('/tpac_identification/' in key or '/tpac-identification/' in key
+                               or key.endswith('/90-tpac-identification') for key in data.getnames())
             if name == 'tpac-device-identification':
                 assert 'Depends: tpac (>= 0.2.0-1), ca-bundle' in control
                 assert sum(i.size for i in data if i.isfile()) <= 5_000_000
                 data.getmember('./usr/lib/tpac_identification/devices.db')
-                data.getmember('./usr/lib/tpac_identification/__init__.py')
+                data.getmember('./usr/lib/tpac_identification/NOTICE')
+                for module in ('__init__', 'database', 'engine', 'history', 'sources'):
+                    data.getmember('./usr/lib/tpac_identification/' + module + '.py')
                 data.getmember('./etc/hotplug.d/dhcp/90-tpac-identification')
                 for icon in ('phone','tablet','computer','network','nas','media','iot','printer','other'):
                     data.getmember('./www/luci-static/resources/tpac-identification/' + icon + '.svg')
                 assert not any('/usr/lib/tpac/' in key for key in data.getnames())
             elif name == 'tpac':
-                assert 'tpac-device-identification' not in control
-                assert not any('/tpac_identification/' in key for key in data.getnames())
+                data.getmember('./usr/lib/tpac/identification.py')
                 assert data.getmember('./etc/config/tpac').mode == 0o600
                 assert data.getmember('./usr/sbin/tpacd').mode == 0o755
                 data.getmember('./usr/lib/tpac/product.py')
@@ -131,6 +140,8 @@ with zipfile.ZipFile(bundle, 'w') as z:
         z.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
 with zipfile.ZipFile(bundle) as z:
     assert z.testzip() is None
+    assert z.namelist() == [path.name for path in packages]
+    assert all(z.read(path.name) == path.read_bytes() for path in packages)
 with (OUT/'SHA256SUMS').open('w') as sums:
     for path in [*packages, bundle]:
         print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name, sep='  ', file=sums)
