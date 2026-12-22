@@ -1094,7 +1094,7 @@ msgid "Apply on next join: %s"
 msgstr "%s 台将在下次接入时应用"
 
 msgid "Only this profile changes. Offline APs will apply it on their next join."
-msgstr "仅更改本配置的关联，保留其他 WiFi。离线 AP 将在下次接入时应用。"
+msgstr "仅修改此配置。离线 AP 重连后生效。"
 
 msgid "All WLANs in this profile are disabled"
 msgstr "本配置下的无线网络均已禁用，关联后不会广播"
@@ -1130,7 +1130,7 @@ msgid "None detected"
 msgstr "未检测到"
 
 msgid "Applies to all APs using this profile. Clients may need to renew DHCP."
-msgstr "将下发到使用此配置的所有接入点。客户端可能需要重新获取 IP 地址。"
+msgstr "影响所有关联 AP。终端可能需要续租。"
 
 msgid "Replace all four front LAN settings? Connected devices may lose access."
 msgstr "确认覆盖正面全部 4 个网口的设置？已连接的有线设备可能断网。"
@@ -1784,7 +1784,7 @@ msgid "Identification unavailable"
 msgstr "设备识别不可用"
 
 msgid "Identification works offline. Multicast listeners are passive."
-msgstr "设备识别可离线运行，组播采集仅被动监听。"
+msgstr "本地离线识别，仅读取已有的组播信息。"
 
 msgid "Identify again"
 msgstr "重新识别"
@@ -1853,7 +1853,7 @@ msgid "Online duration"
 msgstr "在线时长"
 
 msgid "Online updates download the TPAC database from GitHub. No client data is sent."
-msgstr "在线更新从 GitHub 下载 TPAC 数据库，不上传客户端信息。"
+msgstr "从 GitHub 下载识别库，不上传客户端数据。"
 
 msgid "Operating system"
 msgstr "操作系统"
@@ -1883,7 +1883,7 @@ msgid "Radios"
 msgstr "个射频"
 
 msgid "Read-only profile. Radio defaults are not live measurements."
-msgstr "档案仅供查看。射频默认值不代表实时测量结果。"
+msgstr "此处为型号默认参数。运行值见射频管理。"
 
 msgid "Reported by AP"
 msgstr "AP 声明支持"
@@ -2063,7 +2063,7 @@ msgid "Save profile"
 msgstr "保存档案"
 
 msgid "Use the same unique profile name on each MAC to view combined history. Clear to unlink. DHCP reservations stay separate."
-msgstr "为同一设备的不同 MAC 填写相同的专属档案名，即可合并查看连接历史。清空并保存可解除关联。各地址的 DHCP 绑定保持独立。"
+msgstr "多个 MAC 填写相同档案名即可合并历史。留空解除关联，DHCP 固定地址仍分别管理。"
 
 msgid "Refresh failed. Showing the last known status. Retrying automatically."
 msgstr "刷新失败，当前显示上次获取的数据，正在自动重试。"
@@ -2108,7 +2108,7 @@ msgid "Checking fresh radio reports"
 msgstr "正在核对本次射频回报"
 
 msgid "Test Wi-Fi now. Confirm only if all expected networks work."
-msgstr "请测试 Wi-Fi，确认各个预期网络均能连接后再保留设置。"
+msgstr "确认各网络均可连接后再保留。"
 
 msgid "Saving verified settings"
 msgstr "正在保存已验证的设置"
@@ -2171,7 +2171,7 @@ msgid "AP default"
 msgstr "AP 默认值"
 
 msgid "AP reports show mode, channel and power. An acknowledgement does not prove an SSID is visible."
-msgstr "AP 上报模式、信道和发射功率。收到配置应答后，仍需用客户端确认能否搜到并连接各个 SSID。"
+msgstr "AP 回报模式、信道和功率。请用终端核实 SSID 是否可见。"
 
 msgid "Could not refresh radio status"
 msgstr "无法刷新射频状态"
@@ -2255,10 +2255,10 @@ msgid "Absent from the pre-configuration inventory"
 msgstr "下发前的 AP 清单中未找到"
 
 msgid "Only verified settings can be changed. Templates contain the changed fields only."
-msgstr "仅开放已验证的设置。模板只保存本次更改的参数。"
+msgstr "仅支持已验证的设置，模板只保存改动项。"
 
 msgid "Read-only. Radio controls require a supported AP, firmware and active dual-band configuration."
-msgstr "只读。射频控制需要匹配的 AP 型号、固件和双频无线配置。"
+msgstr "需匹配的 AP 型号、固件和双频无线配置才能修改。"
 
 msgid "No radio data. Check the AP connection and controller version."
 msgstr "暂无射频数据，请检查 AP 连接与控制器版本。"
@@ -2372,4 +2372,64 @@ msgid "Reject applies to new connections. Disconnect applies to connected client
 msgstr "弱信号拒绝会阻止新终端接入，弱信号剔除会断开已连接的终端。请在覆盖边缘实测后再保留设置。"
 
 msgid "AP client count %s · Listed clients %s"
-msgstr "AP 上报 %s 台 · 终端列表 %s 台"
+msgstr "AP 上报 %s 台 · 列表 %s 台"
+
+msgid "Wireless configuration confirmed"
+msgstr "无线配置已确认"
+
+msgid "Private Wi-Fi addresses can rotate and disrupt DHCP reservations or tracking. On a trusted network, choose a fixed private address or turn the feature off and reconnect."
+msgstr "“私有无线局域网地址”轮换会影响固定 IP 和设备追踪。在可信网络中，可改为“固定”或关闭该选项后重连。"
+
+msgid "LAN ports may briefly return to the default network while the AP reconnects."
+msgstr "AP 重连时，网口可能短暂回到默认网络。"
+
+msgid "Read-only"
+msgstr "只读"
+
+msgid "Radio controls"
+msgstr "射频控制"
+
+msgid "You have read-only access."
+msgstr "当前账号仅可查看。"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "AP report"
+msgstr "AP 回报"
+
+msgid "Rebuild SSIDs"
+msgstr "重建 SSID"
+
+msgid "About AP reports"
+msgstr "回报说明"
+
+msgid "Try settings"
+msgstr "开始试用"
+
+msgid "Wi-Fi may disconnect. Once prompted, confirm within 120 seconds or settings revert."
+msgstr "Wi-Fi 可能短暂断开。出现确认提示后，120 秒内未确认将自动恢复。"
+
+msgid "Clients on this band will disconnect briefly."
+msgstr "本频段的客户端会短暂断开。"
+
+msgid "Block new connections below this signal level."
+msgstr "信号低于门槛时，拒绝新终端接入。"
+
+msgid "Disconnect clients below this level. Test at the edge of coverage."
+msgstr "信号低于门槛时，断开已连接的终端。建议在覆盖边缘测试。"
+
+msgid "Time between beacons. One TU is 1.024 ms."
+msgstr "信标发送间隔。1 TU 等于 1.024 毫秒。"
+
+msgid "Replace unsaved changes with this template?"
+msgstr "用模板替换尚未保存的更改？"
+
+msgid "Current %s"
+msgstr "当前 %s"
+
+msgid "Was %s"
+msgstr "原值 %s"
+
+msgid "If missing, scan again in %s s."
+msgstr "若搜不到，请在 %s 秒后复扫。"

@@ -6,7 +6,7 @@ const root = __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/';
 const read = file => fs.readFileSync(root + file,'utf8');
 const client = read('view/tpac/clients.js');
 const lang = fs.readFileSync(__dirname + '/../ci/language/po/zh_Hans/tpac.po','utf8');
-for (const file of ['tpac_radio.js','tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
+for (const file of ['tpac_ui.js','tpac_radio.js','tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
 	for (const [,label] of read(file).matchAll(/_\('([^']+)'\)/g))
 		assert.ok(lang.includes('msgid "'+label+'"\nmsgstr "'),file+' - '+label);
 }
@@ -14,7 +14,7 @@ const calls = [], buttons = [], nodes = [];
 const pageDocument = {activeElement:null, hidden:false};
 function E(tag,attrs={},children=[]) {
 	const node = {tag, ...attrs,children,style:{},dataset:{},classList:{add(){}},
-		append(...values){ this.children.push(...values); },
+		appendChild(c){ this.children.push(c); }, append(...values){ this.children.push(...values); },
 		replaceChildren(...values){ this.children = values; },
 		querySelector(s){ return nodes.find(n=>n.class===s.slice(1)); }, getAttribute(k){ return this[k]; }, focus(){ pageDocument.activeElement=this; },
 		setAttribute(k,v){ this[k]=v; }, contains(){ return false; }, showModal(){ this.open=true; }, close(){ this.open=false; }};
@@ -37,6 +37,8 @@ const rpc = {declare:spec=>async(...args)=>{
 }};
 const cards = {icon:n=>E('i',{name:n}),root:n=>E('div',{id:n}),box:(n,c)=>E('div',{class:n},c),
 	badge:v=>E('span',{},[v]),fact:(a,b)=>E('div',{},[a,b]),eventRows:()=>E('div'),eventInfo:e=>e};
+cards.hint = new Function('baseclass','rpc','document','E','_',read('tpac_ui.js'))(
+    {extend:x=>x},{declare:()=>null},{createElementNS:(_,tag)=>E(tag)},E,x=>x).hint;
 const dom = {content:(el,c)=>{el.children=c;}};
 let mount, refreshAddress, tick, unmount=false, hashchange;
 const location = {hash:'#brand=Apple'};
@@ -116,12 +118,14 @@ assert.equal(links.length,7);
 	nodes.find(n=>n.tag==='dialog').close();
 	const returnedTo=rows()[0];
 	const help = buttons.find(b=>b.class==='tp-mac-help');
-	let stopped=false, notice;
-	help.click({stopPropagation(){stopped=true;},currentTarget:{closest:()=>({append:d=>{notice=d;}})}});
-	assert.ok(stopped && notice.open);
-	assert.ok(JSON.stringify(notice).includes('DHCP reservation'));
-	notice.children.at(-1).click();
-	assert.ok(!notice.open);
+	let stopped=false;
+	help.click({preventDefault(){},stopPropagation(){stopped=true;}});
+	assert.ok(stopped);
+	const notice=nodes.find(n=>n.id===help['aria-describedby']);
+	assert.equal(notice.role,'tooltip');
+	assert.match(notice.textContent,/DHCP reservation/);
+	assert.equal(help['aria-label'],'Why can the MAC address change?');
+	assert.ok(!nodes.some(n=>n.class==='tp-mac-dialog'));
 	returnedTo.closest=()=>returnedTo;
 	returnedTo.matches=()=>false;
 	returnedTo.focus();

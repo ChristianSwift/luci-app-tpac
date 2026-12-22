@@ -6,6 +6,7 @@
 
 var command = rpc.declare({object:'tpac',method:'radio',params:['identity','options'],expect:{}});
 var query = rpc.declare({object:'tpac',method:'aps',expect:{}});
+var bandId = 0;
 var labels = {
 	enabled:_('Radio state'),channel:_('Channel'),width:_('Channel width'),mode:_('Wireless mode'),
 	power:_('Transmit power'),max_clients:_('Radio client limit'),reject:_('Reject below'),kick:_('Disconnect below'),
@@ -39,9 +40,10 @@ function format(key,value) {
 
 function panel(dev) {
 	var box = cards.box, id = dev.identity || dev.base_mac, edit = L.hasViewPermission() === true;
-	var pane = box('column tp-radio'), note = E('div',{role:'status'}), banner = box('column'), grid = box('rf-grid');
-	var busy = false, bands = new Map(), stamp = '', timer;
+	var pane = box('column tp-rf-pane'), note = E('div',{role:'status'}), banner = box('rf-banner'), grid = box('rf-grid');
+	var busy = false, bands = new Map(), stamp = '', timer, firstPoll = true;
 	var sub = box('muted');
+	banner.setAttribute('role','status');
 	pane.append(sub,banner,note,grid);
 	function status(text,error) {
 		note.className = error ? 'tp-problem' : 'tp-muted';
@@ -52,7 +54,7 @@ function panel(dev) {
 	function button(label,handler,primary) {
 		return E('button',{type:'button','class':'btn cbi-button'+(primary?' cbi-button-action':''),
 			click:function () {
-				if (!edit || busy) return;
+				if (!edit || busy || this.disabled) return;
 				busy = true; this.disabled = true;
 				var btn = this;
 				status('');
@@ -79,14 +81,18 @@ function panel(dev) {
 		var key = [t.phase,t.token,t.number,t.reason,t.slot,dev.connected].join('/');
 		if (key !== stamp) {
 			stamp = key;
-			var title = _('Radio') + ' ' + t.number + ' · ' + (phases[t.phase] || t.phase);
-			if (reasons[t.reason]) title += ' · ' + reasons[t.reason];
+			var rf = (dev.radio_status || []).find(function (r) { return r.radio_id === t.number; });
+			var title = (rf && rf.band || _('Radio') + ' ' + t.number) + ' · ' + (phases[t.phase] || t.phase);
+			if (t.reason !== 'operator' && reasons[t.reason]) title += ' · ' + reasons[t.reason];
 			if (t.slot) {
-				var rf = (dev.radio_status || []).find(function (r) { return r.radio_id === t.number; });
 				var wlan = ((rf && rf.ssids) || []).find(function (w) { return w.slot === t.slot; });
 				title += ' · ' + (wlan ? wlan.ssid : t.slot);
 			}
-			var row = box('row',[E('strong',{},[document.createTextNode(title)]),box('muted tp-rf-timer')]);
+			var done = ['confirmed','rolled_back','repaired'].includes(t.phase);
+			var bad = t.phase === 'recovery_failed' || ['rejected','timeout','mismatch','interrupted','storage'].includes(t.reason);
+			banner.className = 'tp-rf-banner '+(bad ? 'tp-bad' : done ? 'tp-good' : 'tp-warn');
+			var row = box('row',[cards.icon(bad ? 'alert' : done ? 'check' : 'pulse'),
+				E('strong',{},[document.createTextNode(title)]),box('rf-timer')]);
 			function act(name,label,primary) {
 				row.append(button(label,function () {
 					if (name === 'recover' && !confirm(_('Reconnect the AP and restore the last verified settings?'))) return;
@@ -96,8 +102,13 @@ function panel(dev) {
 			if (edit && dev.connected && t.phase === 'confirming') act('confirm',_('Keep settings'),true);
 			if (edit && ['applying','verifying','confirming'].includes(t.phase)) act('rollback',_('Restore previous settings'));
 			if (edit && t.phase === 'recovery_failed' && dev.connected) act('recover',_('Retry recovery'));
+			// The controller remembers the last result. Do not announce a
+			// previous success as a new notification on every page load.
+			banner.hidden = firstPoll && done && !bad;
+			if (done) row.append(E('button',{type:'button','class':'tp-rf-dismiss','aria-label':_('Close'),
+				click:function () { banner.hidden = true; }},[cards.icon('close')]));
 			banner.replaceChildren(row);
-			if (t.diff && Object.keys(t.diff).length) banner.append(box('muted',[summary(t.diff)]));
+			if (!done && t.diff && Object.keys(t.diff).length) banner.append(box('muted',[summary(t.diff)]));
 		}
 		if (!t.updateAt) t.updateAt = Date.now();
 		var deadline = t.updateAt + (t.remaining || 0) * 1000;
@@ -117,98 +128,297 @@ function panel(dev) {
 		}).join(' · ');
 	}
 	function band(n) {
-		var title = box('row tp-between'), report = box('muted'), ssids = box('stack'), rescan = box('muted');
-		var basic = box('stack'), extra = box('stack');
-		var advanced = E('details',{},[E('summary',{},[_('Advanced radio settings')]),extra]);
-		var signalHelp = box('muted',[_('Reject applies to new connections. Disconnect applies to connected clients. Test at the edge of coverage before keeping these settings.')]);
-		var controls = box('row'), templates = box('row'), hint = box('muted');
-		var rebuild = button(_('Rebuild SSIDs on this radio'),function () {
-			var names = row.ssids.map(function (w) { return w.ssid; });
-			if (!dev.connected || !row.can_repair || !confirm([row.band, names.join(', '),
-				_('Rebuild all listed SSIDs using the applied settings? Clients on this band will disconnect briefly.')
-			].join('\n\n'))) return;
-			return rpcCall({action:'repair',number:n,ssids:names}).then(update);
+		var fields = {}, dirty = {}, original = {}, row, canChange, templateKey, choices;
+		var current = '', review = null, lastFocus, names, ssidKey, clientText;
+		var title = E('strong'), count = box('rf-clients'), state = box('rf-condition');
+		var readonly = box('rf-readonly',[_('Read-only'),cards.hint(_('Radio controls'),
+			edit ? _('Read-only. Radio controls require a supported AP, firmware and active dual-band configuration.') :
+				_('You have read-only access.'))]);
+		var power = E('button', {type:'button',role:'switch','class':'tp-power',click:function () {
+			if (!power.disabled) { set('enabled',!selected('enabled')); refresh(); }
+		}}, [E('span',{'class':'tp-track','aria-hidden':'true'})]);
+		var heading = box('rf-heading',[box('rf-band',[cards.icon('wifi'),title]),count,readonly,power]);
+		var ssids = box('rf-networks'), rescan = box('rf-rescan'), alert = E('div',{'class':'tp-rf-alert',role:'status'});
+		var basic = box('rf-fields'), advanced = box('rf-fields'), report = box('rf-report');
+		var extra = box('rf-extra',[advanced]);
+		var controls = box('rf-actions'), templates = box('rf-templates'), promptArea = box('rf-review');
+		promptArea.hidden = true;
+		var form = box('rf-form'), statusDetails = box('rf-diagnostics'), toolbar = box('rf-toolbar');
+		var uid = 'tp-rf-' + (++bandId) + '-';
+		function tool(label,icon,fn) {
+			return E('button',{type:'button','class':'tp-rf-tool',click:fn},[cards.icon(icon),label]);
+		}
+		function toggle(label,key,icon,part) {
+			var btn = tool(label,icon,function () {
+				current = current === key ? '' : key;
+				refresh();
+			});
+			part.id = uid + key;
+			btn.setAttribute('aria-controls',part.id);
+			return btn;
+		}
+		var more = toggle(_('Advanced settings'),'advanced','down',extra);
+		var detail = toggle(_('AP report'),'report','pulse',statusDetails);
+		var repair = tool(_('Rebuild SSIDs'),'refresh',function () {
+			if (busy || repair.disabled || repair.hidden) return;
+			showReview('repair',repair,{ssids:names});
 		});
-		var repair = E('details',{},[E('summary',{},[_('Missing a wireless network?')]),
-			box('muted',[_('Check that the SSID is visible and the client supports this channel. Rebuild only if it is still missing.')]),
-			box('row',[rebuild])]);
-		var card = box('column tp-rf-card',[
-			box('column',[title,report,ssids,rescan]),
-			box('column',[basic,advanced,templates,hint,controls,repair])
+		repair.setAttribute('aria-label',_('Rebuild SSIDs on this radio'));
+		var tools = box('rf-tools',[detail,repair]);
+		toolbar.append(more,tools);
+		var meta = box('rf-report-meta'), inventory = box('rf-inventory');
+		var lastReport = E('span'), reportHint = cards.hint(_('About AP reports'),'');
+		var source = box('rf-source',[lastReport,reportHint]);
+		var absentLabel = E('summary'), absentRows = box('rf-absent-rows');
+		var absent = E('details',{'class':'tp-rf-absent'},[absentLabel,absentRows]);
+		var reportKey;
+		statusDetails.append(box('rf-readback',[source,meta]),report,inventory,absent);
+		form.append(basic,toolbar,extra,statusDetails,templates,controls);
+		var card = box('rf-card',[
+			box('rf-main',[heading,state,ssids,rescan]),
+			box('rf-content',[form,promptArea,alert])
 		]);
-		var fields = {}, dirty = {}, original = {}, row, templateKey, choices, canChange, previousCondition;
+		card.setAttribute('role','group');
+		function selected(k) { return k in dirty ? dirty[k] : row.desired && row.desired[k]; }
+		function set(k,v) {
+			if (v === row.desired[k]) { delete dirty[k]; delete original[k]; }
+			else { if (!(k in dirty)) original[k] = row.desired[k]; dirty[k] = v; }
+		}
 		function patch() {
 			var result = {};
 			Object.keys(dirty).forEach(function (k) {
-				if (row.desired[k] !== original[k]) throw new Error(_('Radio settings changed, preview again'));
+				if (!row.desired || row.desired[k] !== original[k]) throw new Error(_('Radio settings changed, preview again'));
 				result[k] = dirty[k];
 			});
 			return result;
 		}
-		function reset() { dirty = {}; original = {}; refresh(); }
+		function discard() { dirty = {}; original = {}; }
+		function reset() { discard(); refresh(); }
+		function closeReview(focus) {
+			review = null;
+			promptArea.replaceChildren();
+			promptArea.hidden = true;
+			form.hidden = false;
+			if (focus && lastFocus && lastFocus.focus) lastFocus.focus();
+		}
+		function showReview(action,origin,data) {
+			lastFocus = origin;
+			var send, body = box('rf-diff'), label, field, affected;
+			var cancel = tool(_('Cancel'),'left',function () {
+				if (busy) return;
+				closeReview(true); refresh();
+			});
+			if (action === 'save') {
+				field = E('input',{type:'text',autocomplete:'off',placeholder:_('Name for this radio template'),
+					'aria-label':_('Name for this radio template'),keydown:function (e) {
+						if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send.click(); }
+					}});
+				label = _('Save as template');
+				body.append(field);
+			} else if (action === 'apply') {
+				label = _('Try settings');
+				Object.keys(data.diff).forEach(function (k) {
+					body.append(box('rf-change',[E('span',{},[labels[k]]),
+						box('rf-values',[format(k,data.diff[k][0]),cards.icon('arrow'),E('strong',{},[format(k,data.diff[k][1])])])]));
+				});
+			} else label = _('Rebuild SSIDs on this radio');
+			if (action !== 'save') {
+				affected = box('rf-affected');
+				body.append(box('rf-change',[_('Affected SSIDs'),affected]));
+				body.append(box('rf-caution',[cards.icon('alert'),E('span',{},[action === 'apply' ?
+					_('Wi-Fi may disconnect. Once prompted, confirm within 120 seconds or settings revert.') :
+					_('Clients on this band will disconnect briefly.')])]));
+			}
+			send = button(label,function () {
+				if (!review || review.send !== send) return;
+				var opts = {action:action,number:n};
+				if (action === 'save') {
+					opts.name = field.value.trim();
+					if (!opts.name) { field.focus(); return; }
+					opts.patch = patch();
+				} else {
+					if (!dev.connected || JSON.stringify(names) !== JSON.stringify(data.ssids))
+						throw new Error(_('Radio settings changed, preview again'));
+					opts.ssids = data.ssids;
+					if (action === 'apply') {
+						opts.diff = data.diff;
+						opts.patch = patch();
+					}
+				}
+				return rpcCall(opts).then(function () {
+					if (action === 'apply') discard();
+					closeReview(false);
+					return update();
+				});
+			},true);
+			review = {action:action,send:send,data:data,affected:affected};
+			promptArea.replaceChildren(body,box('rf-actions',[cancel,send]));
+			form.hidden = true;
+			promptArea.hidden = false;
+			ssidKey = null;
+			refresh();
+			if (!review) return;
+			if (field) field.focus();
+			else if (cancel.focus) cancel.focus();
+		}
+		promptArea.onkeydown = function (e) {
+			if (e.key === 'Escape' && !busy) { e.preventDefault(); closeReview(true); refresh(); }
+		};
 		function preview() {
 			var values = patch();
 			if (!Object.keys(values).length) return;
 			return rpcCall({action:'preview',number:n,patch:values}).then(function (v) {
 				if (v.phase === 'unchanged') { reset(); return; }
-				var description = [row.band,summary(v.diff),_('Affected SSIDs')+' · '+v.ssids.join(', '),
-					_('Wi-Fi may disconnect. Test the new settings and confirm within 120 seconds or the previous settings will be restored.')];
-				if (!confirm(description.join('\n\n'))) return;
-				return rpcCall({action:'apply',number:n,patch:values,diff:v.diff,ssids:v.ssids}).then(function () {
-					dirty = {}; original = {}; return update();
-				});
+				if (JSON.stringify(values) !== JSON.stringify(patch()) || JSON.stringify(names) !== JSON.stringify(v.ssids))
+					throw new Error(_('Radio settings changed, preview again'));
+				showReview('apply',apply,v);
 			});
 		}
 		var apply = button(_('Preview changes'),preview,true);
-		var clear = button(_('Discard changes'),reset);
-		var save = button(_('Save as template'),function () {
-			var name = prompt(_('Name for this radio template'));
-			if (!name || !name.trim()) return;
-			return rpcCall({action:'save',number:n,name:name.trim(),patch:patch()}).then(update);
+		var clear = tool(_('Discard changes'),'close',function () { if (!busy) reset(); });
+		var save = tool(_('Save as template'),'bookmark',function () {
+			if (!busy && !save.disabled) showReview('save',save,{});
 		});
-		controls.append(apply,clear,save);
-		var head = box('rf-line tp-muted',[_('Parameter'),_('Desired'),_('AP readback')].map(function (label) { return E('span',{},[label]); }));
-		basic.append(head);
-		Object.keys(labels).forEach(function (k,i) {
-			var cell = box('stack'), actual = box('rf-actual');
-			var line = box('rf-line',[E('span',{},[labels[k]]),cell,actual]);
-			fields[k] = {cell:cell,actual:actual,line:line};
-			(i < 5 ? basic : extra).append(line);
-			if (k === 'kick') extra.append(signalHelp);
+		controls.append(clear,save,apply);
+		var help = {
+			reject:_('Block new connections below this signal level.'),
+			kick:_('Disconnect clients below this level. Test at the edge of coverage.'),
+			beacon:_('Time between beacons. One TU is 1.024 ms.')
+		};
+		var columns = box('rf-line tp-rf-columns',[_('Parameter'),_('Desired'),_('AP readback')].map(function (c) {
+			return E('span',{},[c]);
+		}));
+		Object.keys(labels).forEach(function (k) {
+			var cell = box('rf-control'), actual = E('span'), desired = E('span'), delta = E('span',{'class':'tp-rf-delta'});
+			var label = E('label',{'for':uid+k},[labels[k]]);
+			var line = box('rf-field',[box('rf-caption',[label,help[k] ? cards.hint(labels[k],help[k]) : '',delta]),cell]);
+			var readback = box('rf-line',[E('span',{},[labels[k]]),desired,actual]);
+			fields[k] = {cell:cell,actual:actual,desired:desired,line:line,delta:delta,label:label,readback:readback};
+			if (k === 'enabled') return;
+			if (['channel','width','mode','power'].includes(k)) basic.append(line);
+			else if (help[k]) advanced.append(line);
 		});
-		function set(k,v) {
-			if (v === row.desired[k]) { delete dirty[k]; delete original[k]; }
-			else { if (!(k in dirty)) original[k] = row.desired[k]; dirty[k] = v; }
+		function arrangeReport(r) {
+			var live = [], unavailable = [];
+			Object.keys(fields).forEach(function (k) {
+				if (fields[k].readback.hidden) return;
+				(r.observed && r.observed[k] != null ? live : unavailable).push(k);
+			});
+			var key = JSON.stringify([live,unavailable]);
+			if (key === reportKey) return;
+			reportKey = key;
+			report.replaceChildren(columns);
+			absentRows.replaceChildren();
+			live.forEach(function (k) { report.append(fields[k].readback); });
+			unavailable.forEach(function (k) { absentRows.append(fields[k].readback); });
+			absentLabel.textContent = _('Not reported')+' ('+unavailable.length+')';
+			absent.hidden = !unavailable.length;
+			report.hidden = !live.length;
 		}
 		function loadTemplates() {
 			var items = dev.radio_templates || {};
-			var names = Object.keys(items).filter(function (k) { return items[k].number === n; });
+			var keys = Object.keys(items).filter(function (k) { return items[k].number === n; });
 			var signature = JSON.stringify(items);
 			if (templateKey !== signature) {
 				templateKey = signature;
-				choices = E('select',{'aria-label':_('Radio template')},names.map(function (k) {
+				var previous = choices && choices.value;
+				choices = E('select',{'aria-label':_('Radio template')},keys.map(function (k) {
 					return E('option',{value:k},[document.createTextNode(k)]);
 				}));
+				if (keys.includes(previous)) choices.value = previous;
 				templates.replaceChildren(choices,button(_('Load template'),function () {
 					var obj = items[choices.value];
 					if (!obj || !canChange) return;
-					dirty = {}; original = {};
+					if (Object.keys(dirty).length && !confirm(_('Replace unsaved changes with this template?'))) return;
+					discard();
 					Object.keys(obj.patch).forEach(function (k) { set(k,obj.patch[k]); });
+					if (Object.keys(obj.patch).some(function (k) { return help[k]; })) current = 'advanced';
 				}),button(_('Delete template'),function () {
 					if (!confirm(_('Delete template %s?').format(choices.value))) return;
 					return rpcCall({action:'delete',name:choices.value}).then(update);
 				}));
 			}
-			templates.hidden = !names.length || !canChange;
+			templates.hidden = !keys.length || !canChange;
+		}
+		function syncNetworks(r) {
+			var sig = JSON.stringify([r.ssids,r.condition]);
+			if (ssidKey === sig) return;
+			ssidKey = sig;
+			ssids.replaceChildren();
+			inventory.replaceChildren();
+			var affected = review && review.affected;
+			if (affected) affected.replaceChildren();
+			(r.ssids || []).forEach(function (w) {
+				var display = [w.ssid,w.hidden ? _('Hidden') : '',w.vlan ? 'VLAN '+w.vlan : ''].filter(Boolean).join(' · ');
+				var missing = w.reported === false;
+				function item() {
+					var name = E('span',{'class':'tp-rf-ssid'+(missing?' tp-problem':'')},[document.createTextNode(display)]);
+					if (missing) name.append(cards.icon('alert'));
+					if (w.reported_clients != null) name.title = _('Clients')+' '+w.reported_clients;
+					return name;
+				}
+				ssids.append(item());
+				if (affected) affected.append(item());
+				var parts = [w.reported == null ? _('Not reported') : missing ? conditions.missing_ssid : _('WLAN reported by AP')];
+				if (w.reported_clients != null) parts.push(_('Clients')+' '+w.reported_clients);
+				if (w.last_replay) parts.push(w.last_replay.code === 0 ? _('SSID replay acknowledged') :
+					w.last_replay.code == null ? _('Timed out') : _('AP result code %s').format(w.last_replay.code));
+				else if (w.listed_at_join === false && w.reported == null && !['disabled','waiting'].includes(r.condition))
+					parts.push(_('Absent from the pre-configuration inventory'));
+				inventory.append(box('rf-change',[document.createTextNode(display),
+					E('span',{'class':missing?'tp-problem':'tp-muted'},[parts.join(' · ')])]));
+			});
+		}
+		function syncField(k,r,opts,name) {
+			var field = fields[k], desired = (r.desired || {})[k], value = selected(k), actual = (r.observed || {})[k];
+			var changed = k in dirty, differs = actual != null && actual !== value;
+			field.actual.textContent = format(k,actual);
+			field.desired.textContent = desired == null ? '—' : format(k,desired);
+			field.actual.className = actual == null ? 'tp-muted' : '';
+			field.readback.hidden = desired == null && actual == null && !['mode','channel','power'].includes(k);
+			field.readback.classList.toggle('tp-rf-changed',actual != null && desired != null && desired !== actual);
+			if (k === 'enabled') return;
+			var sig = JSON.stringify([edit,opts,desired,name]);
+			if (field.signature !== sig) {
+				field.signature = sig;
+				field.select = null;
+				if (edit && opts.length > 1 && desired != null) {
+					var values = opts.slice();
+					if (!values.includes(desired)) values.unshift(desired);
+					var input = E('select',{id:uid+k,'aria-label':name+' '+labels[k],change:function () {
+						if (!input.disabled && !busy) set(k,values[input.selectedIndex]);
+						refresh();
+					}},values.map(function (v,i) { return E('option',{value:i},[format(k,v)]); }));
+					field.select = input; field.values = values;
+					field.cell.replaceChildren(input);
+				}
+			}
+			if (field.select) {
+				field.select.disabled = !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
+				var idx = field.values.indexOf(value);
+				if (field.select.selectedIndex !== idx) field.select.selectedIndex = idx;
+			} else field.cell.textContent = format(k,desired == null ? actual : value);
+			field.delta.hidden = !(changed || differs) || desired == null;
+			field.delta.textContent = field.delta.hidden ? '' : (differs ? _('Current %s').format(format(k,actual)) :
+				_('Was %s').format(format(k,desired)));
+			field.line.classList.toggle('tp-rf-changed',changed);
+			field.line.classList.toggle('tp-rf-mismatch',!changed && differs);
+			// Keep unknown fields in the report instead of repeating the
+			// same "Not reported" label across a read-only card.
+			field.line.hidden = desired == null && actual == null;
 		}
 		card.sync = function (r,locked) {
 			row = r;
-			var allowed = r.allowed || {}, desired = r.desired || {}, observed = r.observed || {};
+			var allowed = r.allowed || {}, desired = r.desired || {};
 			var hasOptions = Object.keys(allowed).length > 0;
+			names = (r.ssids || []).map(function (w) { return w.ssid; });
 			canChange = edit && hasOptions && dev.apply_status === 'confirmed' && !locked && dev.connected;
-			var pending = Object.assign({},desired,dirty), conflict = '';
-			signalHelp.hidden = !(pending.reject || pending.kick || allowed.reject || allowed.kick);
-			if (pending.mode === 7 && pending.width === 80)
+			var pending = Object.assign({},desired,dirty), conflict = '', changed = !!Object.keys(dirty).length;
+			var stale = Object.keys(dirty).some(function (k) {
+				return desired[k] !== original[k] || !(allowed[k] || []).includes(dirty[k]);
+			});
+			if (stale) conflict = _('Radio settings changed, preview again');
+			else if (pending.mode === 7 && pending.width === 80)
 				conflict = _('For 802.11a/n choose a width below 80 MHz.');
 			else if (pending.mode === 5 && pending.width !== 20)
 				conflict = _('For 802.11b/g choose 20 MHz.');
@@ -216,81 +426,91 @@ function panel(dev) {
 				return other.radio_id !== n && other.desired && other.desired.enabled === false;
 			})) conflict = _('Keep at least one radio enabled.');
 			var clients = (dev.stations || []).filter(function (s) { return s.radio === n; }).length;
-			var clientSummary = r.reported_clients != null && r.reported_clients !== clients ?
-				_('AP client count %s · Listed clients %s').format(r.reported_clients,clients) : _('Clients')+' '+clients;
 			var name = r.band || _('Radio')+' '+n;
-			rescan.hidden = !(r.rescan_in > 0);
-			rescan.textContent = rescan.hidden ? '' :
-				_('Just configured. If the SSID is missing, scan again in %s s before rebuilding.').format(r.rescan_in);
-			title.replaceChildren(E('strong',{},[name]),cards.badge(conditions[r.condition] || _('AP report received'),
-				['missing_ssid','mismatch'].includes(r.condition) ? 'bad' : r.condition ? 'neutral' : 'good'));
+			title.textContent = name;
+			card.setAttribute('aria-label',name);
+			card.classList.toggle('tp-green',r.band === '2.4 GHz');
+			card.classList.toggle('tp-blue',r.band === '5 GHz');
+			var disabled = r.condition === 'disabled';
+			var difference = r.reported_clients != null && r.reported_clients !== clients;
+			var message = difference ? _('AP client count %s · Listed clients %s').format(r.reported_clients,clients) : _('Clients')+' '+clients;
+			if (clientText !== message) {
+				clientText = message;
+				count.replaceChildren(cards.icon('clients'),String(r.reported_clients == null ? clients : r.reported_clients));
+				count.setAttribute('aria-label',message);
+				count.title = message;
+			}
+			count.hidden = !dev.connected || disabled;
+			readonly.hidden = edit && hasOptions || !dev.connected || locked;
+			power.hidden = !edit || !allowed.enabled || allowed.enabled.length < 2 || desired.enabled == null;
+			power.disabled = !canChange || busy || !!review || Object.keys(dirty).some(function (k) { return k !== 'enabled'; });
+			power.setAttribute('aria-label',name+' '+labels.enabled);
+			power.setAttribute('aria-checked',String(!!pending.enabled));
+			power.classList.toggle('tp-rf-changed','enabled' in dirty);
+			var missing = (r.ssids || []).filter(function (w) { return w.reported === false; });
+			var issue = missing.length || r.condition === 'missing_ssid';
+			var condition = issue ? conditions.missing_ssid : conditions[r.condition];
+			var stateText = [condition,dev.connected && !disabled && difference ? message : ''].filter(Boolean);
+			if ('enabled' in dirty) stateText = [labels.enabled+'  '+format('enabled',desired.enabled)+' → '+format('enabled',dirty.enabled)];
+			state.textContent = stateText.join(' · ');
+			state.className = 'tp-rf-condition '+(issue || r.condition === 'mismatch' ? 'tp-problem' : 'tp-muted');
+			state.hidden = !stateText.length;
+			rescan.hidden = !(r.rescan_in > 0) || !dev.connected || disabled;
+			rescan.textContent = rescan.hidden ? '' : _('If missing, scan again in %s s.').format(r.rescan_in);
 			var ack = r.ack && (r.ack.code === 0 ? _('Acknowledged') : r.ack.code == null ? _('Timed out') : _('AP result code %s').format(r.ack.code));
-			report.textContent = [_('Radio')+' '+n,ack || _('No radio acknowledgement'),
-				r.observed_at ? _('Last report')+' '+new Date(r.observed_at*1000).toLocaleTimeString() : '',
-				r.reported_wlans == null ? '' : 'WLAN '+r.reported_wlans,
-				dev.connected && r.condition !== 'disabled' ? clientSummary : ''].filter(Boolean).join(' · ');
-			ssids.replaceChildren.apply(ssids,(r.ssids || []).map(function (w) {
-				var desc = [w.ssid,w.hidden ? _('Hidden') : '',w.vlan ? 'VLAN '+w.vlan : ''].filter(Boolean);
-				if (w.reported != null) desc.push(w.reported ? _('WLAN reported by AP') : _('SSID missing from AP report'));
-				if (w.reported_clients != null) desc.push(_('Clients')+' '+w.reported_clients);
-				if (w.last_replay) desc.push(w.last_replay.code === 0 ? _('SSID replay acknowledged') :
-					w.last_replay.code == null ? _('Timed out') : _('AP result code %s').format(w.last_replay.code));
-				else if (w.listed_at_join === false && w.reported == null && !['disabled','waiting'].includes(r.condition)) desc.push(_('Absent from the pre-configuration inventory'));
-				return box(w.reported === false ? 'problem' : 'muted',[document.createTextNode(desc.join(' · '))]);
-			}));
-			Object.keys(fields).forEach(function (k) {
-				var field = fields[k], opts = allowed[k] || [], value = k in dirty ? dirty[k] : desired[k];
-				field.actual.textContent = format(k,observed[k]);
-				var sig = JSON.stringify([edit,opts,desired[k],name]);
-				if (field.signature !== sig) {
-					field.signature = sig;
-					field.select = null;
-					if (edit && opts.length > 1 && desired[k] != null) {
-						var values = opts.slice();
-						if (!values.includes(desired[k])) values.unshift(desired[k]);
-						var input = E('select',{'aria-label':name+' '+labels[k],change:function () {
-							set(k,values[input.selectedIndex]); refresh();
-						}},values.map(function (v,i) { return E('option',{value:i},[format(k,v)]); }));
-						field.select = input; field.values = values;
-						field.cell.replaceChildren(input);
-					} else field.cell.textContent = desired[k] == null ? '—' : format(k,desired[k]);
-				}
-				if (field.select) {
-					field.select.disabled = !canChange || (k !== 'enabled' && (!desired.enabled || dirty.enabled === false)) ||
-						(k === 'enabled' && Object.keys(dirty).some(function (key) { return key !== 'enabled'; }));
-					field.select.selectedIndex = field.values.indexOf(value);
-				}
-				field.line.classList.toggle('tp-rf-changed', k in dirty);
-				field.line.hidden = !r.desired && observed[k] == null && !['mode','channel','power'].includes(k);
-			});
-			advanced.hidden = !r.desired;
-			var changed = !!Object.keys(dirty).length;
-			repair.hidden = !edit || !dev.connected || locked || !r.can_repair || changed;
-			if (!repair.hidden && r.condition === 'missing_ssid' && previousCondition !== r.condition) repair.open = true;
-			previousCondition = repair.hidden ? null : r.condition;
-			rebuild.disabled = busy || repair.hidden;
-			controls.hidden = !edit || (!hasOptions && !changed);
+			lastReport.textContent = r.observed_at ? _('Last report')+' '+
+				new Date(r.observed_at*1000).toLocaleTimeString([],{hourCycle:'h23'}) : _('Not reported');
+			meta.textContent = ack || '';
+			meta.hidden = !ack;
+			meta.classList.toggle('tp-problem',!!r.ack && r.ack.code !== 0);
+			reportHint.setMessage([_('Radio')+' '+n,r.reported_wlans == null ? '' : 'WLAN '+r.reported_wlans,
+				ack ? '' : _('No radio acknowledgement')].filter(Boolean).join(' · ')+'\n'+
+				_('AP reports show mode, channel and power. An acknowledgement does not prove an SSID is visible.'));
+			syncNetworks(r);
+			var mayRepair = edit && dev.connected && !locked && r.can_repair && !changed;
+			if (review && (locked || !dev.connected || conflict || review.action === 'repair' && !mayRepair ||
+				review.action !== 'repair' && !canChange ||
+				review.data.ssids && JSON.stringify(review.data.ssids) !== JSON.stringify(names))) {
+				closeReview(false);
+				if (!locked && !conflict) status(_('Radio settings changed, preview again'),true);
+			}
+			if (review) review.send.disabled = busy || review.action === 'apply' && r.can_apply === false;
+			ssids.hidden = !names.length || !!(review && review.affected);
+			Object.keys(fields).forEach(function (k) { syncField(k,r,allowed[k] || [],name); });
+			basic.hidden = ['channel','width','mode','power'].every(function (k) { return fields[k].line.hidden; });
+			arrangeReport(r);
+			more.hidden = Object.keys(help).every(function (k) { return fields[k].line.hidden; });
+			extra.hidden = current !== 'advanced' || more.hidden;
+			statusDetails.hidden = current !== 'report';
+			more.setAttribute('aria-expanded',String(!extra.hidden));
+			detail.setAttribute('aria-expanded',String(!statusDetails.hidden));
+			repair.hidden = !mayRepair;
+			repair.disabled = busy || !mayRepair;
+			repair.classList.toggle('tp-rf-needed',!!issue);
+			controls.hidden = !edit || !changed;
 			save.disabled = !canChange || !changed || busy || !!conflict;
 			apply.disabled = save.disabled || r.can_apply === false;
 			clear.disabled = !changed || busy;
 			loadTemplates();
-			var missing = (dev.radio_status || []).find(function (other) { return other.condition === 'missing_ssid'; });
-			hint.hidden = !conflict && !repair.hidden && r.condition === 'missing_ssid';
-			hint.className = conflict ? 'tp-problem' : 'tp-muted';
-			hint.textContent = conflict || (hasOptions && edit ? _('Only verified settings can be changed. Templates contain the changed fields only.') :
-				_('Read-only. Radio controls require a supported AP, firmware and active dual-band configuration.'));
-			if (!conflict && canChange && r.can_apply === false)
-				hint.textContent = missing ? [missing.band, conditions.missing_ssid,
-					changed && r.can_repair && r.condition === 'missing_ssid' ? _('Discard changes') : ''].filter(Boolean).join(' · ') :
+			var warning = conflict;
+			if (!warning && changed && canChange && r.can_apply === false) {
+				var other = (dev.radio_status || []).find(function (v) { return v.condition === 'missing_ssid'; });
+				warning = other ? [other.band,conditions.missing_ssid,issue ? _('Discard changes') : ''].filter(Boolean).join(' · ') :
 					_('Waiting for current AP radio reports');
+			}
+			alert.className = 'tp-rf-alert '+(conflict ? 'tp-problem' : 'tp-muted');
+			alert.textContent = warning;
+			alert.hidden = !warning;
 		};
 		return card;
 	}
 	function refresh() {
-		var t = dev.radio_transaction, locked = t && !['confirmed','rolled_back','repaired'].includes(t.phase);
+		var t = dev.radio_transaction, locked = !!t && !['confirmed','rolled_back','repaired'].includes(t.phase);
 		transaction(t);
+		firstPoll = false;
 		var data = dev.radio_status || [];
-		sub.textContent = data.length ? _('AP reports show mode, channel and power. An acknowledgement does not prove an SSID is visible.') :
+		sub.hidden = !!data.length;
+		sub.textContent = data.length ? '' :
 			_('No radio data. Check the AP connection and controller version.');
 		var ids = data.map(function (r) { return r.radio_id; });
 		bands.forEach(function (node,n) { if (!ids.includes(n)) { node.remove(); bands.delete(n); } });

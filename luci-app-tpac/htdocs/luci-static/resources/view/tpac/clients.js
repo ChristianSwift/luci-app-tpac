@@ -72,21 +72,9 @@ function avatar(c) {
 		error:function () { this.replaceWith(cards.icon('clients')); }})]);
 }
 function macAddress(mac) {
-	var label = _('Why can the MAC address change?');
-	return E('span',{'class':'tp-mac-address'},[mac,E('button',{
-		type:'button','class':'tp-mac-help',title:label,'aria-label':label,'aria-haspopup':'dialog',
-		click:function (event) {
-			event.stopPropagation();
-			var dialog = E('dialog',{'class':'tp-mac-dialog','aria-label':label,close:function () { dialog.remove(); }},[
-				E('strong',{},[label]),
-				E('p',{},[_('A private Wi-Fi address can change over time. A new MAC address may appear as another device and no longer match the original DHCP reservation.')]),
-				E('p',{},[_('For a fixed IP and consistent device history on a trusted network, choose a fixed private address if available, or turn off private addressing for this network. Reconnect and check the MAC address and DHCP reservation.')]),
-				E('button',{type:'button','class':'btn cbi-button',click:function () { dialog.close(); }},[_('Close')])
-			]);
-			event.currentTarget.closest('.tpac').append(dialog);
-			dialog.showModal();
-		}
-	},[E('span',{'aria-hidden':'true'},['!'])])]);
+	return E('span',{'class':'tp-mac-address'},[mac,
+		cards.hint(_('Why can the MAC address change?'),
+			_('Private Wi-Fi addresses can rotate and disrupt DHCP reservations or tracking. On a trusted network, choose a fixed private address or turn the feature off and reconnect.'),'alert')]);
 }
 function identity(c, detailView) {
 	var id = c.identification || {}, medium = id.confidence || {};
@@ -158,7 +146,7 @@ function networkFacts(c, live) {
 	var id = c.identification, online = c.online !== false;
 	var facts = [
 		cards.fact(online ? _('IP') : _('Last known IP'),live.address),
-		cards.fact(_('MAC'), macAddress(c.mac)), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
+		live.macFact || (live.macFact = cards.fact(_('MAC'),macAddress(c.mac))), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
 		cards.fact('VLAN',vlan(c)),cards.fact(_('Band'),band(c)),cards.fact(_('Signal'),!online || c.rssi == null ? '—' : c.rssi + ' dBm'),
 		cards.fact(online ? _('Online duration') : _('Last seen'),online ? duration(c) : (c.last_seen ? new Date(c.last_seen*1000).toLocaleString() : '—'))
 	];
@@ -196,8 +184,8 @@ function profilePanel(c, result, live) {
 	input.disabled = save.disabled = !L.hasViewPermission();
 	return E('details',{'class':'tp-evidence'},[
 		heading,
-		E('p',{},[_('Use the same unique profile name on each MAC to view combined history. Clear to unlink. DHCP reservations stay separate.')]),
-		E('div',{'class':'tp-reservation'},[input,save]),
+		E('div',{'class':'tp-reservation'},[input,save,cards.hint(_('Device profile'),
+			_('Use the same unique profile name on each MAC to view combined history. Clear to unlink. DHCP reservations stay separate.'))]),
 		members, events
 	]);
 }
@@ -262,7 +250,13 @@ return view.extend({
 				if (identityChanged) dom.content(view.heading,[identity(item,true)]);
 				dom.content(view.presence,[onlineBadge(item)]);
 				dom.content(view.address,addressFields(item));
-				dom.content(view.facts,networkFacts(item,view));
+				// Keep an open MAC hint and its keyboard focus during live IP updates.
+				var facts = networkFacts(item,view);
+				if (view.macFact.parentNode === view.facts && view.facts.children.length === facts.length) {
+					facts.forEach(function (fact,i) {
+						if (fact !== view.macFact) view.facts.children[i].replaceWith(fact);
+					});
+				} else dom.content(view.facts,facts);
 				if (view.syncProfile) view.syncProfile(result);
 				var history = JSON.stringify(result.history || []);
 				if (view.history !== history) {
@@ -365,7 +359,7 @@ return view.extend({
 			box('card tp-client-card',[box('row tp-client-tools',[search,options]),grid,pager]),drawer);
 		update(payload || {});
 		function paused() {
-			return drawer.open || document.hidden ||
+			return drawer.open || document.hidden || grid.querySelector('.tp-mac-help[aria-expanded=true]') ||
 				(root.contains(document.activeElement) && !grid.contains(document.activeElement));
 		}
 		function tick() {

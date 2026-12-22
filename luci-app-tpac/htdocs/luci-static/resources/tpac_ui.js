@@ -14,6 +14,11 @@ var paths = {
 	scan: 'M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4m0 6v4q0 2-2 2h-4m-6 0H5q-2 0-2-2v-4M8 12h8m-4-4v8',
 	pulse: 'M2 12h5l3-8 4 16 3-8h5',
 	refresh: 'M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-14-4M4 14a8 8 0 0 0 14 4',
+	info: 'M12 2.75a9.25 9.25 0 1 0 0 18.5a9.25 9.25 0 1 0 0-18.5M12 11v5.25M12 7.8v.25',
+	down: 'M6.5 9.25 12 14.75l5.5-5.5',
+	close: 'M6 6l12 12M6 18 18 6',
+	alert: 'M12 2.75a9.25 9.25 0 1 0 0 18.5a9.25 9.25 0 1 0 0-18.5M12 7.4v5.3M12 16v.25',
+	bookmark: 'M6 4.5Q6 3 7.5 3h9Q18 3 18 4.5V21l-6-4-6 4Z',
 	arrow: 'M5 12h14m-6-6 6 6-6 6',
 	check: 'M5 12l5 5L20 7',
 	left: 'M5 12h14m-8-6-6 6 6 6',
@@ -34,6 +39,102 @@ function icon(name) {
 
 function box(cls, children) {
 	return E('div', { 'class': 'tp-' + cls }, children);
+}
+
+// A single, non-interactive hint. Keep it in the current theme and in the
+// dialog's focus tree. The top layer also avoids clipping in scrollable cards.
+var closeTip, tipId = 0;
+function hint(label, message, glyph) {
+	var id = 'tp-hint-' + (++tipId), tip, delay, observer, anchor, open = false, touch = false;
+	var trigger = E('button', { type:'button', 'class':glyph === 'alert' ? 'tp-mac-help' : 'tp-info', 'aria-label':label,
+		'aria-describedby':id, 'aria-expanded':'false',
+		pointerenter:function (e) { if (e.pointerType === 'mouse') show(); },
+		pointerleave:function (e) { if (e.pointerType === 'mouse') later(); },
+		pointerdown:function (e) { touch = e.pointerType === 'touch' || e.pointerType === 'pen'; },
+		focus:function () { if (!touch) show(); }, blur:hide,
+		click:function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			if (touch && open) hide(); else show();
+			touch = false;
+		}
+	}, [icon(glyph || 'info')]);
+	tip = E('span', {id:id, role:'tooltip', 'class':'tp-hint', popover:'manual',
+		pointerenter:function () { clearTimeout(delay); }, pointerleave:later,
+		click:function (e) { e.stopPropagation(); }});
+	tip.hidden = true;
+	var group = E('span', {'class':'tp-hint-anchor'}, [trigger,tip]);
+	function position() {
+		if (!open || !trigger.isConnected || !trigger.getClientRects().length) return hide();
+		var r = trigger.getBoundingClientRect(), t = tip.getBoundingClientRect(), margin = 10;
+		var width = document.documentElement.clientWidth, height = window.innerHeight;
+		if (r.bottom <= 0 || r.right <= 0 || r.top >= height || r.left >= width) return hide();
+		anchor = r;
+		var container = trigger.closest('.tp-rf-card,.tp-client-drawer,.tp-card');
+		var edge = container ? container.getBoundingClientRect() : null;
+		var left = margin, right = width - margin;
+		if (edge && edge.width >= t.width + 2*margin && edge.left >= 0 && edge.right <= width) {
+			left = edge.left + margin; right = edge.right - margin;
+		}
+		var top = r.top > t.height + 12 ? r.top - t.height - 7 : r.bottom + 7;
+		tip.style.left = Math.max(left,Math.min(right - t.width,r.left + (r.width - t.width)/2)) + 'px';
+		tip.style.top = Math.max(margin,Math.min(height - t.height - margin,top)) + 'px';
+	}
+	function onScroll() {
+		// The focus or pointer event may arrive just before the browser's
+		// automatic scroll event, with the anchor already in its final place.
+		var r = trigger.getBoundingClientRect();
+		if (r.top === anchor.top && r.left === anchor.left) return;
+		if (document.activeElement === trigger) position();
+		else hide();
+	}
+	function outside(e) { if (!group.contains(e.target)) hide(); }
+	function dismiss(e) {
+		if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide(); }
+	}
+	function later() { clearTimeout(delay); delay = setTimeout(hide,160); }
+	function hide() {
+		clearTimeout(delay);
+		if (!open) return;
+		open = false;
+		if (observer) observer.disconnect();
+		if (tip.hidePopover && tip.matches(':popover-open')) tip.hidePopover();
+		tip.hidden = true;
+		trigger.setAttribute('aria-expanded','false');
+		document.removeEventListener('pointerdown',outside,true);
+		document.removeEventListener('keydown',dismiss,true);
+		document.removeEventListener('scroll',onScroll,true);
+		window.removeEventListener('resize',hide);
+		if (closeTip === hide) closeTip = null;
+	}
+	function show() {
+		clearTimeout(delay);
+		if (open || !trigger.isConnected) return;
+		if (closeTip) closeTip();
+		closeTip = hide;
+		open = true;
+		tip.hidden = false;
+		if (tip.showPopover) tip.showPopover();
+		trigger.setAttribute('aria-expanded','true');
+		position();
+		if (!open) return;
+		// Polls may remove the hovered row or hide the containing panel.
+		observer = new MutationObserver(function () {
+			if (!trigger.isConnected || !trigger.getClientRects().length) hide();
+		});
+		observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open']});
+		document.addEventListener('pointerdown',outside,true);
+		document.addEventListener('keydown',dismiss,true);
+		document.addEventListener('scroll',onScroll,true);
+		window.addEventListener('resize',hide);
+	}
+	group.setMessage = function (value) {
+		if (tip.textContent === value) return;
+		tip.textContent = value;
+		if (open) position();
+	};
+	group.setMessage(message);
+	return group;
 }
 
 function badge(text, tone) {
@@ -245,9 +346,9 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=030.1' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=030.2' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
-	box: box, icon: icon, heading: heading, badge: badge, section: section,
+	box: box, icon: icon, hint: hint, heading: heading, badge: badge, section: section,
 	device: device, networks: networks, tone: tone, link: link, events: events, eventInfo: eventInfo, eventRows: eventRows, fact: fact
 });

@@ -66,7 +66,7 @@ function apHeader(viewSelf, dev) {
 			});
 			ui.showModal(_('AP alias'),[box('stack',[
 				E('p',{},[[dev.model,dev.source_ip,id].filter(Boolean).join(' · ')]),
-				field,E('p',{'class':'description'},[_('Up to 32 characters. Leave blank to restore the default name.')]),error
+				box('inline tpac tp-alias-entry',[field,cards.hint(_('AP alias'),_('Up to 32 characters. Leave blank to restore the default name.'))]),error
 			]), E('div',{'class':'right'},[
 				E('button',{type:'button','class':'btn',click:ui.hideModal},[_('Cancel')]),' ',save
 			])]);
@@ -81,8 +81,14 @@ function apHeader(viewSelf, dev) {
 	]);
 	header.refresh = function () {
 		update();
+		var delivery = dev.apply_status === 'confirmed' ?
+			box('row tp-ap-ack',[cards.icon('check'),_('Wireless configuration confirmed')]) :
+			box('row tp-delivery',[box('muted',[_('Wireless delivery')]),
+				cards.badge(tr.state(dev.apply_status,'apply'),cards.tone(dev.apply_status))]);
+		delivery.hidden = !dev.connected && dev.apply_status === 'confirmed';
 		header.querySelector('.tp-ap-summary').replaceChildren(
 			box('row tp-ap-clients',[cards.icon('clients'),_('Clients'),E('strong',{},[dev.connected ? String((dev.stations || []).length) : '—'])]),
+			delivery,
 			cards.badge(dev.connected ? _('Online') : _('Offline'),dev.connected ? 'good' : 'bad')
 		);
 	};
@@ -101,8 +107,8 @@ function capabilityPanel(cap) {
 		conflict:_('AP report conflicts with the profile')};
 	var rows = Object.keys(cap.features).map(function (key) {
 		var feat = cap.features[key];
-		return box('row tp-between',[box('stack',[E('strong',{},[keys[key] || key]),
-			box('muted',[(origin[feat.source] || feat.source) + (feat.value ? ' · ' + feat.value : '')])]),
+		return box('row tp-between',[box('inline',[E('strong',{},[keys[key] || key]),
+			feat.value ? box('number',[String(feat.value)]) : '',cards.hint(keys[key] || key,origin[feat.source] || feat.source)]),
 			cards.badge(status[feat.state],feat.state === 'verified' ? 'good' : feat.state === 'experimental' ? 'warn' : 'neutral')]);
 	});
 	var radios = cap.radios.map(function (radio) {
@@ -112,12 +118,12 @@ function capabilityPanel(cap) {
 				' · ' + radio.width + ' MHz · ' + radio.mode])]),cards.badge(status[radio.state],'warn')]);
 	});
 	return box('column',[
-		box('row tp-between',[E('strong',{},[cap.matched ? _('Exact firmware match') : why[cap.reason]]),
-			cards.badge(cap.version)]),
-		box('muted',[_('Read-only profile. Radio defaults are not live measurements.')]),
-		cap.verified_on ? box('muted',[_('Last verified') + ' · ' + cap.verified_on + ' · ' + cap.conditions]) : '',
+		box('row tp-between',[box('inline',[E('strong',{},[cap.matched ? _('Exact firmware match') : why[cap.reason]]),
+			cards.hint(_('Model profile'),[_('Read-only profile. Radio defaults are not live measurements.'),
+				cap.verified_on ? [_('Last verified'),cap.verified_on,cap.conditions].filter(Boolean).join(' · ') : ''].filter(Boolean).join(' '))]),
+			box('number',[cap.version])]),
 		cap.matched && cap.features.wired_vlan && cap.features.wired_vlan.state === 'verified' ?
-			box('cap-note tp-warn',[_('Wired VLAN forwarding was verified after the AP joined. A port may briefly return to the default LAN during reconnection.')]) : '',
+			box('cap-note tp-warn',[_('LAN ports may briefly return to the default network while the AP reconnects.')]) : '',
 		Object.keys(join).length ? box('cap-facts',[
 			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
 			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')
@@ -183,14 +189,12 @@ function apCard(viewSelf, dev, actions) {
 	}
 	syncCap(dev.capabilities);
 	select(0);
-	var header = apHeader(viewSelf, dev), delivery = box('row tp-delivery');
-	var card = box('card tp-device tp-ap-card',[header,box('ap-nav',[tabs,delivery]),panels]);
+	var header = apHeader(viewSelf, dev);
+	var card = box('card tp-device tp-ap-card',[header,box('ap-nav',[tabs]),panels]);
 	function status() {
 		warning.hidden = !/^(failed|timed_out)$/.test(dev.port_vlan_status);
 		radioWarning.hidden = !(dev.radio_transaction && dev.radio_transaction.phase === 'recovery_failed') &&
 			!(dev.radio_status || []).some(function (r) { return ['missing_ssid','mismatch','stale'].includes(r.condition); });
-		delivery.replaceChildren(box('muted',[_('Wireless delivery')]),
-			cards.badge(tr.state(dev.apply_status,'apply'),cards.tone(dev.apply_status)));
 	}
 	status();
 	// Keep tab focus, the alias editor and all input nodes intact across polls.

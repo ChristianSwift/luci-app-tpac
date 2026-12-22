@@ -6,9 +6,9 @@ const read = name => fs.readFileSync(__dirname + '/../luci-app-tpac/htdocs/luci-
 String.prototype.format = function (...args) { return this.replace(/%s/g,() => args.shift()); };
 const nodes = el => typeof el === 'object' ? [el,...el.children.flatMap(nodes)] : [];
 const text = el => typeof el === 'string' ? el : el.textContent || el.children.map(text).join(' ');
-const find = (el,tag,label) => nodes(el).find(n => n.tag === tag && (n['aria-label'] === label || text(n) === label));
+const find = (el,tag,label) => nodes(el).find(n => n.tag === tag && (n['aria-label'] === label || text(n).trim() === label));
 function E(tag,attrs={},children=[]) {
-    return {tag,...attrs,children,classList:{toggle(){}},setAttribute(){},
+    return {tag,...attrs,children,classList:{toggle(){}},setAttribute(k,v){ this[k]=v; }, focus(){document.activeElement=this;},
         append(...items) { this.children.push(...items); },
         appendChild(item) { this.append(item); },
         replaceChildren(...items) { this.children=items; },
@@ -21,7 +21,7 @@ const baseclass = {extend:v=>v}, tr = {error:r=>r.message, state:x=>x}, calls = 
 let edit = true, accepted = false, message;
 const device = {identity:'ap1',connected:true,apply_status:'confirmed',
     apply_slots:{radio1_wlan2:{ssid:'<Lab>',state:'confirmed'}},
-    radio_status:[{radio_id:1,band:'2.4 GHz',desired:{channel:1,enabled:true},observed:{channel:1},
+    radio_status:[{radio_id:1,band:'2.4 GHz',desired:{channel:1,enabled:true,beacon:100},observed:{channel:1},
         allowed:{channel:[1,6,11],enabled:[true,false]},can_repair:true,
         ssids:[{ssid:'<Lab>',slot:'radio1_wlan2',reported:true,reported_clients:0}]}]};
 const remote = JSON.parse(JSON.stringify(device)), diff = {channel:[1,6]};
@@ -57,7 +57,12 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     device.stations = [{radio:1}];
     panel.refresh();
     assert.doesNotMatch(text(panel),/AP client count/);
-    assert.match(text(panel),/Clients 1/);
+    assert.equal(panel.querySelector('.tp-rf-clients')['aria-label'],'Clients 1');
+    assert.equal(panel.querySelector('.tp-rf-actions').hidden,true);
+    assert.equal(panel.querySelector('.tp-rf-diagnostics').hidden,true);
+    assert.equal(panel.querySelector('.tp-rf-extra').hidden,true);
+    assert.equal(panel.querySelector('.tp-rf-review').hidden,true);
+    assert.equal(calls.length,0);
     const select = label => find(panel,'select','2.4 GHz '+label);
     const button = label => find(panel,'button',label);
     const channel = select('Channel');
@@ -67,21 +72,60 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     panel.refresh();
     assert.equal(select('Channel'),channel);
     assert.equal(channel.selectedIndex,1);
-    assert.equal(select('Radio state').disabled,true);
+    const power = panel.querySelectorAll('button').find(b=>b.role==='switch');
+    assert.equal(power.disabled,true);
+    assert.equal(panel.querySelector('.tp-rf-actions').hidden,false);
+    assert.equal(panel.querySelector('.tp-rf-delta').textContent,'Current 1');
+    const details = button('AP report');
+    details.click();
+    assert.equal(details['aria-expanded'],'true');
+    panel.refresh();
+    assert.equal(panel.querySelector('.tp-rf-diagnostics').hidden,false);
+    assert.equal(panel.querySelector('.tp-rf-absent').hidden,false);
+    assert.equal(panel.querySelector('.tp-rf-report-meta').hidden,true);
+    assert.match(text(panel.querySelector('.tp-rf-source')),/No radio acknowledgement/);
+    device.radio_status[0].ack={code:0};
+    device.radio_status[0].reported_wlans=1;
+    panel.refresh();
+    assert.equal(panel.querySelector('.tp-rf-report-meta').textContent,'Acknowledged');
+    assert.match(text(panel.querySelector('.tp-rf-source')),/WLAN 1/);
+    button('Advanced settings').click();
+    assert.equal(details['aria-expanded'],'false');
+    assert.equal(panel.querySelector('.tp-rf-extra').hidden,false);
     await button('Preview changes').click();
-    assert.match(message,/1 → 6/);
-    assert.match(message,/<Lab>/);
+    const review = panel.querySelector('.tp-rf-review');
+    assert.equal(review.hidden,false);
+    assert.match(text(review),/1\s+6/);
+    assert.match(text(review),/<Lab>/);
+    assert.match(text(review),/120 seconds/);
     assert.equal(calls.length,1);
     assert.deepEqual(calls[0],{action:'preview',number:1,patch:{channel:6}});
-    accepted=true;
+    review.onkeydown({key:'Escape',preventDefault(){}});
+    assert.equal(review.hidden,true);
+    assert.equal(channel.selectedIndex,1);
     await button('Preview changes').click();
+    device.radio_status[0].ssids[0].ssid='Changed';
+    panel.refresh();
+    assert.equal(review.hidden,true,'a stale preview must close');
+    assert.equal(channel.selectedIndex,1);
+    assert.match(text(panel),/settings changed/);
+    device.radio_status[0].ssids[0].ssid='<Lab>';
+    panel.refresh();
+    await button('Preview changes').click();
+    await find(review,'button','Try settings').click();
     assert.deepEqual(calls.at(-1),{action:'apply',number:1,patch:{channel:6},diff,ssids:['<Lab>']});
     assert.equal(channel.disabled,true);
     assert.match(text(panel),/Automatic rollback in \d+ s/);
     await button('Keep settings').click();
     assert.deepEqual(calls.at(-1),{action:'confirm',token:'one'});
     assert.equal(channel.disabled,false);
-    await button('Rebuild SSIDs on this radio').click();
+    const repair = button('Rebuild SSIDs on this radio');
+    repair.click();
+    assert.match(text(review),/disconnect briefly/);
+    assert.notEqual(calls.at(-1).action,'repair');
+    find(review,'button','Cancel').click();
+    repair.click();
+    await find(review,'button','Rebuild SSIDs on this radio').click();
     assert.deepEqual(calls.at(-1),{action:'repair',number:1,ssids:['<Lab>']});
     assert.match(text(panel),/SSIDs rebuilt/);
     device.radio_status[0].observed.channel=11;
@@ -103,13 +147,12 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     device.radio_status[0].can_repair=false;
     device.radio_transaction={number:1,token:'two',phase:'rolling_back',remaining:70};
     panel.refresh();
-    const help = panel.querySelectorAll('details').find(d => text(d).includes('Missing a wireless network?'));
-    assert.ok(!help.open && help.hidden);
+    assert.ok(repair.hidden && repair.disabled);
     device.radio_transaction=null;
     device.radio_status[0].can_repair=true;
     device.apply_status='timed_out';
     panel.refresh();
-    assert.ok(help.open && !help.hidden);
+    assert.ok(!repair.hidden && !repair.disabled);
     assert.match(text(panel),/scan again in 44 s/);
     device.radio_status[0].rescan_in=0;
     panel.refresh();
@@ -120,11 +163,12 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     device.radio_status[0].can_apply=false;
     panel.refresh();
     assert.doesNotMatch(text(panel),/Waiting for current AP radio reports/);
-    assert.ok(nodes(panel).some(n => n.hidden && n.textContent==='2.4 GHz · SSID missing from AP report'));
-    assert.ok(help.open && !help.hidden);
+    assert.equal(panel.querySelector('.tp-rf-condition').textContent,'SSID missing from AP report');
+    assert.ok(!repair.hidden && !repair.disabled);
+    device.radio_status[0].ssids[0].reported=null;
     device.radio_status[0].condition='waiting';
     panel.refresh();
-    assert.ok(nodes(panel).some(n => !n.hidden && n.textContent==='Waiting for current AP radio reports'));
+    assert.equal(panel.querySelector('.tp-rf-condition').textContent,'Awaiting new report');
     device.radio_status[0].condition=null;
     device.radio_status[0].can_apply=true;
     Object.assign(device.radio_status[0].desired,{mode:6,width:40});
@@ -156,13 +200,27 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     width.change();
     assert.equal(highApply.disabled,false);
     other.desired.enabled=false;
-    const enabled = select('Radio state');
-    enabled.selectedIndex=1;
-    enabled.change();
+    assert.equal(power.disabled,false);
+    power.click();
+    assert.equal(power['aria-checked'],'false');
     assert.match(text(panel),/at least one radio/);
     assert.equal(button('Preview changes').disabled,true);
+    button('Discard changes').click();
+    assert.equal(power['aria-checked'],'true');
+    assert.equal(channel.disabled,false);
+    channel.selectedIndex=1;
+    channel.change();
+    device.radio_status[0].desired.channel=11;
+    panel.refresh();
+    assert.equal(button('Preview changes').disabled,true);
+    assert.match(text(panel),/Radio settings changed/);
     edit=false;
     assert.equal(find(radio.panel(device),'select','2.4 GHz Channel'),undefined);
+    const limited = radio.panel({connected:true,radio_status:[{radio_id:1,condition:'unreported'}]});
+    assert.equal(limited.querySelector('.tp-rf-fields').hidden,true);
+    assert.equal(limited.querySelector('.tp-rf-condition').textContent,'Not reported');
+    assert.equal(find(limited,'button','Advanced settings').hidden,true);
+    assert.equal(limited.querySelector('.tp-rf-readonly').hidden,false);
     assert.match(text(radio.panel({})),/No radio data/);
     console.log('Radio edits, permissions, preview, confirmation, SSID repair and live readback OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

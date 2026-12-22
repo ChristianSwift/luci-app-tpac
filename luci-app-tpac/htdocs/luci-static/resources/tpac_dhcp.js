@@ -112,7 +112,8 @@ function panel(c, live) {
 	function open(message) {
 		return load(c).then(function (state) {
 			var host = state.host, ip = host && host.ip || '';
-			body.replaceChildren(E('strong',{},[heading + ' · ' + (ip || _('No reservation'))]));
+			var label = E('strong',{},[heading + ' · ' + (ip || _('No reservation'))]);
+			body.replaceChildren(label);
 			if (state.ambiguous || !/^([0-9a-f][02468ace]:)([0-9a-f]{2}:){4}[0-9a-f]{2}$/i.test(c.mac) || /^00(:00){5}$/.test(c.mac)) {
 				body.append(_('Manage this device in DHCP settings.'),link);
 				return;
@@ -121,9 +122,9 @@ function panel(c, live) {
 			var status = E('div',{role:'status'});
 			var lease = E('small',{'class':'tp-muted'});
 			function syncLease() {
-				lease.hidden = !ip;
-				lease.textContent = !ip ? '' : c.online === false ? _('Offline. Waiting for the device to reconnect.') :
-					ip === current() ? _('Using the reserved IP.') : _('Waiting for DHCP renewal. Reconnect Wi-Fi to request the reserved IP.');
+				lease.hidden = !ip || ip === current();
+				lease.textContent = lease.hidden ? '' : c.online === false ? _('Offline. Waiting for the device to reconnect.') :
+					_('Waiting for DHCP renewal. Reconnect Wi-Fi to request the reserved IP.');
 			}
 			var edited = false;
 			function current() { return c.online !== false && address(c.ip) != null ? c.ip : ''; }
@@ -144,6 +145,8 @@ function panel(c, live) {
 				});
 			}});
 			function refresh() {
+				// Only repeat the original address when comparing it to an edit.
+				label.textContent = heading + (ip && input.value.trim() !== ip ? ' · ' + ip : '');
 				action.textContent = !ip ? _('Reserve') : input.value.trim() === ip ? _('Remove reservation') : _('Update');
 				action.disabled = !input.value.trim();
 				status.textContent = '';

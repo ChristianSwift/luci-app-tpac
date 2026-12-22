@@ -92,20 +92,18 @@ function idSection(owner, current) {
 		},false,'cbi-button-save');
 		var db = info.version ? info.version + ' · ' + info.prefixes + ' OUI' : '—';
 		root.replaceChildren(cards.section(_('Device identification'),[
-			box('muted',['tpac-device-identification · ' + _('Identification works offline. Multicast listeners are passive.')]),
 			box('cap-facts tp-id-sources',switches),
 			box('cap-facts',[E('label',{},[_('Collection interface'),iface]), E('label',{},[_('Offline retention (days)'),retention]),
 				E('label',{},[_('Database channel'),channel])]),
-			box('row',[save,notice]),
-			box('row',[button(_('Identify again'),refreshId,!info.active),
+			box('row',[save,button(_('Identify again'),refreshId,!info.active),
 				button(_('Clear identification cache'),function () {
 					if (confirm(_('Clear cached evidence? Manual corrections and connection history are retained.'))) return clearId();
-				},!info.active)]),
+				},!info.active),notice]),
 			box('cap-facts',[cards.fact(_('Rules version'),db),cards.fact(_('Last database update'),
 				info.updated_at ? new Date(info.updated_at*1000).toLocaleString() : _('Bundled database'))]),
-			box('muted',[_('Online updates download the TPAC database from GitHub. No client data is sent.')]),
 			box('row',[
-				button(_('Update database'),function () { return updateId('remote'); },!values.enabled || info.updating),
+				box('inline',[button(_('Update database'),function () { return updateId('remote'); },!values.enabled || info.updating),
+					cards.hint(_('Update database'),_('Online updates download the TPAC database from GitHub. No client data is sent.'))]),
 				button(_('Restore previous database'),function () {
 					if (confirm(_('Restore the previous database?'))) return rollbackId();
 				},!info.can_rollback || info.updating),
@@ -114,7 +112,8 @@ function idSection(owner, current) {
 			E('details',{},[E('summary',{},[_('Offline database update')]),
 				box('muted',[_('Copy a trusted database to /etc/tpac/identification/incoming.db, then apply it here.')]),
 				button(_('Apply local database'),function () { return updateId('local'); },!values.enabled || info.updating)])
-		], cards.badge(info.active ? _('Enabled') : _('Disabled'),info.active ? 'good' : 'neutral')));
+		], box('inline',[cards.badge(info.active ? _('Enabled') : _('Disabled'),info.active ? 'good' : 'neutral'),
+			cards.hint(_('Device identification'),'tpac-device-identification · '+_('Identification works offline. Multicast listeners are passive.'))])));
 		root.querySelector('.tp-card').classList.add('tp-id-settings');
 		if (info.updating) setTimeout(function () { if (root.isConnected) load().catch(notifyError); },2500);
 	}
