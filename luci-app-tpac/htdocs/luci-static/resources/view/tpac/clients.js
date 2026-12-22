@@ -65,6 +65,9 @@ function avatar(c) {
 	var id = c.identification;
 	if (!id) return box('device-symbol',[cards.icon('clients')]);
 	var icon = Object.prototype.hasOwnProperty.call(types,id.icon) ? id.icon : 'other';
+	if (id.confidence && id.confidence.brand === 'high' &&
+		/^brand-(apple|huawei|xiaomi|samsung|lenovo|tp-link|synology|qnap|aqara|tuya)$/.test(id.icon))
+		icon = id.icon;
 	return box('device-symbol',[E('img',{src:L.resource('tpac-identification/' + icon + '.svg'),alt:'',loading:'lazy',
 		error:function () { this.replaceWith(cards.icon('clients')); }})]);
 }

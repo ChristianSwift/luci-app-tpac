@@ -110,6 +110,8 @@ def verify(path):
                 data.getmember('./etc/hotplug.d/dhcp/90-tpac-identification')
                 for icon in ('phone','tablet','computer','network','nas','media','iot','printer','other'):
                     data.getmember('./www/luci-static/resources/tpac-identification/' + icon + '.svg')
+                for brand in ('apple','huawei','xiaomi','samsung','lenovo','tp-link','synology','qnap','aqara','tuya'):
+                    data.getmember('./www/luci-static/resources/tpac-identification/brand-' + brand + '.svg')
                 assert not any('/usr/lib/tpac/' in key for key in data.getnames())
             elif name == 'tpac':
                 data.getmember('./usr/lib/tpac/identification.py')
@@ -136,7 +138,7 @@ package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',
         [('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
 assert len(packages) == 5 and {verify(p) for p in packages} == {'tpac', 'tpac-device-identification', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
-bundle = OUT/f'TPAC-{VERSION}-zh-cn.zip'
+bundle = OUT/f'TPAC-{LUCI_VERSION}-zh-cn.zip'
 with zipfile.ZipFile(bundle, 'w') as z:
     for path in packages:
         z.writestr(zipfile.ZipInfo(path.name), path.read_bytes())

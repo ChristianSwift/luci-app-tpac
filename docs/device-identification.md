@@ -1,6 +1,6 @@
 # TPAC 0.2.0 本地设备识别
 
-`tpac-device-identification` 由[独立仓库](https://github.com/ChristianSwift/tpac-device-identification)维护，是可选的 OpenWrt 软件包，包含识别引擎、设备规则、AP 能力档案、IEEE MA-L 索引、DHCP 热插拔脚本与九种通用 SVG 图标。它由 `tpacd` 按需加载，无需单独运行守护进程。控制器、LuCI 和 Vantage 均可在未安装识别包时使用。
+`tpac-device-identification` 由[独立仓库](https://github.com/ChristianSwift/tpac-device-identification)维护，是可选的 OpenWrt 软件包，包含识别引擎、设备规则、AP 能力档案、IEEE MA-L 索引、DHCP 热插拔脚本、九种类别图标和十种品牌字母徽标。它由 `tpacd` 按需加载，无需单独运行守护进程。控制器、LuCI 和 Vantage 均可在未安装识别包时使用。
 
 ## 安装与卸载
 
@@ -19,8 +19,8 @@ ubus call tpac identification_status
 如果只下载识别 IPK，请从同一次构建的校验清单中取出对应行，先验证文件，再安装。以下示例适用于已经安装 `tpac` 0.2.0-1 或更新版本的设备。单独下载的 CI 制品可能还有一层外部 ZIP，先解压得到 IPK。
 
 ```sh
-grep '  tpac-device-identification_0\.2\.0-2_all\.ipk$' SHA256SUMS | sha256sum -c - &&
-    opkg install ./tpac-device-identification_0.2.0-2_all.ipk
+grep '  tpac-device-identification_0\.2\.0-3_all\.ipk$' SHA256SUMS | sha256sum -c - &&
+    opkg install ./tpac-device-identification_0.2.0-3_all.ipk
 ```
 
 旧版控制器需要先升级，期间 AP 可能短暂重连。单装或卸载识别包无需重启控制器，等待几秒再读状态。加载过程中可见 `starting`。升级旧版界面后刷新 LuCI，保留已有无线网络、收养关系和旧版名称表。如果 opkg 报告 `resolve_conffiles`，会保留本机已修改的 `/etc/config/tpac`，将新模板另存为 `/etc/config/tpac-opkg`。请对比差异并按需补齐选项，避免覆盖原有设置。控制器未运行时先检查 `/etc/init.d/tpac status` 和 `logread -e tpac`。
@@ -64,7 +64,7 @@ echo "$backup"
 | SSDP / UPnP | 关闭，手动选择监听接口 | 被动读取 IPv4 1900 的通告，不访问 LOCATION 或终端提供的网址 |
 | 人工修正 | 管理员按字段设置 | 覆盖名称、品牌、型号或类型。操作系统及 AP 兼容性不能手工指定 |
 
-主机名、厂商类、服务描述之间可以互相印证。不同字段各自评分，同一来源的相同值只计一次。中等可信标为「推测」。相互冲突时保留各方证据并降级，低可信结果不作为字段结论。无依据时显示未知设备。所有图标均为本地绘制的通用类别图标，未嵌入第三方商标图案。
+主机名、厂商类、服务描述之间可以互相印证。不同字段各自评分，同一来源的相同值只计一次。中等可信标为「推测」。相互冲突时保留各方证据并降级，低可信结果不作为字段结论。无依据时显示未知设备。高可信品牌可显示本地原创字母徽标，覆盖 Apple、华为、小米、三星、联想、TP-LINK、Synology、QNAP、Aqara 和 Tuya，未使用第三方商标图案。其他情况显示通用类别图标。
 
 ## 数据、性能与隐私
 
@@ -96,7 +96,7 @@ echo "$backup"
 
 ## 构建离线库
 
-日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.22.1`，共 40,194 个可用的 24 位前缀，文件为 772,114 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/codex/0.2.0/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
+日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.22.2`，包含 131 条设备规则、4 种 DHCP 指纹和 40,194 个可用的 24 位前缀，文件为 777,522 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/codex/0.2.0/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
 
 更新时保存 CSV 快照及校验值，修改 [规则及版本号](https://github.com/ChristianSwift/tpac-device-identification/blob/codex/0.2.0/tpac-device-identification/data/rules.json)，然后在识别包独立仓库根目录执行以下命令。直接使用最新 CSV 可能得到不同的索引和摘要。
 

@@ -52,6 +52,11 @@ assert.ok(helpers.matches(station,{...online,filters:{vlan:'208',band:'5 GHz',ss
 assert.ok(!helpers.matches(station,{...online,scope:'offline'}));
 assert.ok(!helpers.matches(station,{...online,filters:{vlan:'0'}}));
 assert.equal(helpers.avatar(unknown).children[0].src,'/assets/tpac-identification/other.svg');
+for (const [brand,confidence,expected] of [['brand-apple','high','brand-apple'],['brand-apple','medium','other'],
+	['brand-tp-link','high','brand-tp-link'],['brand-../a','high','other']]) {
+	const avatar = helpers.avatar({identification:{icon:brand,confidence:{brand:confidence}}});
+	assert.equal(avatar.children[0].src,'/assets/tpac-identification/'+expected+'.svg');
+}
 assert.equal(helpers.title(unknown),'Unknown device');
 assert.equal(helpers.duration({online:false}),'Offline');
 assert.equal(helpers.title({...station,name:'Legacy'}),'Legacy');

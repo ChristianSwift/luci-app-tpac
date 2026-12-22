@@ -37,7 +37,7 @@ PATH = f"/clients/{MAC}"
 NOW = 1797900000
 
 
-def newer(path, version="2026.12.22.2"):
+def newer(path, version="2099.01.01.2"):
     data = BUNDLED.read_bytes()
     magic, _, size, count = HEADER.unpack_from(data)
     meta = json.loads(data[HEADER.size:HEADER.size+size])
@@ -335,7 +335,7 @@ class Service(unittest.TestCase):
         f.write_bytes(b"invalid")
         with self.assertRaises(ValueError):
             library.install(f)
-        self.assertEqual(library.db.version,"2026.12.22.2")
+        self.assertEqual(library.db.version,"2099.01.01.2")
         library.rollback()
         self.assertEqual(library.db.version,old)
 
@@ -354,7 +354,7 @@ class Service(unittest.TestCase):
                 time.sleep(.01)
             self.assertEqual(self.worker.update_status,"updated")
             self.worker.refresh()
-            self.assertEqual(self.api(PATH)["client"]["identification"]["rules_version"],"2026.12.22.2")
+            self.assertEqual(self.api(PATH)["client"]["identification"]["rules_version"],"2099.01.01.2")
             self.api("/identification/rollback","POST")
             self.assertEqual(self.worker.update_status,"rolled_back")
 
@@ -461,10 +461,10 @@ class Service(unittest.TestCase):
         self.start()
         lib = self.worker.library
         lib.install(newer(self.root/"v2"))
-        lib.install(newer(self.root/"v3","2026.12.22.3"))
+        lib.install(newer(self.root/"v3","2099.01.01.3"))
         lib.db.path.write_bytes(b"damaged")
         self.worker.refresh()
-        self.assertEqual(self.worker.library.db.version,"2026.12.22.2")
+        self.assertEqual(self.worker.library.db.version,"2099.01.01.2")
         self.assertTrue(self.api("/identification/status")["active"])
         self.assertEqual(self.api("/identification/status")["error"],"invalid_database")
 
@@ -472,15 +472,15 @@ class Service(unittest.TestCase):
         self.start()
         lib = self.worker.library
         lib.install(newer(self.root/"v2"))
-        lib.install(newer(self.root/"v3", "2026.12.22.3"))
+        lib.install(newer(self.root/"v3", "2099.01.01.3"))
         with patch("tpac_identification.database.atomic_write_json", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                lib.install(newer(self.root/"v4", "2026.12.22.4"))
+                lib.install(newer(self.root/"v4", "2099.01.01.4"))
         self.start()
         lib = self.worker.library
-        self.assertEqual(lib.db.version, "2026.12.22.3")
+        self.assertEqual(lib.db.version, "2099.01.01.3")
         lib.rollback()
-        self.assertEqual(lib.db.version, "2026.12.22.2")
+        self.assertEqual(lib.db.version, "2099.01.01.2")
         lib.pointer.write_bytes(b"{")
         self.start()
         self.assertEqual(self.worker.library.current, "builtin")
