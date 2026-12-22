@@ -125,6 +125,7 @@ class Controller:
         self._client_ap: dict[str, str] = {}
         self._left_at: dict[str, float] = {}
         self._last_saved = 0.0
+        self._next_bridge_check = 0.0
         self._presence: dict[str, str] = {}
         self._presence_slot: dict[str, tuple] = {}
         self.disassoc_grace = stations.DISASSOC_GRACE
@@ -1247,6 +1248,19 @@ class Controller:
                 session.tick()
             except Exception:
                 LOG.exception("session tick failed for %s", session.remote)
+        # Legacy APs may stop sending station statistics. Recent source
+        # traffic on the AP uplink is additional evidence, never admission.
+        now = time.monotonic()
+        if now >= self._next_bridge_check:
+            self._next_bridge_check = now + 15
+            with self._lock:
+                connected = {remote[0] for remote, session in self._sessions.items() if session.established}
+                bases = {key: d["base_mac"] for key, d in self._devices.items()
+                         if d.get("source_ip") in connected and d.get("base_mac")}
+                owners = dict(self._client_ap)
+            if bases and owners:
+                rows = stations.bridge_activity(self._client_addresses.native)
+                self._stations.refresh_activity(rows, bases, owners)
         # Age silent clients even when nobody is polling /devices.
         for identity in identities:
             try:

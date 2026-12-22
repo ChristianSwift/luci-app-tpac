@@ -38,6 +38,51 @@ def make_controller(state: Path, port: int = 0) -> Controller:
         )
 
 
+class BridgeActivityTests(unittest.TestCase):
+    def test_native_fdb(self):
+        from tpac import stations
+        import io, struct
+        def raw(last, port, local, ticks):
+            return struct.pack("=6sBBIB3x", bytes([2,0,0,0,0,last]), port % 256, local, ticks, port >> 8)
+        blob = raw(1,257,0,150) + raw(2,1,1,10) + raw(3,1,0,5) + raw(3,2,0,7)
+        with mock.patch.object(Path, "open", return_value=io.BytesIO(blob)):
+            self.assertEqual(stations.bridge_activity("br-lan"),
+                             {"02:00:00:00:00:01": (257,1.5), "02:00:00:00:00:03": None})
+        self.assertEqual(stations.bridge_activity("../bad"), {})
+        with mock.patch.object(Path, "open", side_effect=FileNotFoundError):
+            self.assertEqual(stations.bridge_activity("eth0"), {})
+
+    def test_silence_vs_disassociation(self):
+        from tpac import stations
+        now = 0
+        table = stations.StationTable(clock=lambda: now)
+        table._wall = lambda: now
+        event = dict(op="assoc", mac="aa", radio=1, wlan=1, rssi=-63)
+        table.apply("ap", [event])
+        now = 130
+        table.snapshot("ap")
+        def refresh(port=1, age=2, owner="ap"):
+            table.refresh_activity({"aa": (port,age), "base": (1,1), "other": (1,2)},
+                                   {"ap":"base"}, {"aa":owner})
+        refresh(2)
+        refresh(age=125)
+        refresh(owner="other")
+        self.assertFalse(table.export()["ap"])
+        refresh()
+        self.assertEqual(len(table.export()["ap"]), 1)
+        now = 185
+        self.assertFalse(table.departures())
+        now = 260
+        table.snapshot("ap")
+        table.apply("ap", [dict(event, op="disassoc")])
+        now = 275
+        refresh()
+        now = 441
+        self.assertEqual(table.departures()[0]["left_at"],260)
+        refresh()
+        self.assertFalse(table.snapshot("ap"))
+
+
 class EventHistoryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

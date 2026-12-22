@@ -1,6 +1,8 @@
 """Wi-Fi clients reported by access points."""
 from __future__ import annotations
 
+from pathlib import Path
+import struct
 import threading
 import time
 from typing import Callable
@@ -12,6 +14,30 @@ STATS_ENTRY = 38
 STATION_TTL = 3600.0
 DISASSOC_GRACE = 180.0
 SILENT_AFTER = 120.0
+
+
+def bridge_activity(interface):
+    """Read the Linux bridge FDB once, without probing individual stations."""
+    if not interface or "/" in interface or interface in (".", ".."):
+        return {}
+    # Linux __fdb_entry has a 16-byte ABI, with age in USER_HZ (centiseconds).
+    entry = struct.Struct("=6sBBIB3x")
+    try:
+        with (Path("/sys/class/net") / interface / "brforward").open("rb") as stream:
+            raw = stream.read(4096 * entry.size)
+    except OSError:
+        return {}
+    if len(raw) % entry.size:
+        return {}
+    rows = {}
+    for mac, low, local, ticks, high in entry.iter_unpack(raw):
+        port = low | high << 8
+        if local or not port or mac[0] & 1:
+            continue
+        key = mac.hex(":")
+        # Duplicate MACs may represent different VLANs. Do not guess.
+        rows[key] = None if key in rows else (port, ticks / 100)
+    return rows
 
 
 def _mac(raw: bytes) -> str:
@@ -94,7 +120,7 @@ class StationTable:
             mac, op = event["mac"], event["op"]
             if op == "disassoc":
                 entry = table.get(mac)
-                if entry is not None and entry.get("left") is None:
+                if entry is not None and (not entry.get("left") or entry["left"].get("silent")):
                     entry["left"] = {"at": self._wall(), "radio": event["radio"], "wlan": event["wlan"]}
                 continue
             entry = table.get(mac)
@@ -117,6 +143,27 @@ class StationTable:
                     changes.append({"mac": mac, "ip": event["ip"]})
             entry["heard"] = now
         return changes
+
+    def refresh_activity(self, rows, ap_macs, owners):
+        """Extend known Wi-Fi sessions only. Explicit disassociation wins."""
+        now = self._clock()
+        with self._lock:
+            for identity, base in ap_macs.items():
+                uplink = rows.get(base.lower())
+                if not uplink:
+                    continue
+                for mac, entry in self._by_ap.get(identity, {}).items():
+                    if owners.get(mac) != identity or entry.get("radio") is None:
+                        continue
+                    if entry.get("left") and not entry["left"].get("silent"):
+                        continue
+                    record = rows.get(mac.lower())
+                    if not record or record[0] != uplink[0] or not 0 < record[1] < SILENT_AFTER:
+                        continue
+                    heard = now - record[1]
+                    if heard > entry["heard"]:
+                        entry["heard"] = heard
+                        entry["left"] = None
 
     def snapshot(self, identity: str) -> list[dict]:
         with self._lock:
@@ -143,7 +190,7 @@ class StationTable:
         for entry in table.values():
             silent = now - entry["heard"]
             if entry.get("left") is None and silent > SILENT_AFTER:
-                entry["left"] = {"at": self._wall() - silent, "radio": entry["radio"], "wlan": entry["wlan"]}
+                entry["left"] = {"at": self._wall() - silent, "radio": entry["radio"], "wlan": entry["wlan"], "silent": True}
         return [
             {**{k: v for k, v in entry.items() if k not in ("heard", "left")},
              "slot": f"radio{entry['radio']}_wlan{entry['wlan']}" if entry["radio"] is not None else None}
