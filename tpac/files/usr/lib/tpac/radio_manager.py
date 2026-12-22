@@ -104,6 +104,14 @@ class RadioManager:
         saved = self.good.get(key, {}) if self.supported(key) else {}
         return {n: dict(radio.defaults(n), **saved.get(n, {})) for n in radio.BASE}
 
+    def _restore_snapshot(self):
+        # Directory sync can fail *after* rename made the new file visible.
+        # Persist the reverted in-memory state once, without a retry loop.
+        try:
+            self.c._save_state()
+        except OSError as exc:
+            LOG.error("Could not persist the previous radio state: %s", exc)
+
     def for_join(self, key, session):
         trial = self.active.get(key)
         force = False
@@ -115,7 +123,13 @@ class RadioManager:
                 # matches. A warm KEEP must not be used to recover that trial.
                 trial.update(phase="rejoining", session=session, attempted=True,
                              deadline=time.monotonic() + 180, reason="interrupted")
-                self.c._save_state()
+                try:
+                    self.c._save_state()
+                except OSError:
+                    trial.update(phase="recovery_failed", reason="storage")
+                    trial.pop("deadline", None)
+                    self._restore_snapshot()
+                    raise
             force = trial["phase"] == "rejoining"
         return self.config(key), force
 
@@ -176,7 +190,8 @@ class RadioManager:
                 current[trial["number"]] = trial["target"]
         ready = bool(known and readings and self._available(key, session))
         idle = ready and not trial and session.can_update_pair()
-        delivered = self.c._apply_status_locked(key) == "confirmed"
+        delivery = self.c._apply_status_locked(key)
+        delivered = delivery == "confirmed"
         items = []
         count = device.get("max_radios")
         ids = set(radio.BASE) if known else set()
@@ -188,8 +203,8 @@ class RadioManager:
             cfg = current.get(n) if known else None
             sample = readings.samples.get(n) if readings else None
             after = 0
-            if trial and n == trial["number"] and trial["phase"] in (
-                    "applying", "verifying", "rolling_back", "checking_restore", "cancelling"):
+            phase = trial["phase"] if trial and n == trial["number"] else None
+            if phase in ("applying", "verifying", "rolling_back", "checking_restore", "cancelling"):
                 after = trial.get("since", 0)
             observed = readings.read(n, after) if readings else None
             reason = None
@@ -213,6 +228,11 @@ class RadioManager:
                     reason = "mismatch"
                 elif counts is None:
                     reason = "waiting" if after else "stale" if readings and n in readings.bsses else "unreported"
+            # In-flight adds necessarily produce partial inventories. Do not
+            # turn them into missing-SSID alarms while the AP is rebuilding.
+            if session and cfg and (delivery == "pending" or phase in (
+                    "applying", "rolling_back", "repairing", "cancelling")):
+                reason, counts = "waiting", None
             live = counts if cfg and cfg["enabled"] else None
             ssids = []
             for slot in control.radio_slots(networks, n):
@@ -266,6 +286,7 @@ class RadioManager:
             self.c._save_state()
         except OSError:
             self.templates[key] = items
+            self._restore_snapshot()
             raise
         return dict(ok=True, templates=copy.deepcopy(new))
 
@@ -321,6 +342,7 @@ class RadioManager:
                     self.c._save_state()
                 except OSError:
                     trial.update(phase="recovery_failed", attempted=True)
+                    self._restore_snapshot()
                     raise
                 self.c._sessions.pop(session.remote, None)
                 session.close(notify=True)
@@ -379,7 +401,7 @@ class RadioManager:
             self._send(key, trial, phase)
         except (OSError, ValueError):
             self.active.pop(key, None)
-            self.c._save_state()
+            self._restore_snapshot()
             raise
         return dict(ok=True, phase=phase, token=trial["token"], diff=diff, ssids=affected)
 
@@ -533,6 +555,7 @@ class RadioManager:
             self.good[key] = previous
             self.active[key] = t
             if keep:
+                self._restore_snapshot()
                 self.rollback(key, "storage")
             else:
                 self.failed(key, "storage")

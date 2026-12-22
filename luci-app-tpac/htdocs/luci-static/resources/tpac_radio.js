@@ -132,7 +132,10 @@ function panel(dev) {
 		var repair = E('details',{},[E('summary',{},[_('Missing a wireless network?')]),
 			box('muted',[_('Check that the SSID is visible and the client supports this channel. Rebuild only if it is still missing.')]),
 			box('row',[rebuild])]);
-		var card = box('column tp-rf-card',[title,report,ssids,rescan,basic,advanced,templates,hint,controls,repair]);
+		var card = box('column tp-rf-card',[
+			box('column',[title,report,ssids,rescan]),
+			box('column',[basic,advanced,templates,hint,controls,repair])
+		]);
 		var fields = {}, dirty = {}, original = {}, row, templateKey, choices, canChange, previousCondition;
 		function patch() {
 			var result = {};
@@ -232,7 +235,7 @@ function panel(dev) {
 				if (w.reported_clients != null) desc.push(_('Clients')+' '+w.reported_clients);
 				if (w.last_replay) desc.push(w.last_replay.code === 0 ? _('SSID replay acknowledged') :
 					w.last_replay.code == null ? _('Timed out') : _('AP result code %s').format(w.last_replay.code));
-				else if (w.listed_at_join === false && w.reported == null && r.condition !== 'disabled') desc.push(_('Absent from the pre-configuration inventory'));
+				else if (w.listed_at_join === false && w.reported == null && !['disabled','waiting'].includes(r.condition)) desc.push(_('Absent from the pre-configuration inventory'));
 				return box(w.reported === false ? 'problem' : 'muted',[document.createTextNode(desc.join(' · '))]);
 			}));
 			Object.keys(fields).forEach(function (k) {
@@ -263,19 +266,23 @@ function panel(dev) {
 			advanced.hidden = !r.desired;
 			var changed = !!Object.keys(dirty).length;
 			repair.hidden = !edit || !dev.connected || locked || !r.can_repair || changed;
-			if (r.condition === 'missing_ssid' && previousCondition !== r.condition) repair.open = true;
-			previousCondition = r.condition;
+			if (!repair.hidden && r.condition === 'missing_ssid' && previousCondition !== r.condition) repair.open = true;
+			previousCondition = repair.hidden ? null : r.condition;
 			rebuild.disabled = busy || repair.hidden;
 			controls.hidden = !edit || (!hasOptions && !changed);
 			save.disabled = !canChange || !changed || busy || !!conflict;
 			apply.disabled = save.disabled || r.can_apply === false;
 			clear.disabled = !changed || busy;
 			loadTemplates();
+			var missing = (dev.radio_status || []).find(function (other) { return other.condition === 'missing_ssid'; });
+			hint.hidden = !conflict && !repair.hidden && r.condition === 'missing_ssid';
 			hint.className = conflict ? 'tp-problem' : 'tp-muted';
 			hint.textContent = conflict || (hasOptions && edit ? _('Only verified settings can be changed. Templates contain the changed fields only.') :
 				_('Read-only. Radio controls require a supported AP, firmware and active dual-band configuration.'));
 			if (!conflict && canChange && r.can_apply === false)
-				hint.textContent = _('Waiting for current AP radio reports');
+				hint.textContent = missing ? [missing.band, conditions.missing_ssid,
+					changed && r.can_repair && r.condition === 'missing_ssid' ? _('Discard changes') : ''].filter(Boolean).join(' · ') :
+					_('Waiting for current AP radio reports');
 		};
 		return card;
 	}

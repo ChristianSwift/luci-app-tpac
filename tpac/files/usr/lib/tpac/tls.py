@@ -167,6 +167,11 @@ class DtlsSession:
                         self._local_ip, country=self._country, networks=self._networks_for(),
                         ap_mac=self._ap_mac, identity=self._ac_identity)
                     if self._legacy_radio:
+                        # This firmware always lists WLANs, including an
+                        # empty list for an inactive radio. Its first PHY
+                        # report can precede both initial inventories.
+                        if self._firmware == radio.MODEL[2]:
+                            self.radio.reporting_slots = True
                         settings, recover = self._radio_for(self) if self._radio_for else (None, False)
                         self._expected = radio.expected(settings) if settings else control.LEGACY_EXPECTED
                         self._config.use_legacy_radio(settings, force_rebuild=recover)
@@ -245,17 +250,12 @@ class DtlsSession:
         if self._factory_reset is not None and self._answer_factory_reset(message):
             return
         if wlan is not None or control.is_config_update_response(message):
-            if not control.matches_request(self._awaiting, message):
+            literal = bool(self._live_update or self._radio_request
+                           or (self._legacy_radio and self._firmware == radio.MODEL[2]))
+            if not control.matches_request(self._awaiting, message, literal_wlan=literal):
                 return
         if wlan is not None:
             slot, code = wlan
-            if self._live_update or self._radio_request:
-                # Legacy Add WLAN responses use the literal (radio, WLAN)
-                # in vendor 31. Delete responses only contain the result.
-                for kind, data in capwap_control.vendor_payloads(message):
-                    if kind == 31 and len(data) >= 2:
-                        if control.wlan_request_slot(self._awaiting) != f"radio{data[0]}_wlan{data[1]}":
-                            return
             slot = control.wlan_request_slot(self._awaiting) or slot
             if (code == 0 and self._legacy_radio and slot in wp.SLOT_BY_NAME
                     and any(k == wp.ELEMENT_WLAN for k, _ in capwap_control.elements(self._awaiting))):

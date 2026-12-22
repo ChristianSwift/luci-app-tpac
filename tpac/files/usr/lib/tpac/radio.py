@@ -22,7 +22,7 @@ RANGES = {"power": (10, 20), "beacon": (40, 1000), "dtim": (1, 255), "rts": (1, 
           "max_clients": (1, 100), "reject": (-95, -40), "kick": (-95, -40)}
 # Only populate an editable choice after testing both application and recovery.
 VERIFIED = {
-    1: dict(enabled=[True, False], channel=[1, 6, 11], width=[20, 40], power=[17, 20],
+    1: dict(enabled=[True, False], channel=[1, 6, 11], width=[20, 40], mode=[6, 5], power=[17, 20],
             beacon=[100, 110], reject=[0, -85], kick=[0, -90]),
     2: dict(enabled=[True, False], channel=[36, 40, 44, 48], width=[20, 40, 80],
             mode=[9, 7], power=[17, 20], beacon=[100, 110], reject=[0, -85], kick=[0, -90]),
@@ -181,6 +181,7 @@ class Readings:
         self.wlans = {}
         self.inventory = None
         self.bsses = {}
+        self.slots_changed_at = {}
         self.reporting_slots = False
         self.last_add = {}
 
@@ -196,7 +197,10 @@ class Readings:
         current = reports(message)
         for n, entries in slot_reports(message).items():
             self.reporting_slots = True
-            self.bsses[n] = (time.monotonic(), int(time.time()), entries)
+            now = time.monotonic()
+            if n not in self.bsses or self.bsses[n][2] != entries:
+                self.slots_changed_at[n] = now
+            self.bsses[n] = (now, int(time.time()), entries)
         for n, data in current.items():
             self.samples[n] = (time.monotonic(), int(time.time()), data)
         return current

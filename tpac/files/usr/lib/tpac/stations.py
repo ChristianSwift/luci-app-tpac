@@ -15,6 +15,9 @@ STATION_TTL = 3600.0
 DISASSOC_GRACE = 180.0
 SILENT_AFTER = 120.0
 EXPLICIT_GRACE = 10.0
+# The V2 sends per-WLAN counts and station RSSI on independent timers.
+# Pair a signal list with the preceding inventory within one RSSI cycle.
+INVENTORY_SKEW = 35.0
 
 
 def bridge_activity(interface):
@@ -110,20 +113,29 @@ class LegacyAssociations:
         number, signals = survey
         previous = self.surveys.pop(number, None)
         slot = None
-        counts = readings.slots(number, now - 3)
+        counts = readings.slots(number)
         if (not signals or not counts or sum(counts.values()) != len(signals)
-                or not readings.complete(number, networks, now - 3)):
+                or not readings.complete(number, networks)):
             return []
         occupied = [k for k, total in counts.items() if total]
         if len(occupied) == 1:
             txid = cc.transaction_id(message)
             candidate = occupied[0]
+            reported = readings.bsses[number][0]
+            recent = 0 <= now - reported <= INVENTORY_SKEW
             if previous:
-                stamp, last_tx, last_slot, last_macs = previous
-                if (10 <= now - stamp <= 70 and txid != last_tx and candidate == last_slot
-                        and signals.keys() == last_macs):
-                    slot = candidate
-            self.surveys[number] = now, txid, candidate, set(signals)
+                stamp, last_tx, last_slot, last_macs, last_report = previous
+                if (candidate == last_slot and signals.keys() == last_macs and now - stamp <= 70
+                        and readings.slots_changed_at[number] <= last_report):
+                    if reported == last_report:
+                        # Another 51 can arrive before the next 45. Keep the
+                        # first sample but never count one inventory twice.
+                        self.surveys[number] = previous
+                    elif (recent and stamp < reported and now - stamp >= 10
+                          and 10 <= reported - last_report <= 70 and txid != last_tx):
+                        slot = candidate
+            if recent and number not in self.surveys:
+                self.surveys[number] = now, txid, candidate, set(signals), reported
         return [dict(op="signal", mac=mac, radio=number, rssi=rssi, wlan=slot)
                 for mac, rssi in signals.items() if mac not in self.pending]
 

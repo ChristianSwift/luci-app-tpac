@@ -1,4 +1,5 @@
 """Synthetic radio frames, independent of the optional identification library."""
+import itertools
 import json
 import sys
 import tempfile
@@ -55,9 +56,12 @@ class WireTests(unittest.TestCase):
             for field in ("reject", "kick"):
                 with self.assertRaises(ValueError):
                     radio.validate(n, {field: -45}, writable=True)
-        for n, mode in ((1, 3), (1, 5), (2, 8)):
+        for n, mode in ((1, 3), (2, 8)):
             with self.assertRaises(ValueError):
                 radio.validate(n, dict(mode=mode), writable=True)
+        radio.template(1, dict(mode=5, width=20))
+        with self.assertRaises(ValueError):
+            radio.template(1, dict(mode=5, width=40))
         with self.assertRaises(ValueError):
             radio.combination(radio.validate(2, dict(mode=7, width=80)))
 
@@ -103,6 +107,35 @@ class WireTests(unittest.TestCase):
             self.assertEqual(before, (r.samples, r.bsses))
         self.assertFalse(radio.slot_reports(packet(second + wp._tlv(37,
             cc.VENDOR_ID + bytes.fromhex("0000002d0006010001")))))
+
+    def test_verified_combinations_match_live_and_join_frames(self):
+        networks = {slot: wp.WifiNetwork(slot) for slot in (*control.LEGACY_PAIR, "radio1_wlan3")}
+        defaults = {n: radio.defaults(n) for n in radio.BASE}
+        for n, allowed in radio.VERIFIED.items():
+            choices = {k: v for k, v in allowed.items() if k != "enabled"}
+            for values in itertools.product(*choices.values()):
+                patch = dict(zip(choices, values))
+                cfg = radio.validate(n, patch, writable=True)
+                if (cfg["mode"] == 7 and cfg["width"] == 80 or
+                        cfg["mode"] == 5 and cfg["width"] != 20):
+                    with self.assertRaises(ValueError):
+                        radio.combination(cfg)
+                    continue
+                radio.combination(cfg)
+                seq = control.ConfigSequence(networks=networks)
+                seq.use_legacy_radio({**defaults, n: cfg}, force_rebuild=True)
+                live = radio.request(n, cfg, 0xCE)
+                self.assertTrue(control.is_well_formed(live))
+                self.assertEqual(cc.elements(live), cc.elements(next(
+                    msg for msg in seq._pending if msg[12] == n + 12)))
+                fields = dict(cc.elements(live))
+                self.assertEqual((fields[1028][2], int.from_bytes(fields[1041][2:], "big"),
+                                  int.from_bytes(fields[1046][10:12], "big")),
+                                 (cfg["channel"], cfg["power"], cfg["beacon"]))
+                adv = next(v[10:] for k, v in cc.elements(live) if k == 37 and v[6:8] == b'\x00\x08')
+                self.assertEqual(tuple(adv[:3]), (n, cfg["mode"], {20: 0, 40: 1, 80: 3}[cfg["width"]]))
+                self.assertEqual(adv[16:], bytes([bool(cfg["reject"]), cfg["reject"] & 255,
+                                                  bool(cfg["kick"]), cfg["kick"] & 255]))
 
     def test_bundle(self):
         for number in (1, 2):
@@ -278,6 +311,38 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(self.phase(), "rolled_back")
         self.assertEqual(self.state_of_ap()["apply_status"],"confirmed")
 
+    def test_join_wlan_reply_must_refer_to_the_requested_slot(self):
+        self.s._firmware = radio.MODEL[2]
+        self.s._on_wlan_confirmed = mock.Mock()
+        slot = "radio1_wlan2"
+        msg = wp.encode(wp.SLOT_BY_NAME[slot], 27, self.pair[slot])
+        self.s._send_config(msg)
+        self.wlan_reply(slot="radio1_wlan3")
+        binding = cc.VENDOR_ID + bytes.fromhex("0000001f00060102") + bytes(4)
+        for values in ([binding[:8]], [binding[:-1]], [binding + b"\0"], [binding, binding],
+                       [binding[:8] + bytes.fromhex("000101")]):
+            payload = wp._tlv(33, bytes(4)) + b"".join(wp._tlv(37, value) for value in values)
+            bad = bytearray(cc.build(cc.WLAN_CONFIG_RESPONSE, msg[12], payload))
+            bad[9:11] = cc.VENDOR_MARKER
+            self.s._answer_control(bytes(bad))
+            self.assertEqual(self.s._awaiting, msg)
+        self.s._on_wlan_confirmed.assert_not_called()
+        self.assertEqual(self.s._awaiting, msg)
+        self.wlan_reply()
+        self.s._on_wlan_confirmed.assert_called_once_with(slot)
+
+    def test_trial_waits_for_a_single_complete_ack(self):
+        self.apply()
+        self.s.tick()
+        req = self.s._awaiting
+        ok = wp._tlv(33, bytes(4))
+        for data in (ok + b"\0", ok + wp._tlv(33, (2).to_bytes(4, "big")), wp._tlv(33, bytes(3))):
+            self.s._answer_control(cc.build(cc.CONFIG_UPDATE_RESPONSE, req[12], data))
+            self.assertEqual(self.s._awaiting, req)
+            self.assertEqual(self.phase(), "applying")
+        self.answer()
+        self.assertEqual(self.phase(), "verifying")
+
     def test_rescan_advice_is_per_session_and_is_not_confirmation(self):
         self.apply()
         self.answer(replay=False)
@@ -393,13 +458,17 @@ class RadioTrials(unittest.TestCase):
         v = cc.VENDOR_ID + bytes.fromhex("0000002d") + len(value).to_bytes(2,"big") + value
         self.s._answer_control(cc.build(cc.WTP_EVENT_REQUEST, 78, wp._tlv(37,v)))
 
-    def survey(self, at, tx, counts=(1, 0), *, age=0, **options):
-        self.s._on_stations = lambda events: self.c._client_events(self.key, events)
+    def station_counts(self, at, counts):
         entries = b"".join(bytes([k, 0, count]) for k, count in enumerate(counts, 2))
         value = bytes([1, 0, len(counts)]) + entries
         body = cc.VENDOR_ID + bytes.fromhex("0000002d") + len(value).to_bytes(2,"big") + value
-        with mock.patch("time.monotonic", return_value=at - age):
+        with mock.patch("time.monotonic", return_value=at):
             self.s._answer_control(cc.build(9, 78, wp._tlv(37, body)))
+
+    def survey(self, at, tx, counts=(1, 0), *, age=0, **options):
+        self.s._on_stations = lambda events: self.c._client_events(self.key, events)
+        if counts is not None:
+            self.station_counts(at - age, counts)
         with mock.patch("time.monotonic", return_value=at):
             self.s._answer_control(signals(tx, **options))
 
@@ -422,7 +491,7 @@ class RadioTrials(unittest.TestCase):
         self.survey(100, 4)  # repeated transaction
         self.survey(101, 5)  # duplicate cycle
         self.survey(180, 6)  # too late
-        self.survey(210, 7, age=4)
+        self.survey(220, 7, age=36)
         self.survey(240, 8)
         self.survey(270, 9, (0, 1))  # changed slot
         self.survey(300, 10, (0, 1), macs=(bytes.fromhex("02000001020a"),))
@@ -440,6 +509,35 @@ class RadioTrials(unittest.TestCase):
         self.assertFalse(self.c._client_ap)
         self.assertFalse(self.c._stations.snapshot(self.key))
 
+    def test_independent_wlan_and_rssi_timers_require_two_inventories(self):
+        self.s._firmware = radio.MODEL[2]
+        self.survey(30, 1, age=4)
+        self.survey(60, 2, None)  # Same WLAN report, another RSSI cycle.
+        self.assertFalse(self.c._client_ap)
+        self.survey(90, 3, age=18)
+        row, = self.c._stations_locked(self.key)
+        self.assertEqual((row["slot"], row["ssid"]), ("radio1_wlan2", "Test24"))
+
+    def test_intervening_inventory_change_resets_inference(self):
+        self.s._firmware = radio.MODEL[2]
+        self.survey(40, 3, age=19)
+        self.station_counts(45, (0, 1))
+        self.survey(70, 4, age=16)
+        self.assertFalse(self.c._client_ap)
+        self.station_counts(75, (0, 0))
+        self.survey(100, 5, age=21)
+        self.assertFalse(self.c._client_ap)
+        self.survey(130, 6, age=11)
+        self.assertTrue(self.c._client_ap)
+
+    def test_old_wlan_or_a_burst_cannot_restore_a_client(self):
+        self.s._firmware = radio.MODEL[2]
+        self.survey(40, 3, age=36)
+        self.survey(70, 4, age=36)
+        self.survey(100, 5)
+        self.survey(130, 6, age=29)  # WLAN reports just one second apart.
+        self.assertFalse(self.c._client_ap)
+
     def test_rssi_never_overrides_explicit_departure_or_other_ap(self):
         self.s._firmware = radio.MODEL[2]
         e = dict(op="assoc", mac="02:00:00:01:02:03", radio=1, wlan=2, rssi=-62)
@@ -454,6 +552,27 @@ class RadioTrials(unittest.TestCase):
         self.survey(120, 7)
         self.assertEqual(self.c._client_ap[e["mac"]], "other")
         self.assertFalse(self.c._stations.snapshot(self.key))
+
+    def test_partial_replay_waits_without_raising_false_ssid_alarm(self):
+        self.inventory(1, 2, 3)
+        self.inventory(2, 1)
+        self.apply()
+        self.answer(replay=False)
+        self.wlan_reply()
+        self.readback(6)
+        self.inventory(1, 2)
+        low, high = self.state_of_ap()["radio_status"]
+        self.assertEqual(low["condition"], "waiting")
+        self.assertIsNone(low["reported_wlans"])
+        self.assertIsNone(low["ssids"][1]["reported"])
+        self.assertEqual(high["reported_wlans"], 1)
+        self.assertIsNone(high["condition"])
+        self.wlan_reply()
+        self.inventory(1, 2, 3)
+        self.inventory(2, 1)
+        self.readback(6)
+        self.assertEqual(self.phase(), "confirming")
+        self.assertTrue(self.state_of_ap()["radio_status"][0]["ssids"][1]["reported"])
 
     def test_post_ack_inventory_burst_on_apply_and_restore(self):
         self.inventory(1,2,3)
@@ -627,6 +746,27 @@ class RadioTrials(unittest.TestCase):
         self.inventory(1,2,3)
         self.assertTrue(self.s._tag_pending)
 
+    def test_verified_firmware_requires_the_first_wlan_inventory(self):
+        # A missing first type 45 must not select the legacy PHY-only path.
+        s = self.s
+        s._on_event = mock.Mock()
+        s._config = control.ConfigSequence(networks=self.pair)
+        s._hardware, s._firmware = radio.MODEL[1:]
+        s.radio = radio.Readings()
+        s._answer_control(cc.build(cc.JOIN_REQUEST, 1, wp._tlv(37, radio.MODEL[0].encode())))
+        s._config.reuse()
+        s._sync.action = s._sync.REBUILD
+        s._wait_radios = True
+        s._verify_started = time.monotonic()
+        self.readback()
+        self.assertFalse(s._tag_pending)
+        self.assertIsNone(s.radio.complete(1, self.pair))
+        self.assertFalse(s.radio.layout_matches(control.LEGACY_EXPECTED, self.pair))
+        self.inventory(1, 2, 3)
+        self.assertFalse(s._tag_pending)
+        self.inventory(2, 1)
+        self.assertTrue(s._tag_pending)
+
     def test_join_tag_rechecks_both_bands_after_the_last_ack(self):
         self.s._on_event = mock.Mock()
         self.inventory(1, 2, 3)
@@ -708,18 +848,60 @@ class RadioTrials(unittest.TestCase):
             self.rpc("repair", number=1, ssids=["Test24", "Guest"])
 
     def test_disk_failure_before_send_aborts(self):
-        with mock.patch.object(self.c, "_save_state", side_effect=OSError("full")):
+        with mock.patch.object(self.c, "_save_state", side_effect=OSError("full")), self.assertLogs(
+            "tpac.radio", level="ERROR"
+        ):
             with self.assertRaises(ApiError):
                 self.apply()
         self.assertIsNone(self.s._radio_request)
         self.assertNotIn(self.key, self.c.radios.active)
+
+    def test_directory_sync_error_prevents_dispatch(self):
+        with mock.patch("tpac.persist.os.fsync", side_effect=[None, OSError("I/O"), None, None]):
+            with self.assertRaises(ApiError):
+                self.apply()
+        self.assertIsNone(self.s._radio_request)
+        self.assertNotIn(self.key, self.c.radios.active)
+        self.assertNotIn(self.key, make_controller(self.state).radios.active)
+
+    def test_directory_sync_failure_after_keep_reinstates_pending_before_rollback(self):
+        res = self.apply()
+        self.answer()
+        self.readback(6)
+        self.rpc("confirm", token=res["token"])
+        with mock.patch("tpac.persist.os.fsync", side_effect=[None, OSError("I/O"), None, None]):
+            self.answer()
+        self.assertEqual(self.phase(), "rolling_back")
+        restarted = make_controller(self.state)
+        self.assertEqual(restarted.radios.config(self.key)[1]["channel"], 1)
+        self.assertEqual(restarted.radios.active[self.key]["phase"], "recovering")
+        self.answer()
+        self.readback()
+        self.answer()
+        self.assertNotIn(self.key, make_controller(self.state).radios.active)
+
+    def test_directory_sync_failure_cannot_publish_template_or_retry_recovery(self):
+        with mock.patch("tpac.persist.os.fsync", side_effect=[None, OSError("I/O"), None, None]):
+            with self.assertRaises(ApiError):
+                self.rpc("save", number=1, patch={"channel": 6}, name="Lost")
+        self.assertNotIn("Lost", make_controller(self.state).radios.templates.get(self.key, {}))
+        self.apply()
+        restarted = make_controller(self.state)
+        with mock.patch("tpac.persist.os.fsync", side_effect=[None, OSError("I/O"), None, None]):
+            with self.assertRaises(OSError):
+                restarted.radios.for_join(self.key, self.s)
+        self.assertEqual(restarted.radios.active[self.key]["phase"], "recovery_failed")
+        self.assertFalse(restarted.radios.for_join(self.key, self.s)[1])
+        self.assertFalse(make_controller(self.state).radios.for_join(self.key, self.s)[1])
 
     def test_failed_persistence_after_tag_requires_restore(self):
         res = self.apply()
         self.answer()
         self.readback(6)
         self.rpc("confirm",token=res["token"])
-        with mock.patch.object(self.c, "_save_state", side_effect=OSError("full")):
+        with mock.patch.object(self.c, "_save_state", side_effect=OSError("full")), self.assertLogs(
+            "tpac.radio", level="ERROR"
+        ):
             self.answer()
         self.assertEqual(self.phase(),"rolling_back")
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"],1)

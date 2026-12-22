@@ -408,6 +408,10 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 /* Radio status and per-band pending changes */
 .tpac .tp-rf-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:var(--gap); align-items:start; }
 .tpac .tp-rf-card { border:1px solid var(--edge); padding:14px; border-radius:10px; }
+/* Keep parameter rows aligned even when one radio has extra SSIDs. */
+@supports (grid-template-rows:subgrid) {
+ .tpac .tp-rf-card { display:grid; grid-row:span 2; grid-template-rows:subgrid; grid-template-columns:minmax(0,1fr); align-items:start; align-self:stretch; }
+}
 .tpac .tp-rf-card strong { font-size:1.1em; }
 .tpac .tp-rf-line { display:grid; align-items:center; gap:8px; grid-template-columns:1fr minmax(0,1.35fr) 1fr; padding:6px 3px; border-bottom:1px solid var(--edge); }
 .tpac .tp-rf-line > * { min-width:0; }

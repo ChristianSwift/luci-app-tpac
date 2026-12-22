@@ -29,7 +29,7 @@ class Inventory:
                  dtim=1, beacon=100, short_gi=True, wmm=True, max_clients=256, kick=0, reject=0, rts=2346),
                  ack=dict(code=0, scope="join", at=self.now), observed=None, observed_at=None,
                  source=None, condition="unreported",
-                 allowed=dict(enabled=[True, False], channel=[1,6,11], width=[20,40], power=[17,20], beacon=[100,110], reject=[0,-85], kick=[0,-90]),
+                 allowed=dict(enabled=[True, False], channel=[1,6,11], width=[20,40], mode=[6,5], power=[17,20], beacon=[100,110], reject=[0,-85], kick=[0,-90]),
                  can_repair=True, ssids=[dict(ssid="Workshop", slot="radio1_wlan2", vlan=0, hidden=False, listed_at_join=True)]),
             dict(radio_id=2, band="5 GHz", desired=dict(enabled=True, channel=36, width=80, mode=9, power=20,
                  dtim=1, beacon=100, short_gi=True, wmm=True, max_clients=256, kick=0, reject=0, rts=2346),

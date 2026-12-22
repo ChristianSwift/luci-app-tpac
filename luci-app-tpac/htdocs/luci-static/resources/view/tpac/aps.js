@@ -415,10 +415,17 @@ return view.extend({
 		if (blocks.length === 1)
 			blocks.push(box('card tp-empty', [cards.icon('ap'), _('No adopted access points')]));
 
-		var root = cards.root('aps', blocks);
+		var root = cards.root('aps', blocks), nextRefresh = 0;
 		function tick() {
 			if (!root.isConnected) { poll.remove(tick); return; }
 			if (document.hidden) return;
+			// Use a single request for all APs. Only an active, timed radio
+			// operation needs faster updates than the normal ten-second poll.
+			var now = performance.now();
+			if (now < nextRefresh && !devices.some(function (d) {
+				return byId.has(idOf(d)) && d.radio_transaction && d.radio_transaction.remaining != null;
+			})) return;
+			nextRefresh = now + 9500;
 			return callAps().then(function (result) {
 				if (!Array.isArray(result.devices)) return;
 				result.devices.forEach(function (latest) {
@@ -427,7 +434,7 @@ return view.extend({
 				});
 			}).catch(function () { /* Retry without erasing unsaved edits. */ });
 		}
-		if (byId.size) requestAnimationFrame(function () { if (root.isConnected) poll.add(tick,10); });
+		if (byId.size) requestAnimationFrame(function () { if (root.isConnected) poll.add(tick,2); });
 		return root;
 	},
 

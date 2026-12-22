@@ -172,12 +172,33 @@ def radio_slots(networks, number):
                   key=lambda k: (k not in LEGACY_PAIR, wp.SLOT_BY_NAME[k].wlan_id))
 
 
-def matches_request(request: bytes | None, response: bytes) -> bool:
+def matches_request(request: bytes | None, response: bytes, *, literal_wlan=False) -> bool:
     """A delayed or duplicate ACK must never clear a different transaction."""
     if not request or not is_well_formed(response) or request[12] != response[12]:
         return False
-    if wlan_request_slot(request) is not None:
-        return wlan_response_slot(response) is not None
+    # Reject ambiguous or partial results. An absent result is handled
+    # by the caller as a negative response, including on wired ports.
+    fields = cc.elements(response)
+    if (sum(4 + len(data) for _, data in fields) != len(response) - cc.CONTROL_HEADER
+            or [len(data) for kind, data in fields if kind == 33] not in ([], [4])):
+        return False
+    slot = wlan_request_slot(request)
+    if slot is not None:
+        if wlan_response_slot(response) is None:
+            return False
+        if literal_wlan:
+            # V2 Add replies identify the radio and WLAN in vendor 31.
+            # Deletes can carry a bare result. Do not treat a truncated
+            # or repeated binding as an absent optional element.
+            bound = False
+            for kind, data in fields:
+                if kind != cc.VENDOR_ELEMENT or data[:4] != cc.VENDOR_ID or data[6:8] != b"\x00\x1f":
+                    continue
+                if (bound or len(data) < 12 or int.from_bytes(data[8:10], "big") != len(data) - 10
+                        or slot != f"radio{data[10]}_wlan{data[11]}"):
+                    return False
+                bound = True
+        return True
     return request[8:12] == bytes((0, 0, 0, cc.CONFIG_UPDATE_REQUEST)) and response[8:12] == bytes((0, 0, 0, cc.CONFIG_UPDATE_RESPONSE))
 
 

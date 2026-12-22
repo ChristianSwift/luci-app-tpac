@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -269,6 +271,33 @@ class DashboardTests(unittest.TestCase):
 
 
 class PersistTests(unittest.TestCase):
+    def test_commit_orders_data_and_directory_sync(self):
+        events = []
+        fsync, replace = os.fsync, os.replace
+
+        def sync(fd):
+            info = os.fstat(fd)
+            if stat.S_ISDIR(info.st_mode):
+                events.append("directory")
+            else:
+                self.assertEqual(stat.S_IMODE(info.st_mode), 0o640)
+                events.append("file")
+            fsync(fd)
+
+        def rename(source, target):
+            replace(source, target)
+            events.append("replace")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            path.write_text("{}")
+            with mock.patch("tpac.persist.os.fsync", side_effect=sync), mock.patch(
+                "tpac.persist.os.replace", side_effect=rename
+            ):
+                atomic_write_json(path, {"pending": True}, mode=0o640)
+            self.assertEqual(events, ["file", "replace", "directory"])
+            self.assertEqual(json.loads(path.read_text()), {"pending": True})
+
     def test_atomic_write_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state.json"
