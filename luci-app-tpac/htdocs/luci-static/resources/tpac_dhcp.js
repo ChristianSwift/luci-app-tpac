@@ -3,8 +3,7 @@
 'require rpc';
 'require ui';
 
-// Use the current LuCI session's permissions and staging area. Never commit
-// DHCP changes or request extra network privileges on behalf of a TPAC user.
+// Use the existing LuCI session. Commit only an isolated DHCP reservation change.
 function call(object, method, params) {
 	return rpc.declare({object:object,method:method,params:params,reject:true});
 }
@@ -12,6 +11,8 @@ var access = call('session','access',['scope','object','function']);
 var sections = call('uci','get',['config','type']);
 var interfaces = call('network.interface','dump',[]);
 var leases = call('luci-rpc','getDHCPLeases',[]);
+var pending = call('uci','changes',['config']);
+var commit = call('uci','commit',['config']);
 var add = call('uci','add',['config','type','values']);
 var set = call('uci','set',['config','section','values']);
 var remove = call('uci','delete',['config','section','option']);
@@ -83,52 +84,73 @@ function stage(c, old, ip) {
 	});
 }
 
+function applyReservation(c, host, next) {
+	var conflict = _('Other DHCP changes are pending. Review them in LuCI before continuing.');
+	return pending('dhcp').then(function (result) {
+		if (!Array.isArray(result.changes) || result.changes.length) throw Error(conflict);
+		return stage(c,host,next);
+	}).then(function (result) {
+		var section = host ? host['.name'] : result.section;
+		return pending('dhcp').then(function (result) {
+			var changes = result.changes;
+			// A second tab may have edited DHCP since the first check.
+			var expected = host ? (next === null ? [['remove',section]] : [['set',section,'ip',next]]) :
+				[['add',section,'host'],['list-add',section,'mac',c.mac.toUpperCase()],['set',section,'ip',next]];
+			if (host && next === null && changes.length === 1 && changes[0][2] === 'ip')
+				expected[0].push('ip');
+			if (!section || changes.length !== expected.length || !expected.every(function (item) {
+				return changes.some(function (change) { return JSON.stringify(change) === JSON.stringify(item); });
+			})) throw Error(conflict);
+			return commit('dhcp');
+		});
+	});
+}
+
 function panel(c) {
 	var heading = _('Fixed IPv4 (DHCP)'), body = E('div',{'class':'tp-column'});
 	var link = E('a',{href:L.url('admin','network','dhcp')},[_('Open DHCP settings')]);
-	var start = E('button',{type:'button','class':'btn cbi-button',click:open},[heading]);
-	var panelNode = E('div',{'class':'tp-column'},[start,body]);
-	function open() {
-		start.disabled = true;
+	function open(message) {
 		return load(c).then(function (state) {
 			var host = state.host, ip = host && host.ip || '';
 			body.replaceChildren(E('strong',{},[heading + ' · ' + (ip || _('No reservation'))]));
-			start.hidden = true;
 			if (state.ambiguous || !/^([0-9a-f][02468ace]:)([0-9a-f]{2}:){4}[0-9a-f]{2}$/i.test(c.mac) || /^00(:00){5}$/.test(c.mac)) {
 				body.append(_('Manage this device in DHCP settings.'),link);
 				return;
 			}
 			if (!state.write) { body.append(_('DHCP write permission required.')); return; }
-			var input = E('input',{type:'text',inputmode:'decimal',maxlength:15,'aria-label':heading,placeholder:_('IPv4 address')});
+			var status = E('div',{role:'status'});
+			var input = E('input',{type:'text',inputmode:'decimal',maxlength:15,'aria-label':heading,
+				placeholder:_('IPv4 address'),input:refresh});
 			input.value = ip || (c.online !== false && address(c.ip) != null ? c.ip : '');
-			var status = E('div',{role:'status'}), actions = E('div',{'class':'tp-row'});
-			function button(label, value) {
-				var btn = E('button',{type:'button','class':'btn cbi-button',click:function () {
-					var next = value();
-					if (next === ip) { status.textContent = _('This address is already reserved.'); return; }
-					Array.from(actions.children).forEach(function (b) { b.disabled = true; });
-					return stage(c,host,next).then(function () {
-						body.replaceChildren(E('strong',{},[heading + ' · ' + (next || _('No reservation'))]),
-							E('p',{role:'status'},[_('Pending changes. Close this panel and apply in LuCI. The client must renew its DHCP lease.')]),link);
-						return ui.changes.init();
-					}).catch(function (e) {
-						status.textContent = e.message || _('Request failed');
-						Array.from(actions.children).forEach(function (b) { b.disabled = false; });
-					});
-				}},[label]);
-				actions.append(btn);
+			var action = E('button',{type:'button','class':'btn cbi-button',click:function () {
+				var next = ip && input.value.trim() === ip ? null : input.value.trim();
+				input.disabled = action.disabled = true;
+				status.textContent = '';
+				return applyReservation(c,host,next).then(function () {
+					return open(next === null ? _('Reservation removed. The current lease may keep the same IP.') :
+						next === c.ip ? _('Reservation applied.') :
+						_('Reservation applied. Reconnect Wi-Fi or renew DHCP on the device to use the new IP.'));
+				}).catch(function (e) {
+					status.textContent = e.message || _('Request failed');
+					input.disabled = action.disabled = false;
+					body.append(link);
+					return ui.changes.init();
+				});
+			}});
+			function refresh() {
+				action.textContent = !ip ? _('Reserve') : input.value.trim() === ip ? _('Remove reservation') : _('Update');
+				action.disabled = !input.value.trim();
+				status.textContent = '';
 			}
-			if (c.online !== false && address(c.ip) != null && ip !== c.ip)
-				button(_('Reserve current IP'),function () { return c.ip; });
-			button(_('Set fixed IP'),function () { return input.value.trim(); });
-			if (ip) button(_('Remove reservation'),function () { return null; });
-			body.append(input,actions,status,E('small',{},[_('Uses the local DHCP server and this MAC address. Apply in LuCI, then renew the lease.')]),link);
+			refresh();
+			status.textContent = message || '';
+			body.append(E('div',{'class':'tp-reservation'},[input,action]),status);
 		}).catch(function () {
-			start.disabled = false;
 			body.replaceChildren(_('Could not read OpenWrt DHCP settings.'),link);
 		});
 	}
-	return panelNode;
+	open('');
+	return body;
 }
 
 return baseclass.extend({panel:panel});

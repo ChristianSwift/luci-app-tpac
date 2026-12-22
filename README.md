@@ -1,6 +1,6 @@
 # luci-app-tpac
 
-[![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载测试版](https://github.com/ChristianSwift/luci-app-tpac/releases) · [下载主分支构建（Actions）](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [ISAPI 开发指南](docs/isapi.md)
+[![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载发布版](https://github.com/ChristianSwift/luci-app-tpac/releases) · [下载主分支构建（Actions）](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [ISAPI 开发指南](docs/isapi.md)
 
 在 OpenWrt 的 LuCI 中集中管理 **TP-LINK AP**，分配双频 Wi-Fi 和绑定 VLAN。协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)。
 
@@ -22,7 +22,9 @@
 
 ## 在客户端页固定 IPv4
 
-从 LuCI 和中文包 0.2.0-2 开始，打开 **服务 → TPAC → 客户端**，选择终端后点击 **固定 IP（DHCP）**。可固定在线设备的当前地址，或输入同一子网内的可用地址并点击 **指定固定 IP**。已有静态租约可修改或取消。关闭详情，在 LuCI 的待应用更改中核对并应用，再让终端重新获取租约。
+从 LuCI 和中文包 0.2.1-1 开始，在 **服务 → TPAC → 客户端** 打开终端详情。输入框默认填入当前 IP，点击右侧 **固定** 即可绑定，也可先填写同一子网内的可用 IPv4 地址。已固定时按钮显示 **取消固定**，修改地址后变为 **更新**。操作会立即提交 DHCP 配置。若当前会话已有待应用的 DHCP 修改，请先在 LuCI 中处理。
+
+点击 MAC 地址旁的圆圈感叹号可查看私有地址说明。固定 IP 依赖稳定的 MAC。可在可信网络使用固定私有地址或关闭该网络的地址随机化，重连后核对绑定。改绑后请让终端续租或重连 Wi-Fi。取消固定后设备可能继续获得原地址。
 
 此功能直接使用 OpenWrt 的 DHCP 静态租约，与设备识别包无关。需要本机提供 DHCPv4 服务，账号同时具备 TPAC 和 DHCP 写权限。按 MAC 绑定，使用随机 MAC 的终端更换地址后需重新绑定。保存前检查本机静态租约和活动租约，无法检测所有手工配置地址的设备。共用多个 MAC 或带特殊匹配条件的记录请到 **网络 → DHCP/DNS** 管理。
 
@@ -30,7 +32,7 @@
 
 [识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-5 提供 131 条设备规则、6 条主机名精确匹配规则与十种品牌字母徽标，搭配 LuCI 0.2.0-3 显示。识别包使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。
 
-[查看开发分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Acodex%2F0.2.0) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
+[查看主分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
 
 在 **服务 → TPAC → 客户端** 中按名称、IP、MAC、品牌或型号搜索，按接入点、频段、SSID、VLAN、品牌和类型筛选。打开一行即可查看网络信息、逐字段识别依据和连接历史，可单独修正名称、品牌、型号和类型，或恢复自动识别。接入点页增加只读能力档案，显示型号和固件的匹配范围。
 
@@ -226,7 +228,7 @@ TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831 使用旧版射频格�
 
 - 在「无线配置 → 绑定 VLAN」按 SSID 设定 VID，使用该配置的所有 AP 同步生效。同一配置内同名双频共用 VID，两个不同名称可分别设置。绑定操作保留密码、加密、隐藏、启用状态与 AP 分配。新建表单中的 VLAN 同时用于两个频段，更新时留空保留原槽位的值。
 - 在「接入点 → 有线网口 VLAN」设置正面 LAN 1–4。填写 1–4094，0 或清空表示不打标签。点击「清空输入」仅清空表单，必须应用并确认才下发。四口整组替换，首次设置前请核实全部端口。TPAC 不会读取 AP 原配值或在升级时自动接管端口。
-- 网口写入限定 TL-AP1308GI-PoE 2.0，1.0.2 Build 20180831。依据 TL-AC100 V4 1.4.3 的有线 VLAN 编码和该 AP 的在线更新处理，使用 CAPWAP Configuration Update 的元素 37、子类型 0x43，LAN 1–4 依次为四个大端 16 位值。全零触发复位。只有匹配请求且结果码为 0 才保存。历史值表示最后一次确认，不是实时读回。仅对已在 TPAC 确认过网口配置的同型号设备，控制器会在重新入网的 Configure Response 中携带原四口设置，避免 AP 重连时恢复默认网段。未接管的设备不下发此字段。上联口和直通口不参与绑定。
+- 网口写入限定 TL-AP1308GI-PoE 2.0，1.0.2 Build 20180831。依据 TL-AC100 V4 1.4.3 的有线 VLAN 编码和该 AP 的在线更新处理，使用 CAPWAP Configuration Update 的元素 37、子类型 0x43，LAN 1–4 依次为四个大端 16 位值。全零触发复位。只有匹配请求且结果码为 0 才保存。历史值表示最后一次确认，不是实时读回。仅对已在 TPAC 确认过网口配置的同型号设备，控制器会在重新入网的 Configure Response 中携带原四口设置，尝试恢复端口配置。样机重连期间 LAN 1 曾短暂回到默认网络约 4 秒，不能保证持续隔离。未接管的设备不下发此字段。上联口和直通口不参与绑定。
 
 ### 接入 OpenWrt
 

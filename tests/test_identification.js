@@ -16,7 +16,7 @@ function E(tag,attrs={},children=[]) {
 	const node = {tag, ...attrs,children,style:{},dataset:{},classList:{add(){}},
 		append(...values){ this.children.push(...values); },
 		replaceChildren(...values){ this.children = values; },
-		getAttribute(k){ return this[k]; }, focus(){ pageDocument.activeElement=this; },
+		querySelector(s){ return nodes.find(n=>n.class===s.slice(1)); }, getAttribute(k){ return this[k]; }, focus(){ pageDocument.activeElement=this; },
 		setAttribute(k,v){ this[k]=v; }, contains(){ return false; }, showModal(){ this.open=true; }, close(){ this.open=false; }};
 	nodes.push(node);
 	if(tag==='button') buttons.push(node);
@@ -92,13 +92,22 @@ assert.equal(links.length,7);
 	assert.deepEqual(calls.find(c=>c[0]==='client_reset'),['client_reset',station.mac]);
 	nodes.find(n=>n.tag==='dialog').close();
 	const returnedTo=rows()[0];
+	const help = buttons.find(b=>b.class==='tp-mac-help');
+	let stopped=false, notice;
+	help.click({stopPropagation(){stopped=true;},currentTarget:{closest:()=>({append:d=>{notice=d;}})}});
+	assert.ok(stopped && notice.open);
+	assert.ok(JSON.stringify(notice).includes('DHCP reservation'));
+	notice.children.at(-1).click();
+	assert.ok(!notice.open);
+	returnedTo.closest=()=>returnedTo;
+	returnedTo.matches=()=>false;
 	returnedTo.focus();
 	root.contains=grid.contains=n=>n===returnedTo;
 	const reads=calls.length;
 	await tick();
 	assert.equal(calls.length,reads+1,'polling resumes when the drawer returns focus to a row');
 	assert.notEqual(rows()[0],returnedTo);
-	assert.equal(pageDocument.activeElement,rows()[0]);
+	assert.equal(pageDocument.activeElement.class,'tp-client-open');
 	root.isConnected=false;
 	tick();
 	assert.ok(unmount && !hashchange);

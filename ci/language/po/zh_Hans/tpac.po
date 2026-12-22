@@ -2025,3 +2025,30 @@ msgstr "按此 MAC 地址在本机 DHCP 服务器上保留地址。请在 LuCI �
 
 msgid "Could not read OpenWrt DHCP settings."
 msgstr "无法读取 OpenWrt DHCP 设置。"
+
+msgid "Why can the MAC address change?"
+msgstr "为什么 MAC 地址会变化？"
+
+msgid "A private Wi-Fi address can change over time. A new MAC address may appear as another device and no longer match the original DHCP reservation."
+msgstr "开启「私有无线局域网地址」或「随机 MAC」后，设备的 MAC 地址可能随时间变化。地址变化后，设备可能被记为新终端，原来的 DHCP 固定 IP 也可能失效。"
+
+msgid "For a fixed IP and consistent device history on a trusted network, choose a fixed private address if available, or turn off private addressing for this network. Reconnect and check the MAC address and DHCP reservation."
+msgstr "如需固定 IP 或准确追踪同一设备，请在设备的 Wi-Fi 设置中为当前可信网络选择「固定」私有地址，或关闭该网络的私有地址功能。重新连接后，请核对 MAC 地址并按需更新 DHCP 绑定。"
+
+msgid "Reserve"
+msgstr "固定"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Other DHCP changes are pending. Review them in LuCI before continuing."
+msgstr "还有待应用的 DHCP 更改。请先在 LuCI 中核对处理，再继续操作。"
+
+msgid "Reservation removed. The current lease may keep the same IP."
+msgstr "已取消固定。当前租约可能继续使用原 IP。"
+
+msgid "Reservation applied."
+msgstr "已固定 IP。"
+
+msgid "Reservation applied. Reconnect Wi-Fi or renew DHCP on the device to use the new IP."
+msgstr "固定 IP 已生效。请在设备上重新连接 Wi-Fi 或续租 DHCP 以使用新 IP。"

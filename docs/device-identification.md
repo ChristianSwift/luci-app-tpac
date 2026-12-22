@@ -96,9 +96,9 @@ echo "$backup"
 
 ## 构建离线库
 
-日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.22.3`，包含 131 条设备规则、6 条主机名精确匹配规则、4 种 DHCP 指纹和 40,194 个可用的 24 位前缀，文件为 777,783 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/codex/0.2.0/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
+日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.22.3`，包含 131 条设备规则、6 条主机名精确匹配规则、4 种 DHCP 指纹和 40,194 个可用的 24 位前缀，文件为 777,783 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/main/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
 
-更新时保存 CSV 快照及校验值，修改 [规则及版本号](https://github.com/ChristianSwift/tpac-device-identification/blob/codex/0.2.0/tpac-device-identification/data/rules.json)，然后在识别包独立仓库根目录执行以下命令。直接使用最新 CSV 可能得到不同的索引和摘要。
+更新时保存 CSV 快照及校验值，修改 [规则及版本号](https://github.com/ChristianSwift/tpac-device-identification/blob/main/tpac-device-identification/data/rules.json)，然后在识别包独立仓库根目录执行以下命令。直接使用最新 CSV 可能得到不同的索引和摘要。
 
 ```sh
 python3 -B scripts/build-identification-db.py /path/to/oui.csv
@@ -155,3 +155,9 @@ done
 - 两块隔离虚拟网卡间通过 BusyBox udhcpc 与 OpenWrt dnsmasq 2.93 完成租约交换。Option 12、55、60 均可由识别引擎读取。主机名使用 Test-Phone，厂商类为 android-dhcp-14，系统提示推测 Android，品牌和型号保持未知。测试终端由软件模拟，未据此评估实际终端识别准确率。
 - 分别下载两个平台的开发分支构建，核对五个 IPK、完整 ZIP、语言仓库的独立中文包和单独下载的识别包。分别从 0.1.0-34 升级，核对 UCI 配置、无线配置、旧版别名、证书和密钥，校验值均保持一致。另在隔离机上从控制器 0.1.0-33、LuCI 与仪表盘 0.1.0-34、语言包 0.1.0-21 的混合版本升级，再恢复备份与旧包，确认服务和原有配置可用。
 - 通过真实 AP 上报快照只读核对了第一个型号档案。收养和配置下发的回归测试使用模拟控制会话。未在运行中的 AP 上重复收养、改无线配置或做射频写入。
+
+### v0.2.1 所含识别包复测
+
+在 OpenWrt 24.10.8 x86_64 的四台 128 MiB 虚拟机中，使用控制器 0.2.0-2 和识别包 0.2.0-5，模拟 32 个客户端，预热 30 秒，每 5 秒采样，共 60 秒。未安装、停用、默认开启、开启被动监听时 RSS 中位数分别为 24584、24828、25016、25032 KiB，CPU 平均为 0.46%、0.59%、0.96%、1.16%。未观察到历史文件重写。短测无法替代实体低内存路由器的长期验证。
+
+一台 Mac 分别接入同一台 TL-AP1308GI-PoE V2 的两个频段。控制器升级后 AP 自动重连并确认配置，活跃终端在 220 秒内的 12 次采样均保持在线。未实测跨 AP 漫游。v0.2.1 的 MAC 提示和固定、更新、取消固定操作在隔离 OpenWrt 实例中使用模拟终端验证。

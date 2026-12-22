@@ -71,13 +71,31 @@ function avatar(c) {
 	return box('device-symbol',[E('img',{src:L.resource('tpac-identification/' + icon + '.svg'),alt:'',loading:'lazy',
 		error:function () { this.replaceWith(cards.icon('clients')); }})]);
 }
-function identity(c) {
+function macAddress(mac) {
+	var label = _('Why can the MAC address change?');
+	return E('span',{'class':'tp-mac-address'},[mac,E('button',{
+		type:'button','class':'tp-mac-help',title:label,'aria-label':label,'aria-haspopup':'dialog',
+		click:function (event) {
+			event.stopPropagation();
+			var dialog = E('dialog',{'class':'tp-mac-dialog','aria-label':label,close:function () { dialog.remove(); }},[
+				E('strong',{},[label]),
+				E('p',{},[_('A private Wi-Fi address can change over time. A new MAC address may appear as another device and no longer match the original DHCP reservation.')]),
+				E('p',{},[_('For a fixed IP and consistent device history on a trusted network, choose a fixed private address if available, or turn off private addressing for this network. Reconnect and check the MAC address and DHCP reservation.')]),
+				E('button',{type:'button','class':'btn cbi-button',click:function () { dialog.close(); }},[_('Close')])
+			]);
+			event.currentTarget.closest('.tpac').append(dialog);
+			dialog.showModal();
+		}
+	},[E('span',{'aria-hidden':'true'},['!'])])]);
+}
+function identity(c, detailView) {
 	var id = c.identification || {}, medium = id.confidence || {};
 	var subtitle = [id.brand,types[id.type]].filter(Boolean).join(' · ');
 	var inferred = ['brand','type','model','name','os'].some(function (k) { return medium[k] === 'medium' && id[k]; });
 	return box('client-name',[avatar(c),box('stack',[
-		E('strong',{},[title(c)]),box('muted',[subtitle || c.mac]),
-		subtitle ? box('client-mac tp-mobile-mac',[c.mac]) : ''
+		detailView ? E('strong',{},[title(c)]) : E('button',{type:'button','class':'tp-client-open'},[title(c)]),
+		box('muted',[subtitle || (detailView ? '' : macAddress(c.mac))]),
+		subtitle && !detailView ? box('client-mac tp-mobile-mac',[macAddress(c.mac)]) : ''
 	]), inferred ? cards.badge(_('Inferred'),'warn') : '']);
 }
 function evidence(id) {
@@ -137,7 +155,7 @@ function detail(c, history, owner, done, close) {
 	var id = c.identification, online = c.online !== false;
 	var facts = [
 		cards.fact(_('IP'),box('row',[E('span',{},[c.ip || '—']), c.ip && c.ip_source ? cards.badge(c.ip_source.toUpperCase(),'blue') : ''])),
-		cards.fact(_('MAC'), c.mac), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
+		cards.fact(_('MAC'), macAddress(c.mac)), cards.fact(_('AP'),c.ap_alias || c.ap || '—'), cards.fact(_('SSID'),c.ssid || '—'),
 		cards.fact('VLAN',vlan(c)),cards.fact(_('Band'),band(c)),cards.fact(_('Signal'),c.rssi == null ? '—' : c.rssi + ' dBm'),
 		cards.fact(online ? _('Online duration') : _('Last seen'),online ? duration(c) : (c.last_seen ? new Date(c.last_seen*1000).toLocaleString() : '—'))
 	];
@@ -147,7 +165,7 @@ function detail(c, history, owner, done, close) {
 	return [
 		box('row tp-between',[cards.badge(online ? _('Online') : _('Offline'),online ? 'good' : 'neutral'),
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
-		identity(c), editor(c,owner,done),box('identity-facts',facts),
+		identity(c,true), editor(c,owner,done),box('identity-facts',facts),
 		reservations.panel(c), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
 			cards.eventRows(history.map(cards.eventInfo))]) : '',
@@ -232,8 +250,8 @@ return view.extend({
 			filterCount.textContent = String(Object.keys(state.filters).length);
 			var rows = filtered.slice(page*count,(page+1)*count).map(function (c) {
 				var desc = c.online === false ? _('Offline') : c.rssi == null ? '—' : c.rssi + ' dBm';
-				return E('button',{'class':'tp-client-row',type:'button','data-mac':c.mac,click:function () { return open(c); }},[
-					identity(c),box('client-ip',[c.ip || '—',c.identification && (c.identification.brand || c.identification.type) ? box('client-mac tp-wide-mac',[c.mac]) : '']),box('client-ap',[c.ap_alias || c.ap || '—']),
+				return E('div',{'class':'tp-client-row',tabindex:-1,'data-mac':c.mac,click:function () { return open(c); }},[
+					identity(c),box('client-ip',[c.ip || '—',c.identification && (c.identification.brand || c.identification.type) ? box('client-mac tp-wide-mac',[macAddress(c.mac)]) : '']),box('client-ap',[c.ap_alias || c.ap || '—']),
 					box('client-ssid',[c.ssid || '—',box('muted',[band(c) + ' · ' + (c.vlan ? 'VLAN ' : '') + vlan(c)])]),
 					box('client-rssi',[desc]),box('client-time',[duration(c)]),cards.icon('arrow')
 				]);
@@ -278,11 +296,16 @@ return view.extend({
 				// Closing a dialog returns focus to its row. Keep polling and
 				// preserve keyboard focus if that client is still on this page.
 				var focus = document.activeElement;
-				var mac = grid.contains(focus) && focus.getAttribute('data-mac');
+				var current = grid.contains(focus) && focus.closest('[data-mac]');
+				var mac = current && current.getAttribute('data-mac');
 				update(next);
 				if (mac) {
 					var row = Array.from(grid.children).find(function (el) { return el.getAttribute('data-mac') === mac; });
-					if (row) row.focus({preventScroll:true});
+					if (row) {
+						var target = focus.matches('.tp-mac-help') ?
+							Array.from(row.querySelectorAll('.tp-mac-help')).find(function (el) { return el.offsetWidth; }) : null;
+						(target || row.querySelector('.tp-client-open')).focus({preventScroll:true});
+					}
 				}
 			}).catch(error);
 		}

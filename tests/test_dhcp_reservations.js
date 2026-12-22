@@ -5,7 +5,7 @@ const client = {mac:'02:00:00:ab:10:02',ip:'192.0.2.117'};
 const host = {'.anonymous':true,'.name':'cfg001',ip:'192.0.2.50',mac:[client.mac.toUpperCase()]};
 const devices = [{up:true,interface:'guest','ipv4-address':[{address:'192.0.2.1',mask:25}]}];
 const pools = [{interface:'guest'}];
-const writes = [];
+const writes = []; let pending = [];
 let hosts = {}, allowed = true, changes = 0;
 const rpc = {declare:spec=>async(...args)=>{
 	assert(spec.reject);
@@ -13,7 +13,13 @@ const rpc = {declare:spec=>async(...args)=>{
 	if (spec.method==='get') return {values:args[1]==='host'?hosts:pools};
 	if (spec.method==='dump') return {interface:devices};
 	if (spec.method==='getDHCPLeases') return {dhcp_leases:[]};
+	if (spec.method==='changes') return {changes:pending};
 	writes.push([spec.method,...args]);
+	if (spec.method==='add') {
+		pending=[['add','cfg001','host'],['set','cfg001','ip',args[2].ip],['list-add','cfg001','mac',host.mac[0]]];
+		return {section:'cfg001'};
+	}
+	if (spec.method==='commit') { pending=[]; hosts={host}; }
 	return {};
 }};
 const E=(tag,attrs={},children=[])=>({tag,...attrs,children,append(...c){children.push(...c);},replaceChildren(...c){children.splice(0,children.length,...c);}});
@@ -30,13 +36,26 @@ assert(check([host,host]).ambiguous);
 assert(check([{...host,mac:[client.mac,'02:00:00:00:00:01']}]).ambiguous);
 assert(inspect(client,[],[{interface:'guest',ignore:'1'}],devices,[]).validate(client.ip));
 (async()=>{
-	const [open,body] = panel(client).children;
-	await open.click();
-	const actions=body.children.find(c=>c.class==='tp-row').children;
-	assert.deepEqual(actions.map(a=>a.children[0]),['Reserve current IP','Set fixed IP']);
-	await actions[0].click();
+	const body=panel(client);
+	await new Promise(resolve=>setImmediate(resolve));
+	const controls=()=>body.children.find(c=>c.class==='tp-reservation').children;
+	const [input,button]=controls();
+	assert.equal(button.textContent,'Reserve');
+	assert.equal(input.value,client.ip);
+	await button.click();
+	assert.deepEqual(writes.pop(),['commit','dhcp']);
 	assert.deepEqual(writes.pop(),['add','dhcp','host',{mac:host.mac,ip:client.ip}]);
+	const [edit,action]=controls();
+	assert.equal(action.textContent,'Remove reservation');
+	edit.value=client.ip; edit.input();
+	assert.equal(action.textContent,'Update');
+	edit.value=host.ip; edit.input();
+	assert.equal(action.textContent,'Remove reservation');
+	pending=[['set','lan','ignore','1']];
+	await action.click();
+	assert.equal(writes.length,0);
 	assert.equal(changes,1);
+	pending=[];
 	hosts={host};
 	await stage(client,host,client.ip);
 	assert.deepEqual(writes.pop(),['set','dhcp','cfg001',{ip:client.ip}]);
