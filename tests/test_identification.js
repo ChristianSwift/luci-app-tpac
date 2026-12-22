@@ -6,7 +6,7 @@ const root = __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/';
 const read = file => fs.readFileSync(root + file,'utf8');
 const client = read('view/tpac/clients.js');
 const lang = fs.readFileSync(__dirname + '/../ci/language/po/zh_Hans/tpac.po','utf8');
-for (const file of ['view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
+for (const file of ['tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
 	for (const [,label] of read(file).matchAll(/_\('([^']+)'\)/g))
 		assert.ok(lang.includes('msgid "'+label+'"\nmsgstr "'),file+' - '+label);
 }
@@ -39,10 +39,10 @@ const cards = {icon:n=>E('i',{name:n}),root:n=>E('div',{id:n}),box:(n,c)=>E('div
 const dom = {content:(el,c)=>{el.children=c;}};
 let mount, tick, unmount=false, hashchange;
 const location = {hash:'#brand=Apple'};
-const owner = new Function('rpc','E','_','L','cards','view','location','ui','dom','requestAnimationFrame','poll','window','document',
+const owner = new Function('rpc','E','_','L','cards','view','location','ui','dom','requestAnimationFrame','poll','window','document','reservations',
 	client + '\n')(rpc,E,v=>v,L,cards,{extend:v=>v},location,{createHandlerFn:(_,fn)=>fn},dom,fn=>{mount=fn;},
 	{add:fn=>{tick=fn;},remove:fn=>{unmount=fn===tick;}},
-	{addEventListener:(type,fn)=>{hashchange=fn;},removeEventListener:()=>{hashchange=null;}},pageDocument);
+	{addEventListener:(type,fn)=>{hashchange=fn;},removeEventListener:()=>{hashchange=null;}},pageDocument,{panel:c=>E("div",{mac:c.mac})});
 const helpers = new Function('rpc','E','_','L','cards','ui', client.split('return view.extend')[0] +
 	'return {matches,avatar,duration,editor,title};')(rpc,E,v=>v,L,cards,{createHandlerFn:(_,fn)=>fn});
 const online = {scope:'online',q:'',filters:{}};

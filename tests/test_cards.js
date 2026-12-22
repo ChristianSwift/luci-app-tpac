@@ -107,9 +107,9 @@ const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm
     assert.equal(calls.length, 2);
     assert.equal(refreshed, 2);
     const clientView = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'poll', 'dom',
-        'location', 'L', 'requestAnimationFrame',
+        'location', 'L', 'requestAnimationFrame', 'reservations',
         read('view/tpac/clients.js'))(extend, rpc, ui, tr, E, x => x, cards, {add() {}}, {content(n,items) { n.body=items; }},
-            {hash:''}, {url:()=>'', hasViewPermission:()=>true}, ()=>{});
+            {hash:''}, {url:()=>'', hasViewPermission:()=>true}, ()=>{}, {panel:c=>E('div',{},[c.mac])});
     clientView.render({clients: [
         { mac: '02:00:00:00:00:01', ssid: name, vlan: 208, ip: '192.168.208.11', ip_source: 'dhcp' },
         { mac: '02:00:00:00:00:02', ssid: name, vlan: 0, ip: null }

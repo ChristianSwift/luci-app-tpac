@@ -16,6 +16,12 @@
 
 [简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
 
+## 在客户端页固定 IPv4
+
+从 LuCI 和中文包 0.2.0-2 开始，打开 **服务 → TPAC → 客户端**，选择终端后点击 **固定 IP（DHCP）**。可固定在线设备的当前地址，或输入同一子网内的可用地址并点击 **指定固定 IP**。已有静态租约可修改或取消。关闭详情，在 LuCI 的待应用更改中核对并应用，再让终端重新获取租约。
+
+此功能直接使用 OpenWrt 的 DHCP 静态租约，与设备识别包无关。需要本机提供 DHCPv4 服务，账号同时具备 TPAC 和 DHCP 写权限。按 MAC 绑定，使用随机 MAC 的终端更换地址后需重新绑定。保存前检查本机静态租约和活动租约，无法检测所有手工配置地址的设备。共用多个 MAC 或带特殊匹配条件的记录请到 **网络 → DHCP/DNS** 管理。
+
 ## 0.2.0 本地设备识别
 
 [识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-2 使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。

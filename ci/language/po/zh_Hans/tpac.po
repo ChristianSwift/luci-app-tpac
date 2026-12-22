@@ -1974,3 +1974,54 @@ msgstr "稳定版（main）"
 
 msgid "Wired VLAN forwarding was verified after the AP joined. A port may briefly return to the default LAN during reconnection."
 msgstr "有线 VLAN 已在 AP 连接稳定后验证。AP 重新入网期间，网口可能短暂回到默认局域网。"
+
+msgid "Enter a valid IPv4 address."
+msgstr "请输入有效的 IPv4 地址。"
+
+msgid "Choose a usable address on the local DHCP subnet of this client."
+msgstr "请选择该客户端所在的本机 DHCP 子网内可用的主机地址。"
+
+msgid "Another device already uses this IPv4 address."
+msgstr "此 IPv4 地址已被其他设备占用。"
+
+msgid "DHCP settings changed. Reopen this panel."
+msgstr "DHCP 设置已变化，请重新打开客户端详情。"
+
+msgid "No reservation"
+msgstr "未固定"
+
+msgid "Fixed IPv4 (DHCP)"
+msgstr "固定 IP（DHCP）"
+
+msgid "Open DHCP settings"
+msgstr "打开 DHCP 设置"
+
+msgid "Manage this device in DHCP settings."
+msgstr "请在 DHCP 设置中管理此设备的租约。"
+
+msgid "DHCP write permission required."
+msgstr "需要 DHCP 写入权限。"
+
+msgid "IPv4 address"
+msgstr "IPv4 地址"
+
+msgid "This address is already reserved."
+msgstr "该地址已固定。"
+
+msgid "Pending changes. Close this panel and apply in LuCI. The client must renew its DHCP lease."
+msgstr "更改待应用。请关闭详情并在 LuCI 中应用更改，然后让客户端重新获取租约。"
+
+msgid "Reserve current IP"
+msgstr "固定当前 IP"
+
+msgid "Set fixed IP"
+msgstr "指定固定 IP"
+
+msgid "Remove reservation"
+msgstr "取消固定"
+
+msgid "Uses the local DHCP server and this MAC address. Apply in LuCI, then renew the lease."
+msgstr "按此 MAC 地址在本机 DHCP 服务器上保留地址。请在 LuCI 中应用更改后重新获取租约。"
+
+msgid "Could not read OpenWrt DHCP settings."
+msgstr "无法读取 OpenWrt DHCP 设置。"

@@ -6,6 +6,7 @@
 'require tpac_ui as cards';
 'require poll';
 'require dom';
+'require tpac_dhcp as reservations';
 
 function method(name, params) {
 	return rpc.declare({object:'tpac', method:name, params:params || [], expect:{}});
@@ -143,7 +144,8 @@ function detail(c, history, owner, done, close) {
 	return [
 		box('row tp-between',[cards.badge(online ? _('Online') : _('Offline'),online ? 'good' : 'neutral'),
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
-		identity(c), editor(c,owner,done),box('identity-facts',facts),id ? evidence(id) : '',
+		identity(c), editor(c,owner,done),box('identity-facts',facts),
+		reservations.panel(c), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
 			cards.eventRows(history.map(cards.eventInfo))]) : '',
 		E('a',{'class':'tp-link',href:L.url('admin','services','tpac','logs') + '#client=' + encodeURIComponent(c.mac)},[_('View device logs'),cards.icon('arrow')])

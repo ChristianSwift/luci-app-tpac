@@ -12,11 +12,13 @@ OUT = Path('artifacts')
 makefile = Path('tpac/Makefile').read_text()
 
 
-def field(key):
-    return re.search(rf'^{key}:=(\S+)$', makefile, re.M)[1]
+def field(key, source=makefile):
+    return re.search(rf'^{key}:=(\S+)$', source, re.M)[1]
 
 
 VERSION = field('PKG_VERSION') + '-' + field('PKG_RELEASE')
+luci = Path('luci-app-tpac/Makefile').read_text()
+LUCI_VERSION = field('PKG_VERSION', luci) + '-' + field('PKG_RELEASE', luci)
 HOOK = """#!/bin/sh
 [ "$IPKG_NO_SCRIPT" = 1 ] && exit 0
 [ -s "$IPKG_INSTROOT/lib/functions.sh" ] || exit 0
@@ -48,6 +50,7 @@ def archive(entries):
 
 
 def package(name, depends, roots):
+    version = LUCI_VERSION if name == "luci-app-tpac" else VERSION
     data = {}
     for root, prefix in roots:
         for path in Path(root).rglob('*'):
@@ -59,7 +62,7 @@ def package(name, depends, roots):
             executable = path.stat().st_mode & stat.S_IXUSR
             data[dest] = (path.read_bytes(), 0o600 if dest == 'etc/config/tpac' else 0o755 if executable else 0o644)
     metadata = f"""Package: {name}
-Version: {VERSION}
+Version: {version}
 Architecture: all
 Depends: {depends}
 License: GPL-3.0-only
@@ -77,7 +80,7 @@ Description: TPAC {name} for OpenWrt 24.10
         ctrl['postinst-pkg'] = (LUCI_INSTALL.encode(), 0o755)
     blob = archive({'debian-binary': (b'2.0\n', 0o644), 'control.tar.gz': (archive(ctrl), 0o644),
                     'data.tar.gz': (archive(data), 0o644)})
-    (OUT/f'{name}_{VERSION}_all.ipk').write_bytes(blob)
+    (OUT/f'{name}_{version}_all.ipk').write_bytes(blob)
 
 
 def verify(path):
@@ -89,7 +92,7 @@ def verify(path):
             assert 'Architecture: all' in control and 'Depends:' in control
             version, = (line.split()[1] for line in control.splitlines() if line.startswith('Version: '))
             # Both pinned repositories use independent releases.
-            assert name in ('luci-i18n-tpac-zh-cn', 'tpac-device-identification') or version == VERSION
+            assert name in ('luci-i18n-tpac-zh-cn', 'tpac-device-identification') or version == (LUCI_VERSION if name == 'luci-app-tpac' else VERSION)
             assert path.name == f'{name}_{version}_all.ipk'
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
             assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
@@ -116,7 +119,7 @@ def verify(path):
             elif name == 'luci-app-tpac':
                 assert data.getmember('./usr/libexec/rpcd/vantage.tile.tpac').mode == 0o755
                 data.getmember('./www/luci-static/resources/tpac_advanced.js')
-                for asset in ('tpac_counts.js', 'tpac_topology.js', 'tpac_topology.css', 'view/tpac/overview.js'):
+                for asset in ('tpac_dhcp.js', 'tpac_counts.js', 'tpac_topology.js', 'tpac_topology.css', 'view/tpac/overview.js'):
                     data.getmember('./www/luci-static/resources/' + asset)
             elif name == 'luci-app-tpac-vantage-dashboard':
                 data.getmember('./www/luci-static/resources/preload/tpacdash.js')
