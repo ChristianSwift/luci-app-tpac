@@ -1971,3 +1971,6 @@ msgstr "开发版（codex/0.2.0）"
 
 msgid "Stable (main)"
 msgstr "稳定版（main）"
+
+msgid "Wired VLAN forwarding was verified after the AP joined. A port may briefly return to the default LAN during reconnection."
+msgstr "有线 VLAN 已在 AP 连接稳定后验证。AP 重新入网期间，网口可能短暂回到默认局域网。"

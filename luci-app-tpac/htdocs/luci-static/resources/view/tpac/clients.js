@@ -227,7 +227,7 @@ return view.extend({
 			filterCount.textContent = String(Object.keys(state.filters).length);
 			var rows = filtered.slice(page*count,(page+1)*count).map(function (c) {
 				var desc = c.online === false ? _('Offline') : c.rssi == null ? '—' : c.rssi + ' dBm';
-				return E('button',{'class':'tp-client-row',type:'button',click:function () { return open(c); }},[
+				return E('button',{'class':'tp-client-row',type:'button','data-mac':c.mac,click:function () { return open(c); }},[
 					identity(c),box('client-ip',[c.ip || '—',c.identification && (c.identification.brand || c.identification.type) ? box('client-mac tp-wide-mac',[c.mac]) : '']),box('client-ap',[c.ap_alias || c.ap || '—']),
 					box('client-ssid',[c.ssid || '—',box('muted',[band(c) + ' · ' + (c.vlan ? 'VLAN ' : '') + vlan(c)])]),
 					box('client-rssi',[desc]),box('client-time',[duration(c)]),cards.icon('arrow')
@@ -257,15 +257,28 @@ return view.extend({
 		root.append(box('row tp-between',[box('row',[box('title',[_('Wi-Fi clients')]),counter]),scopes]),
 			box('card tp-client-card',[box('row tp-client-tools',[search,options]),grid,pager]),drawer);
 		update(payload || {});
+		function paused() {
+			return drawer.open || document.hidden ||
+				(root.contains(document.activeElement) && !grid.contains(document.activeElement));
+		}
 		function tick() {
 			if (!root.isConnected) {
 				poll.remove(tick);
 				window.removeEventListener('hashchange',navigate);
 				return;
 			}
-			if (drawer.open || root.contains(document.activeElement) || document.hidden) return;
+			if (paused()) return;
 			return owner.load().then(function (next) {
-				if (!drawer.open && !root.contains(document.activeElement)) update(next);
+				if (paused()) return;
+				// Closing a dialog returns focus to its row. Keep polling and
+				// preserve keyboard focus if that client is still on this page.
+				var focus = document.activeElement;
+				var mac = grid.contains(focus) && focus.getAttribute('data-mac');
+				update(next);
+				if (mac) {
+					var row = Array.from(grid.children).find(function (el) { return el.getAttribute('data-mac') === mac; });
+					if (row) row.focus({preventScroll:true});
+				}
 			}).catch(error);
 		}
 		function navigate() {

@@ -11,10 +11,12 @@ for (const file of ['view/tpac/clients.js','view/tpac/settings.js','view/tpac/ap
 		assert.ok(lang.includes('msgid "'+label+'"\nmsgstr "'),file+' - '+label);
 }
 const calls = [], buttons = [], nodes = [];
+const pageDocument = {activeElement:null, hidden:false};
 function E(tag,attrs={},children=[]) {
 	const node = {tag, ...attrs,children,style:{},dataset:{},classList:{add(){}},
 		append(...values){ this.children.push(...values); },
 		replaceChildren(...values){ this.children = values; },
+		getAttribute(k){ return this[k]; }, focus(){ pageDocument.activeElement=this; },
 		setAttribute(k,v){ this[k]=v; }, contains(){ return false; }, showModal(){ this.open=true; }, close(){ this.open=false; }};
 	nodes.push(node);
 	if(tag==='button') buttons.push(node);
@@ -37,10 +39,10 @@ const cards = {icon:n=>E('i',{name:n}),root:n=>E('div',{id:n}),box:(n,c)=>E('div
 const dom = {content:(el,c)=>{el.children=c;}};
 let mount, tick, unmount=false, hashchange;
 const location = {hash:'#brand=Apple'};
-const owner = new Function('rpc','E','_','L','cards','view','location','ui','dom','requestAnimationFrame','poll','window',
+const owner = new Function('rpc','E','_','L','cards','view','location','ui','dom','requestAnimationFrame','poll','window','document',
 	client + '\n')(rpc,E,v=>v,L,cards,{extend:v=>v},location,{createHandlerFn:(_,fn)=>fn},dom,fn=>{mount=fn;},
 	{add:fn=>{tick=fn;},remove:fn=>{unmount=fn===tick;}},
-	{addEventListener:(type,fn)=>{hashchange=fn;},removeEventListener:()=>{hashchange=null;}});
+	{addEventListener:(type,fn)=>{hashchange=fn;},removeEventListener:()=>{hashchange=null;}},pageDocument);
 const helpers = new Function('rpc','E','_','L','cards','ui', client.split('return view.extend')[0] +
 	'return {matches,avatar,duration,editor,title};')(rpc,E,v=>v,L,cards,{createHandlerFn:(_,fn)=>fn});
 const online = {scope:'online',q:'',filters:{}};
@@ -83,6 +85,15 @@ assert.equal(links.length,7);
 	assert.deepEqual(calls.find(c=>c[0]==='client_identity'),['client_identity',station.mac,{name:'North'}]);
 	await buttons.find(b=>b.class && b.class.endsWith('cbi-button-action')).click();
 	assert.deepEqual(calls.find(c=>c[0]==='client_reset'),['client_reset',station.mac]);
+	nodes.find(n=>n.tag==='dialog').close();
+	const returnedTo=rows()[0];
+	returnedTo.focus();
+	root.contains=grid.contains=n=>n===returnedTo;
+	const reads=calls.length;
+	await tick();
+	assert.equal(calls.length,reads+1,'polling resumes when the drawer returns focus to a row');
+	assert.notEqual(rows()[0],returnedTo);
+	assert.equal(pageDocument.activeElement,rows()[0]);
 	root.isConnected=false;
 	tick();
 	assert.ok(unmount && !hashchange);

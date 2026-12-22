@@ -107,7 +107,7 @@ MAC 使用六组十六进制字节，以冒号分隔。接受大小写，拒绝�
 
 `GET /aps` 可返回 `distribution.brand[]` 和 `distribution.type[]`。每项为 `{"label":"Apple","count":2}`，空 `label` 表示未知。两组均按在线设备去重。Vantage 的匿名 `/dashboard` 摘要保持原样。客户端事件可附带可靠名称 `client_name` 和频段编号 `data.radio`。原始 MAC 始终用于检索。漫游还含 `data.previous_ap` 与 `data.ap`。
 
-`GET /aps` 及 `GET /aps/{identity}` 的设备对象可包含只读 `capabilities`。核对 `matched` 和 `reason`（`exact`、`unknown_profile`、`firmware_changed`、`conflict`），再读取 `join`、`reported`、`radios` 和 `features`。功能的 `state` 为 `verified`、`declared`、`experimental`、`unsupported` 或 `unknown`，`source` 可为 `test`、`join`、`profile` 或 `controller`。精确匹配时返回验证日期 `verified_on` 和条件 `conditions`。此版本始终 `writable=false`。固件变化时旧快照会失效。
+`GET /aps` 及 `GET /aps/{identity}` 的设备对象可包含只读 `capabilities`。核对 `matched` 和 `reason`（`exact`、`unknown_profile`、`firmware_changed`、`conflict`），再读取 `join`、`reported`、`radios` 和 `features`。功能的 `state` 为 `verified`、`declared`、`experimental`、`unsupported` 或 `unknown`，`source` 可为 `test`、`join`、`profile` 或 `controller`。精确匹配时返回验证日期 `verified_on` 和条件 `conditions`。此版本始终 `writable=false`。固件变化时旧快照会失效。首份档案的有线 VLAN 结论仅适用于连接稳定后，[重连期间的限制](device-identification.md#ap-能力档案)需单独考虑。
 
 ### 设置和更新
 

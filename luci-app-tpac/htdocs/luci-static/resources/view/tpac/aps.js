@@ -115,6 +115,8 @@ function capabilityPanel(cap) {
 			cards.badge(cap.version)]),
 		box('muted',[_('Read-only profile. Radio defaults are not live measurements.')]),
 		cap.verified_on ? box('muted',[_('Last verified') + ' · ' + cap.verified_on + ' · ' + cap.conditions]) : '',
+		cap.matched && cap.features.wired_vlan && cap.features.wired_vlan.state === 'verified' ?
+			box('cap-note tp-warn',[_('Wired VLAN forwarding was verified after the AP joined. A port may briefly return to the default LAN during reconnection.')]) : '',
 		Object.keys(join).length ? box('cap-facts',[
 			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
 			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')

@@ -383,3 +383,4 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
  }
  html:not([data-darkmode]) .tpac .tp-device-symbol img { filter:brightness(1.55) saturate(.82); }
 }
+.tpac .tp-cap-note { padding:10px 12px; border-radius:8px; background:var(--tint); color:var(--ink); line-height:1.5; }
