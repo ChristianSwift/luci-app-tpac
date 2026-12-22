@@ -2,6 +2,7 @@
 """Linux lab only. One fresh process per mode; no changes to the live controller."""
 import argparse
 import json
+import os
 from pathlib import Path
 import statistics
 import sys
@@ -11,7 +12,8 @@ import time
 from fixture_controller import Inventory
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tpac/files/usr/lib"), str(ROOT / "tpac-device-identification/files/usr/lib"), "/usr/lib"]
+ID_ROOT = Path(os.environ.get("TPAC_ID_SOURCE", ROOT))
+sys.path[:0] = [str(ROOT / "tpac/files/usr/lib"), str(ID_ROOT / "tpac-device-identification/files/usr/lib"), "/usr/lib"]
 from tpac.isapi import IsapiApp, PREFIX
 from tpac.persist import atomic_write_json
 

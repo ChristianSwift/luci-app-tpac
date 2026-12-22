@@ -30,7 +30,10 @@ tar --zstd --extract --file "${CACHE_DIR}/${SDK_ARCHIVE}" --directory "${SDK_DIR
 
 # Copy packages (not symlink) so we can strip build-time DEPENDS safely.
 cp -a "${ROOT}/tpac" "${TPAC_FEED_DIR}/tpac"
-cp -a "${ROOT}/tpac-device-identification" "${TPAC_FEED_DIR}/tpac-device-identification"
+ID_TMP=$(mktemp -d)
+trap 'rm -rf "$ID_TMP"' EXIT
+python3 "${ROOT}/ci/unpack-identification.py" "$ID_TMP/src"
+cp -a "$ID_TMP/src/tpac-device-identification" "${TPAC_FEED_DIR}/tpac-device-identification"
 cp -a "${ROOT}/luci-app-tpac" "${TPAC_FEED_DIR}/luci-app-tpac"
 # Satisfy PKG_LICENSE_FILES:=../LICENSE for the tpac package.
 if [ -f "${ROOT}/LICENSE" ]; then

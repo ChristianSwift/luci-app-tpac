@@ -88,8 +88,8 @@ def verify(path):
             name = control.splitlines()[0].split()[1]
             assert 'Architecture: all' in control and 'Depends:' in control
             version, = (line.split()[1] for line in control.splitlines() if line.startswith('Version: '))
-            # The pinned language repository has its own package release number.
-            assert name == 'luci-i18n-tpac-zh-cn' or version == VERSION
+            # Both pinned repositories use independent releases.
+            assert name in ('luci-i18n-tpac-zh-cn', 'tpac-device-identification') or version == VERSION
             assert path.name == f'{name}_{version}_all.ipk'
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
             assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
@@ -127,7 +127,6 @@ def verify(path):
 
 
 package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
-package('tpac-device-identification', 'tpac (>= 0.2.0-1), ca-bundle', [('tpac-device-identification/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
 package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',

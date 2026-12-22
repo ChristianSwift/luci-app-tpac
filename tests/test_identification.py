@@ -17,7 +17,13 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tpac/files/usr/lib"), str(ROOT / "tpac-device-identification/files/usr/lib")]
+if "TPAC_ID_SOURCE" in os.environ:
+    ID_ROOT = Path(os.environ["TPAC_ID_SOURCE"])
+else:
+    _temporary = tempfile.TemporaryDirectory()
+    ID_ROOT = Path(_temporary.name) / "source"
+    subprocess.run([sys.executable, ROOT / "ci/unpack-identification.py", ID_ROOT], check=True)
+sys.path[:0] = [str(ROOT / "tpac/files/usr/lib"), str(ID_ROOT / "tpac-device-identification/files/usr/lib")]
 from fixture_controller import Inventory
 from tpac.isapi import IsapiApp, ApiError, PREFIX
 from tpac_identification import DEFAULTS, Worker, settings_for
@@ -44,13 +50,17 @@ def newer(path, version="2026.12.22.2"):
 
 
 class Rules(unittest.TestCase):
+    def test_bridge_version(self):
+        from tpac_identification import API_VERSION
+        self.assertEqual(API_VERSION, 1)
+
     @classmethod
     def setUpClass(cls):
         cls.db = Database()
         cls.addClassCleanup(cls.db.close)
 
     def test_db_reproducible_metadata_and_limits(self):
-        source = json.loads((ROOT / "tpac-device-identification/data/rules.json").read_text())
+        source = json.loads((ID_ROOT / "tpac-device-identification/data/rules.json").read_text())
         self.assertEqual(self.db.meta, dict(source, oui_sha256=self.db.meta["oui_sha256"]))
         self.assertGreater(self.db.count, 30000)
         self.assertLess(self.db.path.stat().st_size, 2_000_000)
@@ -102,7 +112,7 @@ class Rules(unittest.TestCase):
                 https.assert_called_once_with("raw.githubusercontent.com", timeout=12)
                 method, path = https.return_value.request.call_args.args
                 self.assertEqual(method, "GET")
-                self.assertEqual(path, f"/ChristianSwift/luci-app-tpac/refs/heads/{branch}/"
+                self.assertEqual(path, f"/ChristianSwift/tpac-device-identification/refs/heads/{branch}/"
                                  "tpac-device-identification/files/usr/lib/tpac_identification/devices.db")
                 https.return_value.close.assert_called_once()
         with patch("http.client.HTTPSConnection") as https:
@@ -538,7 +548,7 @@ class Inputs(unittest.TestCase):
     def test_dhcp_hook_forwards_only_enabled_fields(self):
         # Exercise the shipped shell hook. Substitute only jshn and the RAM
         # directory on hosts without an OpenWrt root filesystem.
-        hook = ROOT/"tpac-device-identification/files/etc/hotplug.d/dhcp/90-tpac-identification"
+        hook = ID_ROOT/"tpac-device-identification/files/etc/hotplug.d/dhcp/90-tpac-identification"
         script = hook.read_text().replace("dir=/var/run/tpac-identification", 'dir="$RUNTIME"')
         self.assertNotIn("/var/run/", script)
         script = script.replace(". /usr/share/libubox/jshn.sh", """

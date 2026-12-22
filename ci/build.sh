@@ -2,8 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 -B tests/test_regressions.py
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export TPAC_ID_SOURCE="$tmp/identification"
+python3 ci/unpack-identification.py "$TPAC_ID_SOURCE"
+sh "$TPAC_ID_SOURCE/ci/build.sh"
 python3 -B tests/test_identification.py
-sh -n tpac-device-identification/files/etc/hotplug.d/dhcp/90-tpac-identification
 sh tests/test_dhcp_sync_unit.sh
 for f in tests/test_*.js; do node "$f"; done
 find luci-app-tpac*/htdocs -name "*.js" -type f -print | while IFS= read -r f; do node --check "$f"; done
@@ -17,12 +21,10 @@ PY
 
 # The pinned language sources travel with this checkout. Neither CI needs
 # network access or cross-project credentials for the other repository.
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 cp -R ci/language "$tmp/lang"
 sh "$tmp/lang/ci/build.sh"
 mkdir -p artifacts
 rm -f artifacts/*.ipk artifacts/*.zip artifacts/SHA256SUMS
-cp "$tmp"/lang/artifacts/*.ipk artifacts/
+cp "$tmp"/lang/artifacts/*.ipk "$TPAC_ID_SOURCE"/artifacts/*.ipk artifacts/
 python3 ci/package.py
 cat artifacts/SHA256SUMS

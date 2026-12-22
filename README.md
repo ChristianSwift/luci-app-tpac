@@ -18,6 +18,8 @@
 
 ## 0.2.0 本地设备识别
 
+[识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-2 使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。
+
 [查看开发分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Acodex%2F0.2.0) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
 
 在 **服务 → TPAC → 客户端** 中按名称、IP、MAC、品牌或型号搜索，按接入点、频段、SSID、VLAN、品牌和类型筛选。打开一行即可查看网络信息、逐字段识别依据和连接历史，可单独修正名称、品牌、型号和类型，或恢复自动识别。接入点页增加只读能力档案，显示型号和固件的匹配范围。
@@ -54,7 +56,7 @@ luci-app-tpac/          # 本地 feed / git root
 ├── README.md
 ├── docs/isapi.md
 ├── tpac/               # 守护进程包
-├── tpac-device-identification/       # 可选的本地设备识别与 AP 能力档案
+├── ci/identification.json            # 独立识别包版本锁定
 ├── luci-app-tpac/      # LuCI 包
 └── luci-app-tpac-vantage-dashboard/  # 可选的 Vantage 仪表盘集成
 ```
@@ -76,8 +78,9 @@ luci-app-tpac/          # 本地 feed / git root
 ```bash
 # feeds.conf 或 feeds.conf.default
 src-link tpac /path/to/luci-app-tpac
+src-link tpacid /path/to/tpac-device-identification
 
-./scripts/feeds update tpac
+./scripts/feeds update tpac tpacid
 ./scripts/feeds install tpac luci-app-tpac tpac-device-identification luci-app-tpac-vantage-dashboard
 make menuconfig   # Network -> tpac ; LuCI -> luci-app-tpac
 make package/tpac/compile package/luci-app-tpac/compile V=s
