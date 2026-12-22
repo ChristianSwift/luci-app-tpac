@@ -19,11 +19,11 @@ ubus call tpac identification_status
 如果只下载识别 IPK，请从同一次构建的校验清单中取出对应行，先验证文件，再安装。以下示例适用于已经安装 `tpac` 0.2.0-1 或更新版本的设备。单独下载的 CI 制品可能还有一层外部 ZIP，先解压得到 IPK。
 
 ```sh
-grep '  tpac-device-identification_0\.2\.0-3_all\.ipk$' SHA256SUMS | sha256sum -c - &&
-    opkg install ./tpac-device-identification_0.2.0-3_all.ipk
+grep '  tpac-device-identification_0\.2\.0-4_all\.ipk$' SHA256SUMS | sha256sum -c - &&
+    opkg install ./tpac-device-identification_0.2.0-4_all.ipk
 ```
 
-旧版控制器需要先升级，期间 AP 可能短暂重连。单装或卸载识别包无需重启控制器，等待几秒再读状态。加载过程中可见 `starting`。升级旧版界面后刷新 LuCI，保留已有无线网络、收养关系和旧版名称表。如果 opkg 报告 `resolve_conffiles`，会保留本机已修改的 `/etc/config/tpac`，将新模板另存为 `/etc/config/tpac-opkg`。请对比差异并按需补齐选项，避免覆盖原有设置。控制器未运行时先检查 `/etc/init.d/tpac status` 和 `logread -e tpac`。
+旧版控制器需要先升级，期间 AP 可能短暂重连。识别包 0.2.0-4 安装完成后自动通知控制器重载模块，可通过 engine_version 字段核对运行版本。单装或卸载识别包无需重启控制器，等待几秒再读状态。加载过程中可见 `starting`。升级旧版界面后刷新 LuCI，保留已有无线网络、收养关系和旧版名称表。如果 opkg 报告 `resolve_conffiles`，会保留本机已修改的 `/etc/config/tpac`，将新模板另存为 `/etc/config/tpac-opkg`。请对比差异并按需补齐选项，避免覆盖原有设置。控制器未运行时先检查 `/etc/init.d/tpac status` 和 `logread -e tpac`。
 
 ```sh
 opkg remove tpac-device-identification
