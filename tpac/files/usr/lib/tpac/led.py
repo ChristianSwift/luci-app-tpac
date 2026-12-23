@@ -106,22 +106,26 @@ class RadioLink:
         self.phase = "applying"
         self.since = None
         radios = [n for n in radio.expected(config) if restore is None or n in restore]
-        if radios:
-            self.commands.append([radio.request(n, dict(config[n], enabled=on), next(ids))
+        if not on and radios:
+            self.commands.append([radio.request(n, dict(config[n], enabled=False), next(ids))
                                   for n in radios])
         if on:
+            # This WTP serializes radio setup. Bring up the first BSS before
+            # paying for the second radio, then replay remaining VLANs.
             slots = {n: control.radio_slots(networks, n) for n in radio.expected(config)}
             self.networks = {k: networks[k] for row in slots.values() for k in row}
-            # One request per radio in flight. Hold extra SSIDs until the
-            # primary BSS on each radio has been acknowledged.
-            while any(slots[n] for n in radios):
-                batch = []
-                for n in radios:
-                    if slots[n]:
-                        slot = slots[n].pop(0)
-                        batch.append(control.legacy_psk(
-                            wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
-                self.commands.append(batch)
+
+            def add(slot):
+                self.commands.append([control.legacy_psk(
+                    wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot]))])
+
+            for n in radios:
+                self.commands.append([radio.request(n, dict(config[n], enabled=True), next(ids))])
+                if slots[n]:
+                    add(slots[n].pop(0))
+            for n in radios:
+                for slot in slots[n]:
+                    add(slot)
 
     def ack(self, data):
         tx = data.get("transaction")

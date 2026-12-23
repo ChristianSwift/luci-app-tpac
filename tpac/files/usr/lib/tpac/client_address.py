@@ -180,7 +180,12 @@ class SwitchCheck:
             if process.poll() is None:
                 continue
             del self.pending[key]
-            if key not in current or now - start > 60 or process.returncode != 1:
+            if key not in current or now - start > 90 or process.returncode != 1:
+                continue
+            # An old REACHABLE cache entry may outlive the switch. Give
+            # Linux time to probe it, without counting stale as failure.
+            if arp.get((dev, ip)) == ("0x2", key[1]) and now - start < 55:
+                self.pending[key] = dev, ip, self._probe(dev, ip), False, start
                 continue
             if ((dev, ip) not in failed or arp.get((dev, ip)) not in
                     (("0x0", key[1]), ("0x0", "00:00:00:00:00:00"))):

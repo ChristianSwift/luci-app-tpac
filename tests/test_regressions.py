@@ -95,7 +95,7 @@ class BridgeActivityTests(unittest.TestCase):
         with mock.patch.object(ca, "_lines", side_effect=[valid, valid, valid, failed, failed]):
             self.assertFalse(check.check(rows, addresses))
             self.assertFalse(check.check(rows, addresses))
-            check.checked.clear()
+            self.assertFalse(check.pending[next(iter(check.pending))][3])
             self.assertFalse(check.check(rows, addresses))
             self.assertFalse(check.check(rows, addresses))
             self.assertEqual(check.check(rows, addresses), [("ap", old["mac"], old["since"], "a")])
