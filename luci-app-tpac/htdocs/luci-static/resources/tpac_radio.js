@@ -49,7 +49,8 @@ function panel(dev) {
 	var busy = false, bands = new Map(), stamp = '', timer, firstPoll = true;
 	var sub = box('muted');
 	banner.setAttribute('role','status');
-	pane.append(sub,banner,note,grid);
+	var fallback = box('rf-fallback');
+	pane.append(sub,banner,note,grid,fallback);
 	function status(text,error) {
 		note.className = error ? 'tp-problem' : 'tp-muted';
 		note.textContent = text;
@@ -380,11 +381,18 @@ function panel(dev) {
 			templates.hidden = !keys.length || !canChange;
 		}
 		function syncNetworks(r) {
-			var sig = JSON.stringify([r.ssids,r.condition]);
+			var slots = dev.apply_slots || {}, counts = new Map();
+			(dev.stations || []).forEach(function (client) {
+				counts.set(client.slot,(counts.get(client.slot) || 0)+1);
+			});
+			var sig = JSON.stringify([r.ssids,r.condition,dev.connected,slots,Array.from(counts),dev.assigned_vlans]);
 			if (ssidKey === sig) return;
 			ssidKey = sig;
 			ssids.replaceChildren();
 			inventory.replaceChildren();
+			if (!(r.ssids || []).length && edit && dev.connected && r.desired)
+				ssids.append(E('a',{'class':'tp-link',href:L.url('admin','services','tpac','profiles')+'#new',
+					target:'_blank',rel:'noopener'},[cards.icon('wifi'),_('Add wireless network')]));
 			var affected = review && review.affected;
 			if (affected) affected.replaceChildren();
 			(r.ssids || []).forEach(function (w) {
@@ -396,7 +404,35 @@ function panel(dev) {
 					if (w.reported_clients != null) name.title = _('Clients')+' '+w.reported_clients;
 					return name;
 				}
-				ssids.append(item());
+				var slot = slots[w.slot] || {}, labels = [];
+				var vlan = w.vlan != null ? w.vlan : (dev.assigned_vlans || {})[w.slot];
+				if (w.hidden) labels.push(cards.badge(_('Hidden')));
+				if (vlan) labels.push(cards.vlanBadge(vlan));
+				if (slot.state && !/^(confirmed|succeeded|unchanged)$/.test(slot.state))
+					labels.push(cards.badge(tr.state(slot.state,'apply'),cards.tone(slot.state)));
+				if (missing) labels.push(cards.badge(conditions.missing_ssid,'bad'));
+				var count = w.reported_clients == null ? counts.get(w.slot) || 0 : w.reported_clients;
+				if (dev.connected && r.condition !== 'disabled')
+					labels.push(E('span',{'class':'tp-joined',title:_('Clients')+' '+count,'aria-label':_('Clients')+' '+count},
+						[cards.icon('clients'),String(count)]));
+				var attrs = {'class':'tp-rf-network'}, editable = edit && w.slot && id;
+				if (editable) {
+					attrs.href = L.url('admin','services','tpac','profiles')+'#'+new URLSearchParams({ap:id,slot:w.slot,ssid:w.ssid});
+					attrs.target = '_blank';
+					attrs.rel = 'noopener';
+					labels.push(cards.icon('edit'));
+				}
+				var mark = w.reported == null || !dev.connected || r.condition === 'disabled' ? 'unknown' :
+					missing ? 'missing' : 'up';
+				var dot = mark === 'unknown' ? _('Not reported') : missing ? conditions.missing_ssid : _('WLAN reported by AP');
+				var line = E(editable?'a':'div',attrs,[
+					E('span',{'class':'tp-rf-mark',title:dot,'aria-label':dot,
+						'data-status':mark}),
+					E('bdi',{'class':'tp-rf-name'},[document.createTextNode(w.ssid || '—')]),
+					box('row tp-rf-tags',labels)
+				]);
+				ssids.append(line);
+				if (slot.message) ssids.append(box('muted',[tr.message(slot.message)]));
 				if (affected) affected.append(item());
 				var parts = [w.reported == null ? _('Not reported') : missing ? conditions.missing_ssid : _('WLAN reported by AP')];
 				if (w.reported_clients != null) parts.push(_('Clients')+' '+w.reported_clients);
@@ -618,7 +654,7 @@ function panel(dev) {
 				if (!locked && !conflict) status(_('Radio settings changed, preview again'),true);
 			}
 			if (review) review.send.disabled = busy || review.action === 'apply' && r.can_apply === false;
-			ssids.hidden = !names.length || !!(review && review.affected);
+			ssids.hidden = !!(review && review.affected);
 			Object.keys(fields).forEach(function (k) { syncField(k,r,available[k] || [],name); });
 			basic.hidden = ['channel','width','mode','power'].every(function (k) { return fields[k].line.hidden; });
 			arrangeReport(r);
@@ -655,6 +691,16 @@ function panel(dev) {
 		sub.hidden = !!data.length;
 		sub.textContent = data.length ? '' :
 			_('No radio data. Check the AP connection and controller version.');
+		// Keep pending operations and unsupported APs visible without repeating SSIDs.
+		var covered = new Set(), other = {};
+		data.forEach(function (r) { (r.ssids || []).forEach(function (w) { covered.add(w.slot); }); });
+		Object.entries(dev.apply_slots || {}).forEach(function (entry) {
+			var slot = entry[1];
+			if (!covered.has(entry[0]) && !(slot.op === 'delete' && slot.state === 'succeeded'))
+				other[entry[0]] = slot;
+		});
+		fallback.hidden = !Object.keys(other).length;
+		if (!fallback.hidden) fallback.replaceChildren(cards.networks(Object.assign({},dev,{apply_slots:other,radio_status:[]})));
 		var ids = data.map(function (r) { return r.radio_id; });
 		bands.forEach(function (node,n) { if (!ids.includes(n)) { node.remove(); bands.delete(n); } });
 		data.forEach(function (row) {

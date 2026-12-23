@@ -226,15 +226,14 @@ function apCard(viewSelf, dev, actions) {
 		panels.append(panel);
 	}
 	var warning = E('span',{'class':'tp-alert-dot'},['!']);
-	section(_('Wireless networks'),'wifi',[cards.networks(dev)]);
+	var rf = radios.panel(dev);
+	section(_('Wireless management'),'wifi',[rf]);
 	if (ports) {
 		section(_('LAN ports'),'ethernet',[ports]);
 		choices[1].tab.append(warning);
 	}
-	var rf = radios.panel(dev);
-	section(_('Radio management'),'scan',[rf]);
 	var radioWarning = E('span',{'class':'tp-alert-dot',title:_('Check radio reports')},['!']);
-	choices[choices.length-1].tab.append(radioWarning);
+	choices[0].tab.append(radioWarning);
 	section(_('Maintenance'),'settings',[
 		box('row tp-equipment',[cards.fact(_('Hardware'),dev.hardware || '—'),cards.fact(_('Indicator light'),tr.state(dev.led))]),
 		country,maintenance
@@ -279,7 +278,6 @@ function apCard(viewSelf, dev, actions) {
 		Object.assign(dev,{radio_transaction:null,radio_templates:{},radio_status:[]},latest);
 		header.refresh();
 		status();
-		choices[0].panel.replaceChildren(cards.networks(dev));
 		card.querySelector('.tp-equipment').replaceChildren(cards.fact(_('Hardware'),dev.hardware || '—'),
 			cards.fact(_('Indicator light'),tr.state(dev.led)));
 		if (ports) ports.refresh();

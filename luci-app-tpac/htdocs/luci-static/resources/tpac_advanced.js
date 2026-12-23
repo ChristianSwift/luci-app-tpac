@@ -126,8 +126,8 @@ function editor(profile, slots, legacy) {
 }
 
 return baseclass.extend({
-	open: function (view, profile, devices, ensureOk) {
-		var groups = new Map(), choices = {}, editors = [];
+	open: function (view, profile, devices, ensureOk, selectedSlot) {
+		var groups = new Map(), choices = {}, editors = [], initial = 0;
 		var auto = check(Boolean(profile.builtin || profile.auto_bind));
 		auto.disabled = profile.builtin;
 		function unsupported(d) {
@@ -142,6 +142,7 @@ return baseclass.extend({
 			groups.get(w.ssid).push(slot);
 		});
 		groups.forEach(function (slots, ssid) {
+			if (slots.includes(selectedSlot)) initial = editors.length;
 			choices[editors.length] = ssid + ' · ' + slots.map(function (slot) {
 				return profile.wlans[slot].band.replace('GHz', ' GHz');
 			}).join(' / ');
@@ -153,7 +154,7 @@ return baseclass.extend({
 			});
 			editors.forEach(function (edit) { edit.checkSupport(blocked); });
 		});
-		var pick = select(choices, '0');
+		var pick = select(choices, String(initial));
 		pick.hidden = editors.length < 2;
 		pick.setAttribute('aria-label', _('Wireless network'));
 		var mlo = check(false);
@@ -161,7 +162,7 @@ return baseclass.extend({
 		var common = E('div', { 'class': 'tp-fields tp-common' }, [
 			field(_('Automatically assign to all APs'), auto), field(_('MLO requires Wi-Fi 7 controller support'), mlo)
 		]);
-		var active = 1;
+		var active = selectedSlot ? 0 : 1;
 		var tabs = [_('General'), _('Advanced')].map(function (text, i) {
 			return E('button', { 'class': 'btn', role: 'tab', click: function () { active = i; sync(); } }, text);
 		});

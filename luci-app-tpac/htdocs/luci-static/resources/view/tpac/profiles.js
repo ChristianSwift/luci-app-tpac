@@ -465,6 +465,25 @@ return view.extend({
 				importArea
 			])
 		]);
+		// A slot can be reused by other profiles. Never open an ambiguous match.
+		if (typeof location !== 'undefined' && location.hash && L.hasViewPermission() === true) {
+			var params = new URLSearchParams(location.hash.slice(1));
+			var slot = params.get('slot'), ap = aps.find(function (d) {
+				return (d.identity || d.base_mac) === params.get('ap');
+			});
+			if (params.has('new') || (ap && slot)) {
+				history.replaceState(history.state, '', location.pathname + location.search);
+				if (params.has('new')) editProfile(viewSelf, profiles, null);
+				else {
+					var matches = profiles.filter(function (profile) {
+						var w = (profile.wlans || {})[slot];
+						return w && w.enabled && w.ssid === params.get('ssid') &&
+							(profile.builtin || profile.auto_bind || (ap.profiles || []).includes(profile.name));
+					});
+					if (matches.length === 1) advanced.open(viewSelf, matches[0], aps, ensureOk, slot);
+				}
+			}
+		}
 		return root;
 	},
 

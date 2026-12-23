@@ -2520,3 +2520,9 @@ msgstr "外接以太网 PHY 数"
 
 msgid "Default power"
 msgstr "默认功率"
+
+msgid "Wireless management"
+msgstr "无线管理"
+
+msgid "Add wireless network"
+msgstr "添加无线网络"

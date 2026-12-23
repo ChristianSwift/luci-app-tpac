@@ -39,7 +39,7 @@ const rpc = {declare:spec=>async (identity,opts)=>{
 const cards = new Function('rpc','baseclass','tr','E','document','_',read('tpac_ui.js'))(
     rpc,baseclass,tr,E,document,k=>k);
 const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E','confirm',read('tpac_radio.js'))(
-    baseclass,rpc,tr,cards,{hasViewPermission:()=>edit},k=>k,document,E,s=>{message=s;return accepted;});
+    baseclass,rpc,tr,cards,{hasViewPermission:()=>edit,url:(...parts)=>parts.join('/')},k=>k,document,E,s=>{message=s;return accepted;});
 
 (async () => {
     assert.equal(radio.format('power',17),'17 dBm');
@@ -50,6 +50,21 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     assert.equal(radio.format('mode',9),'802.11a/n/ac');
     assert.equal(radio.format('enabled',false),'Disabled');
     assert.equal(radio.format('channel',null),'Not reported');
+    const merged=JSON.parse(JSON.stringify(device));
+    merged.radio_status[0].ssids[0].vlan=208;
+    const wireless=radio.panel(merged);
+    const link=wireless.querySelector('.tp-rf-network');
+    assert.equal(link.tag,'a');
+    assert.equal(new URLSearchParams(link.href.split('#')[1]).get('ssid'),'<Lab>');
+    assert.match(text(link),/VLAN 208/);
+    assert.equal(wireless.querySelector('.tp-rf-fallback').hidden,true);
+    merged.radio_status[0].ssids[0].reported_clients=3;
+    wireless.refresh();
+    assert.equal(wireless.querySelector('.tp-joined')['aria-label'],'Clients 3');
+    merged.radio_status[0].ssids=[];
+    merged.apply_slots={};
+    wireless.refresh();
+    assert.ok(find(wireless,'a','Add wireless network'));
     const signals=JSON.parse(JSON.stringify(device));
     const rf=signals.radio_status[0];
     Object.assign(rf.desired,{reject:0,kick:0});

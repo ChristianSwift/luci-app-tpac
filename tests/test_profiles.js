@@ -57,3 +57,22 @@ async function save(combined, prior, band) {
     }
     assert.ok(!source.includes('AP1308GI') && !source.includes('radio1_wlan2'));
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// Slot names may be reused across profiles. Only open a unique, assigned WLAN.
+{
+    const opened = [];
+    const location = {hash:'#ap=ap1&slot=radio2_wlan1&ssid=Lab%2B5',pathname:'/profiles',search:''};
+    const page = new Function('view','rpc','ui','tr','E','_','location','cards','advanced','history','L',source)(
+        {extend:x=>x}, {declare:()=>()=>{}}, {createHandlerFn:(o,f)=>f}, {profile:p=>p.name},
+        (tag,attrs)=>({tag,...attrs}), x=>x, location,
+        {box:()=>({replaceChildren(){}}),heading(){},badge(){},icon(){},root(){}},
+        {open:(v,p,aps,ok,slot)=>opened.push([p.name,slot])}, {replaceState(){}}, {hasViewPermission:()=>true});
+    const make=name=>({name,wlans:{radio2_wlan1:{enabled:true,ssid:'Lab+5',band:'5GHz'}}});
+    const ap={identity:'ap1',status:'adopted',profiles:['Lab']};
+    const data=[{profiles:[make('Guest'),make('Lab')]},{devices:[ap]}];
+    page.render(data);
+    assert.deepEqual(opened,[['Lab','radio2_wlan1']]);
+    ap.profiles.push('Guest');
+    page.render(data);
+    assert.equal(opened.length,1);
+}

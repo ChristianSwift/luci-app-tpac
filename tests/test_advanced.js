@@ -22,6 +22,9 @@ const network = (ssid, band) => ({ssid, band, vlan:0, enabled:true, security:'ps
 const input = name => fields.find(n => n.name === name);
 const save = () => fields.find(n => n.children === 'Save and apply').click();
 (async () => {
+    moduleUI.open({}, {name:'Lab',wlans:{radio1_wlan2:network('Low','2.4GHz'),radio2_wlan1:network('High','5GHz')}}, [], () => {}, 'radio2_wlan1');
+    assert.equal(fields.find(n=>n['aria-label']==='Wireless network').value,'1');
+    assert.equal(fields.find(n=>n.role==='tab')['aria-selected'],'true');
     for (const unified of [false,true]) {
         fields.length = 0;
         const wlans = {radio1_wlan2: network('Low','2.4GHz'), radio2_wlan1: network(unified?'Low':'High','5GHz')};
