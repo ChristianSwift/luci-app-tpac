@@ -2,29 +2,44 @@
 
 [![GitHub Actions](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml/badge.svg)](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml) · [下载发布版](https://github.com/ChristianSwift/luci-app-tpac/releases) · [下载主分支构建（Actions）](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [ISAPI 开发指南](docs/isapi.md)
 
-在 OpenWrt 的 LuCI 中集中管理 **TP-LINK AP**，分配双频 Wi-Fi 和绑定 VLAN。协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)。
+在 OpenWrt 上集中管理 **TP-LINK 无线接入点**。通过 LuCI 查看无线拓扑、分配双频 SSID 和 VLAN、管理 AP 分组，并根据测量数据调整信道与发射功率。协议核心移植自 [janlay/tpac](https://github.com/janlay/tpac)。
 
-[![TPAC 概览，在线 AP、双频 SSID、VLAN 和最近的配置下发事件](docs/screenshots/overview.png)](docs/screenshots/overview.png)
+**main · 0.4 开发预览**　[选择安装包](#测试和发布) · [分组与调优指南](docs/operations.md) · [设备兼容性](docs/radio.md) · [开发计划](docs/0.4.0-plan.md)
 
-| 无线配置 · 分配 AP 与 VLAN | Vantage 仪表盘 · 无线拓扑与信号质量 |
+[![TPAC 概览，显示无线拓扑、频段分布、信号质量、AP 负载和最近事件](docs/screenshots/overview.png)](docs/screenshots/overview.png)
+
+| 无线配置与一键调优 | 无线规划与双频覆盖预测 |
 | :---: | :---: |
-| [![按频段配置 SSID，按需分配给指定 AP](docs/screenshots/wireless.png)](docs/screenshots/wireless.png) | [![Vantage 中占两列的无线控制器卡片，含 AP 产品图和信号分布](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) |
+| [![按 AP 分配网络、绑定 VLAN，在同页启动调优](docs/screenshots/wireless.png)](docs/screenshots/wireless.png) | [![Floorplan 示例住宅的 5 GHz 覆盖预测](docs/screenshots/floorplan.png)](docs/screenshots/floorplan.png) |
 
-**实机截图** · OpenWrt 24.10.8 / Vantage 1.4.1 / TL-AP1308GI-PoE。点击图片查看原图。
+| Vantage 仪表盘 | 日志与任务记录 |
+| :---: | :---: |
+| [![Vantage 四列无线控制器卡片](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![在日志中筛选任务，按时间查看执行结果](docs/screenshots/tasks.png)](docs/screenshots/tasks.png) |
 
-图中的仪表盘来自[独立的 Vantage 扩展](https://github.com/ChristianSwift/luci-app-tpac-vantage-dashboard)，可单独下载或选用 Standard 套装。
+截图来自 OpenWrt 24.10.8 实机，使用 Vantage 主题，网络地址已脱敏。户型图采用扩展内置的示例住宅，颜色表示预测信号。点击图片可放大。
 
-[简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
+## 0.4 使用入口
 
-## 0.4 开发预览
+在 **服务 → TPAC** 中打开以下页面。
 
-在「AP 分组」配置继承与单台例外，在「自动调优」比较信道和功率，在「任务」逐台试用、确认和恢复。客户端详情支持会话诊断与脱敏导出。实测范围、缺测处理与示例见[使用指南](docs/operations.md)和[开发计划](docs/0.4.0-plan.md)。
+| 页面 | 常用操作 |
+| --- | --- |
+| 概览 | 查看接入点、SSID 和在线终端的关系，按 AP 筛选信号与负载 |
+| 无线配置 | 设置双频合一或独立 SSID、密码和 VLAN，指定使用该配置的 AP。在下方的「无线调优」启动一键调优或打开户型图 |
+| 接入点 | 收养、设置别名、查看能力档案。进入「AP 分组」管理模板、继承和单台例外 |
+| 客户端 | 查看关联会话、地址来源、信号和连接历史，固定 IPv4 或导出脱敏记录 |
+| 日志 | 在「任务记录」中查看进度和结果，按任务状态确认、取消、重试或预览回退 |
+| 设置 | 管理 DHCP 发现、指示灯计划、本地设备识别和 ISAPI |
 
-选装 [无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan/blob/codex/0.4.0/docs/usage.md) 后，可导入 PNG、JPEG 或 PDF，描墙、放置 AP、比较双频覆盖并同步到调优页面。默认在浏览器本地保存图纸。信道和功率可独立选择自动计算，执行前需要人工确认。
+**一键调优** 只处理确认空闲且具备有效依据的射频。控制器逐次计算并核对 AP 回报，保留手动锁定项。缺少测量或没有可用调整时保留当前设置。定时重算只生成建议，当前版本未开放定时无人值守下发。AP 确认配置后，仍需从终端验证关联、DHCP 和业务连通性。
 
-## 0.3 系列射频管理
+**[无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan/blob/main/docs/usage.md)** 随 Full 套装提供。导入 PNG、JPEG 或 PDF 后标定比例，绘制或修正墙体、选择材质、摆放 AP，再对比两个频段的覆盖。图纸默认保存在浏览器，只有明确同步后控制器才会收到所选规划数据。虚拟 AP 不会进入下发队列。
 
-打开 **服务 → TPAC → 接入点 → 射频管理**。每个频段一张卡片，点 **AP 回报** 对照配置和运行值。匹配的 TL-AP1308GI-PoE V2 可在修改参数后预览差异、保存模板或开始试用。请从有线连接操作。进入确认阶段后，实测网络并在 **120 秒内** 保留设置，超时将自动恢复。
+[简体中文包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [Vantage 扩展](https://github.com/ChristianSwift/luci-app-tpac-vantage-dashboard) · [无线高级设置](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
+
+## 射频管理
+
+打开 **服务 → TPAC → 接入点 → 无线管理**。每个频段一张卡片，点 **AP 回报** 对照配置和运行值。支持射频试用的设备 可在修改参数后预览差异、保存模板或开始试用。请从有线连接操作。进入确认阶段后，实测网络并在 **120 秒内** 保留设置，超时将自动恢复。
 
 **找不到 2.4 GHz 网络时**，先检查同频段其他 SSID。刚下发配置后在一分钟内间隔复扫，分别核实关联、DHCP 和网关。若仍找不到且另一频段正常，点 **重建 SSID**，核对影响范围后再确认。目标频段会短暂断开。
 
@@ -44,7 +59,7 @@ LuCI 0.2.2-1 起，客户端详情侧栏在页面可见时每 3 秒查询一次�
 
 此功能直接使用 OpenWrt 的 DHCP 静态租约，与设备识别包无关。需要本机提供 DHCPv4 服务，账号同时具备 TPAC 和 DHCP 写权限。按 MAC 绑定，使用随机 MAC 的终端更换地址后需重新绑定。保存前检查本机静态租约和活动租约，无法检测所有手工配置地址的设备。共用多个 MAC 或带特殊匹配条件的记录请到 **网络 → DHCP/DNS** 管理。
 
-## 0.2.0 本地设备识别
+## 本地设备识别
 
 [识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 维护代码、规则和数据库。主项目按[组件清单](components.lock.json)固定源码并验证兼容性。
 
@@ -54,9 +69,9 @@ LuCI 0.2.2-1 起，客户端详情侧栏在页面可见时每 3 秒查询一次�
 
 | 客户端列表与详情 | Vantage 设备分布 |
 | :---: | :---: |
-| [![在客户端侧栏修正识别结果](docs/screenshots/identity.png)](docs/screenshots/identity.png) | [![按品牌和类型统计在线终端](docs/screenshots/distribution.png)](docs/screenshots/distribution.png) |
+| [![查看客户端地址、关联的 AP 与信号](docs/screenshots/identity.png)](docs/screenshots/identity.png) | [![按品牌和类型统计在线终端](docs/screenshots/distribution.png)](docs/screenshots/distribution.png) |
 
-以上两张图来自隔离的 OpenWrt 24.10.8 环境，使用合成设备数据。
+左图为客户端详情，右图为 Vantage 满宽卡片中的设备分布。
 
 识别引擎、数据库、采集脚本和图标都在 **独立可选包 `tpac-device-identification`** 中。安装新版控制器与 LuCI 后再按需加装。默认使用本地数据，mDNS、SSDP 和每周联网更新均默认关闭。未装、停用或识别失败时仍可查看基础客户端信息、收养 AP 和下发配置。
 
@@ -68,7 +83,7 @@ LuCI 0.2.2-1 起，客户端详情侧栏在页面可见时每 3 秒查询一次�
 - 发现并收养 TP-LINK AP（伪装 AC：`TL-R470GP-AC`，UDP 5246）
 - Wi-Fi profile CRUD、导入/导出、下发到 AP
 - AP、SSID 和客户端状态
-- **服务 → TPAC → 日志** 可按客户端、接入点、配置或异常筛选最近 500 条事件，支持搜索 AP 别名、SSID 和 MAC。每页 25 条，首页每 15 秒刷新。概览显示最近 5 条，点击「查看全部」打开日志。
+- **服务 → TPAC → 日志** 可按客户端、接入点、配置、任务记录或异常筛选日志，支持搜索 AP 别名、SSID 和 MAC。每页 25 条，首页每 15 秒刷新。概览显示最近 5 条，点击「查看全部」打开日志。
 - LED、重启、恢复出厂、国家码
 - 固件检查与实验性上传
 - OpenWrt DHCP 深度集成：写入 `/etc/config/dhcp` 的 `dhcp_option` `138,<AC_IP>` 与 `60,TP-LINK`，支持按客户端标签筛选
@@ -108,13 +123,14 @@ src-link tpac /path/to/luci-app-tpac
 src-link tpacid /path/to/tpac-device-identification
 
 src-link tpacdash /path/to/luci-app-tpac-vantage-dashboard
+src-link tpacplan /path/to/luci-app-tpac-floorplan
 
-./scripts/feeds update tpac tpacid tpacdash
-./scripts/feeds install tpac luci-app-tpac tpac-device-identification luci-app-tpac-vantage-dashboard
+./scripts/feeds update tpac tpacid tpacdash tpacplan
+./scripts/feeds install tpac luci-app-tpac tpac-device-identification luci-app-tpac-vantage-dashboard luci-app-tpac-floorplan
 make menuconfig   # Network -> tpac ; LuCI -> luci-app-tpac
 make package/tpac/compile package/luci-app-tpac/compile V=s
 # 选装
-make package/tpac-device-identification/compile package/luci-app-tpac-vantage-dashboard/compile V=s
+make package/tpac-device-identification/compile package/luci-app-tpac-vantage-dashboard/compile package/luci-app-tpac-floorplan/compile V=s
 ```
 
 也可将本仓库放入 `package/` 下作为本地包源。
@@ -141,7 +157,7 @@ LuCI：`服务 → TPAC`（总览/收养、Profiles、AP、客户端、设置）
 - 选项 60 的内容与 `TP-LINK` 完全一致。
 - 选项 55 的请求列表包含 138。
 
-识别依据是 TL-AP1308GI-PoE V2 的实测 DHCP 报文。其他固件可能没有这些特征。客户端可自行声明这两个字段，不能据此鉴权。标签模式固定使用 TP-LINK，切回整池后恢复自定义厂商标识。
+识别规则来自已验证设备的 DHCP 报文。其他固件可能没有这些特征。客户端可自行声明这两个字段，不能据此鉴权。标签模式固定使用 TP-LINK，切回整池后恢复自定义厂商标识。
 
 `/usr/libexec/tpac-dhcp-sync` 只维护记录在 `/etc/tpac/dhcp-managed.json` 的选项和匹配规则。与手动选项或同名标签冲突时停止同步并保留原配置，请检查同步状态。停服务时由 `dhcp_cleanup` 控制清理，手动清理只撤销已托管项。
 
@@ -199,7 +215,7 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 | Standard | Lite 加设备识别和 Vantage 仪表盘 |
 | Full | Standard 加[无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan) |
 
-当前开发分支输出三档 ZIP、六个独立 IPK、components.json 和 SHA256SUMS。完整发布须通过六包检查。各平台独立构建和托管附件。
+主分支 CI 输出三档 ZIP、六个独立 IPK、components.json 和 SHA256SUMS。完整发布须通过六包检查。各平台独立构建和托管附件。
 
 解压所选套装后，在路由器上进入 IPK 所在目录执行以下命令。
 
@@ -212,7 +228,8 @@ if opkg list-installed | grep -q '^luci-app-tpac-dashboard - '; then
 fi
 opkg install ./luci-app-tpac-vantage-dashboard_*.ipk  # 可选
 opkg install ./tpac-device-identification_*.ipk       # 可选，支持单独安装
-ubus call tpac identification_status
+opkg install ./luci-app-tpac-floorplan_*.ipk          # Full 可选
+ubus call tpac identification_status  # 安装设备识别包后检查
 ```
 
 升级前备份 `/etc/config/tpac` 和 `/etc/tpac/`，妥善保管其中的密钥与密码。先校验下载包并确保依赖已安装。旧版已安装 Vantage 卡片时一并更新。执行 `opkg remove tpac-device-identification` 可单独卸载识别包，刷新页面后只显示基础功能。管理员修正、历史和已下载的库保留在 `/etc/tpac/identification/`，重装可恢复。
@@ -233,17 +250,17 @@ ubus call tpac identification_status
 
 ### 旧款 AP 的配置确认
 
-TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831 使用旧版射频格式。控制器只初始化每个射频一次。2.4 GHz 默认使用信道 1、802.11b/g/n、20 MHz，5 GHz 默认使用信道 36、802.11a/n/ac、80 MHz。5 GHz 开启 11ac 时额外下发相应的速率参数。已验证并保存的射频配置会覆盖这些默认值。实测吞吐量取决于信道干扰、客户端和距离。
+部分旧款固件使用不同的射频格式。控制器只初始化每个射频一次。2.4 GHz 默认使用信道 1、802.11b/g/n、20 MHz，5 GHz 默认使用信道 36、802.11a/n/ac、80 MHz。5 GHz 开启 11ac 时额外下发相应的速率参数。已验证并保存的射频配置会覆盖这些默认值。实测吞吐量取决于信道干扰、客户端和距离。
 
 在「无线配置」中新建或编辑配置。开启「双频合一」时两个频段共用 SSID、密码和 VLAN，终端自己选择频段。关闭后分别填写 SSID，可点击每行的编辑按钮独立修改名称或密码。编辑已有配置时留空保留原密码和 VLAN，合并两个设置不同的频段时须明确指定共同值。
 
-控制器按 AP 型号、硬件和固件选择主网络的槽位。旧版 AP1308GI V2 使用 radio1_wlan2 和 radio2_wlan1，普通设备使用 radio1_wlan1 和 radio2_wlan2。其余网络在各自频段内分配空闲位置。已有双频配置可以直接编辑，不需要重新绑定 AP。内置配置和复杂的多网络配置不会被双频编辑器覆盖。
+控制器按 AP 型号、硬件和固件选择主网络的槽位。不同固件的主网络槽位可能不同，无需手动指定。其余网络在各自频段内分配空闲位置。已有双频配置可以直接编辑，不需要重新绑定 AP。内置配置和复杂的多网络配置不会被双频编辑器覆盖。
 
 控制器重连时会核对 AP 上报的无线网络列表（厂商字段 30）和 16 字节配置标识（字段 65），在 AP 请求切换到活动控制器（字段 64）后应答。两个条件都匹配且没有待恢复的试用时复用现有配置，再核对开启频段的模式、信道和在用 WLAN 清单。现场回报周期约 30 秒。客户端可能短暂重连。
 
 在「无线配置」列表中点「编辑 2.4 GHz」或「编辑 5 GHz」，可单独修改该频段的 SSID 或密码。密码留空时保留原值。保存会向所有使用该配置的 AP 下发变更。若提示接入点正在配置，请等待完成后重试。
 
-上述机型和固件在线、两个主 WLAN 槽位保持不变时，控制器复用当前管理连接，只删除并重建有变化的 WLAN。所改频段的客户端可能短暂断线，改名或改密后需要使用新凭据连接。修改共用密码会依次更新两个频段。重复保存相同配置不会下发。控制器收到 WLAN 成功应答和变更射频的新报告后才写入配置标识，并等待 AP 确认写入。
+支持增量更新的 AP 在线、两个主 WLAN 槽位保持不变时，控制器复用当前管理连接，只删除并重建有变化的 WLAN。所改频段的客户端可能短暂断线，改名或改密后需要使用新凭据连接。修改共用密码会依次更新两个频段。重复保存相同配置不会下发。控制器收到 WLAN 成功应答和变更射频的新报告后才写入配置标识，并等待 AP 确认写入。
 
 如果双频槽位发生变化、从旧版升级，或重连时设备清单或标识不匹配，控制器通知 AP 重新配置，依次创建 2.4 GHz 和 5 GHz 的 WLAN。全部 WLAN 创建成功且实测模式和信道均符合预期后，才写入新标识。标识是本控制器根据配置生成的版本值，只用于变更检测。切换控制器或更改槽位时请预留断线时间。验证失败会显示错误，不会自动重启 AP。手动「重启」仍可执行保留配置的整机重启。
 
@@ -253,7 +270,7 @@ TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831 使用旧版射频格�
 
 - 在「无线配置 → 绑定 VLAN」按 SSID 设定 VID，使用该配置的所有 AP 同步生效。同一配置内同名双频共用 VID，两个不同名称可分别设置。绑定操作保留密码、加密、隐藏、启用状态与 AP 分配。新建表单中的 VLAN 同时用于两个频段，更新时留空保留原槽位的值。
 - 在「接入点 → 有线网口 VLAN」设置正面 LAN 1–4。填写 1–4094，0 或清空表示不打标签。点击「清空输入」仅清空表单，必须应用并确认才下发。四口整组替换，首次设置前请核实全部端口。TPAC 不会读取 AP 原配值或在升级时自动接管端口。
-- 网口写入限定 TL-AP1308GI-PoE 2.0，1.0.2 Build 20180831。依据 TL-AC100 V4 1.4.3 的有线 VLAN 编码和该 AP 的在线更新处理，使用 CAPWAP Configuration Update 的元素 37、子类型 0x43，LAN 1–4 依次为四个大端 16 位值。全零触发复位。只有匹配请求且结果码为 0 才保存。历史值表示最后一次确认，不是实时读回。仅对已在 TPAC 确认过网口配置的同型号设备，控制器会在重新入网的 Configure Response 中携带原四口设置，尝试恢复端口配置。样机重连期间 LAN 1 曾短暂回到默认网络约 4 秒，不能保证持续隔离。未接管的设备不下发此字段。上联口和直通口不参与绑定。
+- 网口写入仅对通过型号及固件匹配的设备开放，请先核对接入点的能力档案。依据 TL-AC100 V4 1.4.3 的有线 VLAN 编码和该 AP 的在线更新处理，使用 CAPWAP Configuration Update 的元素 37、子类型 0x43，LAN 1–4 依次为四个大端 16 位值。全零触发复位。只有匹配请求且结果码为 0 才保存。历史值表示最后一次确认，不是实时读回。仅对已在 TPAC 确认过网口配置的同型号设备，控制器会在重新入网的 Configure Response 中携带原四口设置，尝试恢复端口配置。样机重连期间 LAN 1 曾短暂回到默认网络约 4 秒，不能保证持续隔离。未接管的设备不下发此字段。上联口和直通口不参与绑定。
 
 ### 接入 OpenWrt
 
@@ -271,6 +288,6 @@ TL-AP1308GI-PoE 硬件 2.0、固件 1.0.2 Build 20180831 使用旧版射频格�
 
 网段来自 netifd。无标签网络匹配控制器所在设备，有标签网络匹配带 VLAN 后缀的设备（例如 br-lan.208），或由宿主机处理标签的独立接口（逻辑接口名 lan208，设备可为 eth2）。没有对应本地网段的外部网关仍依赖 AP 上报。/clients 和 /aps 的无线客户端记录增加 vlan 和 ip_source，无法确定时返回 null。
 
-## 0.2.3 开发版
+### 客户端档案与刷新
 
 客户端侧栏增加在线状态、AP、SSID、VLAN、频段、信号、时长及连接历史刷新，保留编辑框。DHCP 绑定独立于识别包。安装新版识别包后，可在设备档案中为同一终端的不同 MAC 填写相同的专属名称，合并查看历史。不会根据相似名称或私有地址自动合并。详见[实测范围与限制](docs/device-identification.md#023-开发版验证范围)。

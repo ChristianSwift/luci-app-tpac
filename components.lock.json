@@ -1,7 +1,7 @@
 {
   "luci-app-tpac-floorplan": {
-    "commit": "9f67c347d0e21e805da5a91540c0fd4598a634b5",
-    "sha256": "963be94d6dd0dd1985db6ce98a3b4719f07844dc3d012ef79c99741ffa973abd",
+    "commit": "280a65cc2695c69c7e14202d2e67227377de2eb4",
+    "sha256": "e98cbaf9ed1fcdc9d22446d4136c590c60563286c8e7bae5f5ce9924c94bc7d8",
     "version": "0.1.0~alpha1-5"
   },
   "luci-app-tpac-vantage-dashboard": {
@@ -10,8 +10,8 @@
     "version": "0.3.4-8"
   },
   "luci-i18n-tpac-zh-cn": {
-    "commit": "b296e9830dc321829e278add6cbb666e780499e6",
-    "sha256": "958d4ff671226bbe765b09dbf7452ab044048624c0f0376d434cd6636f45ea03",
+    "commit": "647d3c172e1b82e1a7f63b8d383d3452eddd5a32",
+    "sha256": "bfeba897a30d36381ab6ad3dbf0fd257d5c2c45df40a522d5f7f83c893aa4d41",
     "version": "0.4.0~alpha1-6"
   },
   "tpac-device-identification": {
