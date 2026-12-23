@@ -201,6 +201,7 @@ function capabilityPanel(cap) {
 var callPolicy = rpc.declare({ object:'tpac', method:'led_policy', params:['identity','options'], expect:{} });
 function wirelessPolicy(viewSelf, dev) {
 	var box = cards.box, fields = {}, draft = {}, busy = false;
+	var lockNote = box('muted');
 	var days = [_('Daily'),_('Monday'),_('Tuesday'),_('Wednesday'),_('Thursday'),_('Friday'),_('Saturday'),_('Sunday')];
 	function change(key, value) {
 		draft[key] = value;
@@ -210,7 +211,7 @@ function wirelessPolicy(viewSelf, dev) {
 		var button = fields[key] = E('button',{type:'button',role:'switch','class':'tp-power','aria-label':label,
 			click:function () { change(key,button.getAttribute('aria-checked') !== 'true'); }
 		},[E('span',{'class':'tp-track'})]);
-		return box('row tp-between',[box('inline',[label,cards.hint(label,tip)]),button]);
+		return box('row tp-between',[box('inline',[label,cards.hint(label,tip),key === "locked" ? lockNote : ""]),button]);
 	}
 	function timeRow(key,label) {
 		var day = key+'_day';
@@ -224,7 +225,7 @@ function wirelessPolicy(viewSelf, dev) {
 	var controls = box('policy-grid',[
 		toggle('sync',_('Sync LED and Wi-Fi'),_('Switching the LED also switches Wi-Fi on supported APs.')),
 		toggle('timer',_('LED schedule'),_('Uses router time. Manual changes last until the next scheduled switch.')),
-		toggle('locked',_('Lock FIT/FAT button'),_('Prevents physical mode changes. Requires AP button status.'))
+		toggle('locked',_('Lock FIT/FAT button'),_('Prevents physical mode changes. The switch shows the requested setting when the AP only reports support.'))
 	]);
 	var times = box('policy-grid',[timeRow('start',_('LED on')),timeRow('stop',_('LED off'))]);
 	var error = box('muted');
@@ -251,7 +252,12 @@ function wirelessPolicy(viewSelf, dev) {
 		root.hidden = !state;
 		if (!state) return;
 		var current = state.settings, p = Object.assign({},current,draft);
-		var disabled = busy || !dev.connected, unsupported = state.reported.locked == null;
+		var disabled = busy || !dev.connected, unsupported = state.button_supported !== true && state.reported.locked == null;
+		lockNote.textContent = state.reported.locked != null ?
+			(state.reported.locked === p.locked ? '' : _('State differs')) :
+			state.button_supported === true ? _('Setting only') :
+			state.button_supported === false ? _('Unsupported') : _('Not reported');
+		lockNote.hidden = !lockNote.textContent;
 		Object.keys(fields).forEach(function (k) {
 			var f = fields[k];
 			f.disabled = disabled || (k === 'locked' && unsupported);

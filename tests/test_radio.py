@@ -216,6 +216,25 @@ class RadioTrials(unittest.TestCase):
                                                           + b"\x00\x04" + value.to_bytes(4,"big"))])
         self.assertFalse(self.c.devices()[0]["led_policy"]["settings"]["sync"])
 
+    def test_fit_fat_join_capability(self):
+        from tpac import led
+        def join(data):
+            return led.join_button(cc.build(cc.JOIN_REQUEST, 1, data))
+        flag = wp._tlv(50, bytes(8) + bytes.fromhex("00000200") + bytes(4))
+        self.assertIsNone(join(b""))
+        self.assertIsNone(join(flag + flag))
+        self.assertIsNone(join(wp._tlv(50, bytes(12))))
+        self.assertIs(join(wp._tlv(50, bytes.fromhex("00000200") + bytes(12))), False)
+        self.s.join_button = join(flag)
+        self.assertEqual(led.button_support(self.s), (True, "join"))
+        status = self.c.set_led_policy(self.key, {"locked": True})
+        self.assertNotIn("locked", status["reported"])
+        self.assertTrue(status["button_supported"])
+        self.assertEqual(cc.elements(self.s._push_queue[-1])[0][1][-8:], bytes.fromhex("00a4000400000001"))
+        self.s.led_reports["locked"] = None
+        with self.assertRaises(ValueError):
+            self.c.set_led_policy(self.key, {"locked": False})
+
     def test_linked_manual_switch(self):
         self.c.set_led_policy(self.key, {"sync": True})
         self.c.set_led(self.key, True)

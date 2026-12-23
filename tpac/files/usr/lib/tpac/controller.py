@@ -942,8 +942,10 @@ class Controller:
     def _led_status(self, identity):
         session = self._sessions.get(self._remote_for(identity))
         reported = getattr(session, "led_reports", {})
+        supported, source = led.button_support(session)
         return {"settings": {**led.DEFAULTS, **{k:v for k,v in reported.items() if v is not None},
                              **self._policies.get(identity, {})},
+                "button_supported": supported, "button_source": source,
                 "reported": dict(reported)}
 
     def _push_policy(self, identity, options):
@@ -954,7 +956,7 @@ class Controller:
         messages = []
         if "sync" in options:
             messages.append(led.command(next(ids), led.SYNC, 3 if options["sync"] else 1))
-        if "locked" in options and getattr(session, "led_reports", {}).get("locked") is not None:
+        if "locked" in options and led.button_support(session)[0] is True:
             messages.append(led.command(next(ids), led.BUTTON, int(options["locked"])))
         if messages:
             session.queue_push(messages)
@@ -967,7 +969,7 @@ class Controller:
                 return None
             if not isinstance(changes, dict) or not changes:
                 raise ValueError("Invalid LED policy")
-            if "locked" in changes and getattr(session, "led_reports", {}).get("locked") is None:
+            if "locked" in changes and led.button_support(session)[0] is not True:
                 raise ValueError("Button status unavailable")
             options = {**self._policies.get(identity, {}), **changes}
             p = led.validate(options)

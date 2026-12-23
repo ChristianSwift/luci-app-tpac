@@ -161,6 +161,7 @@ class DtlsSession:
                      capwap_control.WTP_EVENT_REQUEST):
             if mtype == capwap_control.JOIN_REQUEST:
                 self.led_reports = {}
+                self.join_button = led.join_button(message)
             self.led_reports.update(led.reports(message))
         if mtype == capwap_control.JOIN_REQUEST:
             model = re.search(rb"TL-[A-Za-z0-9.-]{3,48}", message)

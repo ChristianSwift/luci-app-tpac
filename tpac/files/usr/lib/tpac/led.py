@@ -69,3 +69,24 @@ def reports(message):
             yield "locked", bool(value) if value in (0, 1) else None
         if kind == SYNC and value in (1, 3):
             yield "sync", value == 3
+
+
+def join_button(message):
+    """TL-AC100 1.4.3: cw_wtp_capability_flag_parse reads four BE32s.
+    _apmngr_pkt_join_req_listen checks word 2 bit 9 (0x556ac8).
+    This indicates support only, never the current lock setting.
+    """
+    if cc.message_type(message) != cc.JOIN_REQUEST:
+        return None
+    flags = [v for kind, v in cc.elements(message) if kind == 50]
+    if len(flags) != 1 or len(flags[0]) != 16:
+        return None
+    return bool(int.from_bytes(flags[0][8:12], "big") & 0x200)
+
+
+def button_support(session):
+    reported = getattr(session, "led_reports", {})
+    if "locked" in reported:
+        return reported["locked"] is not None, "status"
+    flag = getattr(session, "join_button", None)
+    return flag, "join" if flag is not None else "unknown"
