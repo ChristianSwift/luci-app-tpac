@@ -2598,3 +2598,15 @@ msgstr "仅设定值"
 
 msgid "Remote lock not advertised"
 msgstr "未声明远程锁定"
+
+msgid "Switching Wi-Fi"
+msgstr "正在切换无线网络"
+
+msgid "Checking Wi-Fi"
+msgstr "正在核对无线状态"
+
+msgid "Wi-Fi paused"
+msgstr "无线已暂停"
+
+msgid "Wi-Fi switch failed"
+msgstr "无线切换失败"

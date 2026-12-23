@@ -210,8 +210,8 @@ class RadioTrials(unittest.TestCase):
         self.s._answer_control(cc.build(cc.ECHO_REQUEST, 2, wp._tlv(37, data)))
         for enabled in (True, False):
             self.c.set_led_policy(self.key, {"locked": enabled, "sync": enabled})
-            for message, kind, value in zip(self.s._push_queue[-2:], (0x6f,0xa4),
-                                            (3 if enabled else 1,int(enabled)), strict=True):
+            for message, kind, value in zip(self.s._push_queue[-1:], (0xa4,),
+                                            (int(enabled),), strict=True):
                 self.assertEqual(cc.elements(message), [(37, bytes(6) + kind.to_bytes(2,"big")
                                                           + b"\x00\x04" + value.to_bytes(4,"big"))])
         self.assertFalse(self.c.devices()[0]["led_policy"]["settings"]["sync"])
@@ -241,7 +241,34 @@ class RadioTrials(unittest.TestCase):
         self.c._set_led(self.key, "on")
         self.c._set_led(self.key, "off")
         self.assertFalse(self.c._led_desired[self.key])
-        self.assertEqual(len(self.s._push_queue), 2)
+        self.assertEqual(len(self.s._push_queue), 1)
+
+    def test_controller_led_link(self):
+        c, s, key = self.c, self.s, self.key
+        s.radio.reporting_slots = True
+        c.set_led_policy(key, {"sync": True})
+        self.assertFalse(s._push_queue)
+        c._set_led(key, "off")
+        for on, count in ((False, 2), (True, 5)):
+            if on:
+                c.set_led_policy(key, {"sync": False})
+            for i in range(count):
+                c._tick_link(key)
+                msg = s._radio_request
+                self.assertIsNotNone(msg)
+                if not on:
+                    self.assertEqual(cc.elements(msg), [(31,bytes([i+1,2]))])
+                s._radio_request = None
+                c._session_event(key, "radio_ack", "", dict(transaction=msg[12],code=0))
+            c._tick_link(key)
+            self.assertEqual(c._links[key].phase, "checking")
+            self.assertTrue(all(v["enabled"] for v in c.radios.config(key).values()))
+            if not on:
+                for n in (1, 2):
+                    s.radio.bsses[n] = (time.monotonic(),0,{})
+                c._tick_link(key)
+                self.assertEqual(c._links[key].phase, "paused")
+        self.assertEqual(set(c._links[key].networks),set(self.pair))
 
     def test_led_schedule(self):
         from datetime import datetime

@@ -201,7 +201,7 @@ function capabilityPanel(cap) {
 var callPolicy = rpc.declare({ object:'tpac', method:'led_policy', params:['identity','options'], expect:{} });
 function wirelessPolicy(viewSelf, dev) {
 	var box = cards.box, fields = {}, draft = {}, busy = false;
-	var lockNote = box('muted');
+	var lockNote = box('muted'), linkNote = box('muted');
 	var days = [_('Daily'),_('Monday'),_('Tuesday'),_('Wednesday'),_('Thursday'),_('Friday'),_('Saturday'),_('Sunday')];
 	function change(key, value) {
 		draft[key] = value;
@@ -211,7 +211,7 @@ function wirelessPolicy(viewSelf, dev) {
 		var button = fields[key] = E('button',{type:'button',role:'switch','class':'tp-power','aria-label':label,
 			click:function () { change(key,button.getAttribute('aria-checked') !== 'true'); }
 		},[E('span',{'class':'tp-track'})]);
-		return box('row tp-between',[box('inline',[label,cards.hint(label,tip),key === "locked" ? lockNote : ""]),button]);
+		return box('switch-line',[box('inline',[label,cards.hint(label,tip),key === "locked" ? lockNote : key === "sync" ? linkNote : ""]),button]);
 	}
 	function timeRow(key,label) {
 		var day = key+'_day';
@@ -222,7 +222,7 @@ function wirelessPolicy(viewSelf, dev) {
 			change:function () { change(key,this.value); }});
 		return box('row',[label,fields[day],fields[key]]);
 	}
-	var controls = box('policy-grid',[
+	var controls = box('switch-list',[
 		toggle('sync',_('Sync LED and Wi-Fi'),_('Switching the LED also switches Wi-Fi on supported APs.')),
 		toggle('timer',_('LED schedule'),_('Uses router time. Manual changes last until the next scheduled switch.')),
 		toggle('locked',_('Lock FIT/FAT button'),_('Locks the physical mode switch remotely. An AP can have a switch without advertising remote locking. Without readback, only the requested setting is shown.'))
@@ -258,6 +258,9 @@ function wirelessPolicy(viewSelf, dev) {
 			state.button_supported === true ? _('Setting only') :
 			state.button_supported === false ? _('Remote lock not advertised') : _('Not reported');
 		lockNote.hidden = !lockNote.textContent;
+		linkNote.textContent = ({applying:_('Switching Wi-Fi'),checking:_('Checking Wi-Fi'),
+			paused:_('Wi-Fi paused'),failed:_('Wi-Fi switch failed')})[state.wifi_link] || '';
+		linkNote.hidden = !linkNote.textContent;
 		Object.keys(fields).forEach(function (k) {
 			var f = fields[k];
 			f.disabled = disabled || (k === 'locked' && unsupported);
@@ -357,10 +360,11 @@ function maintenancePanel(viewSelf, dev, onForget) {
 	var panel = box('ap-tools',[
 		box('row tp-between',[versions,box('row',[check,manual])]),
 		result,
-		box('row tp-between tp-service-line',[
-			box('row',[E('strong',{},[_('Indicator light')]),toggle,alternatives]),region
+		region,
+		box('switch-list tp-service-line',[
+			box('switch-line',[E('span',{},[_('Indicator light')]),toggle,alternatives]),
+			policy
 		]),
-		policy,
 		box('row tp-between tp-service-line',[reboot,box('row',[reset,forget])])
 	]);
 	var versionKey;

@@ -71,6 +71,9 @@ ap.led_policy={settings:{sync:false,timer:false,locked:false,start:'08:00',stop:
 tools.refresh();
 const items=walk(tools);
 assert.equal(items.filter(n=>n.role==='switch').length,4);
+const lines=items.filter(n=>n.class==='tp-switch-line');
+assert.equal(lines.length,4);
+for (const line of lines) assert.equal(line.children.filter(n=>n.role==='switch').length,1);
 assert.ok(items.some(n=>n.textContent==='Remote lock not advertised'));
 assert.ok(items.find(n=>n.role==='switch' && n['aria-label']==='Lock FIT/FAT button').disabled);
 assert.ok(read('view/tpac/aps').includes("section(_('Wireless management'),'wifi',[rf])"));

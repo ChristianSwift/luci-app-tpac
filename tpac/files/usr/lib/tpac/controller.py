@@ -144,6 +144,7 @@ class Controller:
         self._apply_status: dict[str, dict] = {}
         self._live_txid: dict[str, int] = {}
         self._stations = stations.StationTable()
+        self._links = {}
         self._policies = {}
         self._led_events = {}
         self._led: dict[str, str] = {}
@@ -384,6 +385,7 @@ class Controller:
             self._port_status.pop(identity, None)
             self._apply_status.pop(identity, None)
             self._stations.forget(identity)
+            self._links.pop(identity, None)
             self._policies.pop(identity, None)
             self._led_events.pop(identity, None)
             self._led.pop(identity, None)
@@ -516,6 +518,8 @@ class Controller:
 
     def radio_action(self, identity, options):
         with self._lock:
+            if identity in self._links:
+                raise ValueError(BUSY)
             return self.radios.action(identity, options)
 
     def _radio_for_join(self, identity, session):
@@ -525,7 +529,11 @@ class Controller:
             # as a complete bootstrap while the first 45 is still in flight.
             if self.radios.supported(identity):
                 session.radio.reporting_slots = True
-            return self.radios.for_join(identity, session)
+            config, force = self.radios.for_join(identity, session)
+            # A paused AP may retain a matching tag with no running WLANs.
+            return config, force or (self.radios.supported(identity) and
+                                     (identity in self._links or self._policies.get(identity, {}).get("sync", False)
+                                      and self._led_desired.get(identity) is False))
 
     def set_port_vlans(self, identity, vlans):
         with self._lock:
@@ -681,7 +689,7 @@ class Controller:
         enabled = {slot: n for slot, n in networks.items() if n.enabled}
         with self._lock:
             old = self._networks_for_identity(identity)
-            if identity in self.radios.active:
+            if identity in self.radios.active or identity in self._links:
                 raise ValueError(BUSY)
             if old != enabled and any(not r["enabled"] for r in self.radios.config(identity).values()):
                 raise ValueError("Enable both radios before editing SSIDs")
@@ -939,12 +947,43 @@ class Controller:
         LOG.info("imported %d profile(s): %s", len(written), ", ".join(written))
         return {"imported": written}
 
+    def _tick_link(self, identity):
+        session = self.radios._link(identity)
+        link = self._links.get(identity)
+        if link and link.session is not session:
+            self._links.pop(identity)
+            link = None
+        if (not session or identity in self._joining or identity in self.radios.active
+                or not self.radios.supported(identity) or self._apply_status_locked(identity) != "confirmed"):
+            return
+        sync = self._policies.get(identity, {}).get("sync")
+        # Wait for LED readback. Do not take down both bands on a rejected LED write.
+        state = self._led.get(identity)
+        if sync and (state not in ("on", "off") or self._led_desired.get(identity, state == "on") != (state == "on")):
+            return
+        on = not sync or state == "on"
+        if not link and on:
+            return
+        if not link or link.on != on:
+            if link and link.pending is not None:
+                return
+            link = self._links[identity] = led.RadioLink(
+                session, on, self.radios.config(identity), self._networks_for_identity(identity),
+                self._txid_stream(identity))
+        previous = link.phase
+        link.step(time.monotonic())
+        if link.phase != previous:
+            LOG.info("LED radio link %s: %s", identity, link.phase)
+        if link.phase == "restored":
+            self._links.pop(identity)
+
     def _led_status(self, identity):
         session = self._sessions.get(self._remote_for(identity))
         reported = getattr(session, "led_reports", {})
         supported, source = led.button_support(session)
         return {"settings": {**led.DEFAULTS, **{k:v for k,v in reported.items() if v is not None},
                              **self._policies.get(identity, {})},
+                "wifi_link": self._links[identity].phase if identity in self._links else None,
                 "button_supported": supported, "button_source": source,
                 "reported": dict(reported)}
 
@@ -954,7 +993,7 @@ class Controller:
             return
         ids = self._txid_stream(identity)
         messages = []
-        if "sync" in options:
+        if "sync" in options and not self.radios.supported(identity):
             messages.append(led.command(next(ids), led.SYNC, 3 if options["sync"] else 1))
         if "locked" in options and led.button_support(session)[0] is True:
             messages.append(led.command(next(ids), led.BUTTON, int(options["locked"])))
@@ -1018,7 +1057,9 @@ class Controller:
     def _session_event(self, identity: str, event: str, title: str, data: dict | None = None) -> None:
         if event == "radio_ack":
             with self._lock:
-                self.radios.ack(identity, data)
+                link = self._links.get(identity)
+                if not link or not link.ack(data):
+                    self.radios.ack(identity, data)
             return
         if event == "radio_check":
             event, title = self._check_pair(identity, data or {})
@@ -1065,6 +1106,8 @@ class Controller:
                 return
             if event in ("joined", "config_reused"):
                 reused = event == "config_reused"
+                self._links.pop(identity, None)
+                self._led.pop(identity, None)
                 self._joining.add(identity)
                 active_bands = radio.expected(self.radios.config(identity))
                 networks = {k: v for k, v in self._networks_for_identity(identity).items()
@@ -1371,6 +1414,8 @@ class Controller:
             try:
                 self.radios.tick()
                 self._tick_led()
+                for key in self._policies:
+                    self._tick_link(key)
             except (ValueError, OSError):
                 LOG.exception("Radio transaction maintenance failed")
         # Legacy APs may stop sending station statistics. Recent source

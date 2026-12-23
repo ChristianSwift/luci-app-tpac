@@ -90,3 +90,48 @@ def button_support(session):
         return reported["locked"] is not None, "status"
     flag = getattr(session, "join_button", None)
     return flag, "join" if flag is not None else "unknown"
+
+
+class RadioLink:
+    """Temporary overrides for the 2018 WTP. Never commit a radio profile/tag."""
+    def __init__(self, session, on, config, networks, ids):
+        from . import control, radio, wifi_profile as wp
+        self.session = session
+        self.on = on
+        self.expected = radio.expected(config) if on else {}
+        self.networks = {}
+        self.commands = []
+        self.pending = None
+        self.phase = "applying"
+        self.since = None
+        for n in radio.expected(config):
+            self.commands.append(radio.request(n, dict(config[n], enabled=on), next(ids)))
+            if on:
+                for slot in control.radio_slots(networks, n):
+                    self.networks[slot] = networks[slot]
+                    self.commands.append(control.legacy_psk(
+                        wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
+
+    def ack(self, data):
+        if self.pending is None or data.get("transaction") != self.pending:
+            return False
+        self.pending = None
+        if data.get("code") != 0:
+            self.phase = "failed"
+        return True
+
+    def step(self, now):
+        if self.pending is not None or self.phase in ("failed", "paused", "restored"):
+            return
+        if self.commands:
+            if self.session.queue_radio(self.commands[0]):
+                self.pending = self.commands.pop(0)[12]
+                self.since = now
+            return
+        self.phase = "checking"
+        readings = self.session.radio
+        if (readings.reporting_slots and readings.layout_matches(self.expected, self.networks, self.since)
+                and (self.on or not any(readings.read(n, self.since) for n in (1, 2)))):
+            self.phase = "restored" if self.on else "paused"
+        elif now - self.since > 90:
+            self.phase = "failed"

@@ -607,7 +607,11 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 .tpac .tp-rf-signal :disabled { opacity:.5; cursor:default; }
 .tpac .tp-rf-signal :focus-visible { outline:2px solid var(--rf-accent); outline-offset:3px; }
 
-.tpac .tp-policy { border-top:1px solid var(--edge); padding-top:14px; }
+.tpac .tp-switch-list { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.tpac .tp-switch-line { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; }
+.tpac .tp-switch-line > .tp-inline { flex-wrap:wrap; overflow-wrap:anywhere; }
+.tpac .tp-switch-line > .tp-row { justify-content:flex-end; }
+.tpac .tp-ap-tools .tp-switch-line > [hidden],.tpac .tp-ap-tools .tp-region[hidden] { display:none; }
 .tpac .tp-policy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:12px 24px; }
 .tpac .tp-policy-grid .tp-row,.tpac .tp-policy > .tp-row { flex-wrap:wrap; gap:8px; }
 .tpac .tp-policy-grid :is(input,select) { width:auto; min-width:0; margin:0; flex:1; }
