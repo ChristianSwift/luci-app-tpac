@@ -190,15 +190,17 @@ def matches(pairs, target):
     return all(pairs.get(n) == pair for n, pair in target.items())
 
 
-def request(number, cfg, txid):
-    """The 2018 WTP consumes a complete single-radio bundle, or admin-off only."""
-    if not cfg["enabled"]:
+def request(number, cfg, txid, *, preserve=False):
+    """Keep the current PHY fields on temporary LED pauses only."""
+    if not cfg["enabled"] and not preserve:
         return cc.build(cc.CONFIG_UPDATE_REQUEST, txid, wp._tlv(31, bytes([number, 2])))
     template = next(m for m in cc.CONFIG_UPDATE_SEQUENCE if m[12] == 12 + number)
     body = bytearray()
     for kind, raw in cc.elements(template):
         value = bytearray(raw)
-        if kind == 1028:
+        if kind == 31:
+            value[1] = 1 if cfg["enabled"] else 2
+        elif kind == 1028:
             value[2] = cfg["channel"]
             value.extend(bytes.fromhex("000000080032001e001400"))
         elif kind == 1030:

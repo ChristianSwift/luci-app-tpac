@@ -164,6 +164,8 @@ class WireTests(unittest.TestCase):
             self.assertEqual(cc.elements(radio.request(number, dict(normal, enabled=False), 201)),
                              [(31,bytes([number, 2]))])
             self.assertEqual(message, radio.request(number, normal, 196))
+            paused = radio.request(number, dict(normal, enabled=False), 201, preserve=True)
+            self.assertEqual(cc.elements(paused), [(31, bytes([number, 2]))] + cc.elements(message)[1:])
 
 class RadioTrials(unittest.TestCase):
     key = "02:00:00:11:22:33"
@@ -242,6 +244,25 @@ class RadioTrials(unittest.TestCase):
         self.c._set_led(self.key, "off")
         self.assertFalse(self.c._led_desired[self.key])
         self.assertEqual(len(self.s._push_queue), 1)
+
+    def test_led_pause_fallback_once(self):
+        c, s, key = self.c, self.s, self.key
+        s.radio.reporting_slots = True
+        for n, slots in [(1, {2:0,3:0}), (2,{1:0})]:
+            s.radio.bsses[n] = (time.monotonic(),0,slots)
+        c.set_led_policy(key, {"sync":True})
+        c._set_led(key,"off")
+        c._tick_link(key)
+        link = c._links[key]
+        self.assertIsNotNone(link.fallback)
+        s._drain_push()
+        self.assertGreater(len(cc.elements(s._radio_request)),1)
+        s._answer_control(ack(s._radio_request[12],1))
+        self.assertTrue(link.pending)
+        s._answer_control(ack(s._radio_request[12]))
+        c._tick_link(key)
+        self.assertIsNone(link.fallback)
+        self.assertEqual(cc.elements(s._radio_request), [(31, bytes([1,2]))])
 
     def test_controller_led_link(self):
         c, s, key = self.c, self.s, self.key

@@ -1,7 +1,11 @@
 """Access point LED state."""
 from __future__ import annotations
 
+import logging
+
 from . import capwap_control as cc
+
+LOG = logging.getLogger(__name__)
 
 LED_STATUS = 0x38
 STATES = {0: "off", 1: "on"}
@@ -106,9 +110,20 @@ class RadioLink:
         self.phase = "applying"
         self.since = None
         radios = [n for n in radio.expected(config) if restore is None or n in restore]
+        self.fallback = None
         if not on and radios:
-            self.commands.append([radio.request(n, dict(config[n], enabled=False), next(ids))
-                                  for n in radios])
+            # The V2 runs its basic/advanced config handlers even on admin-off.
+            # Retain the values it compares on resume. Require an unchanged,
+            # fully reported layout and keep admin-only as a one-shot fallback.
+            preserve = bool(session.radio.reporting_slots and
+                            session.radio.layout_matches(radio.expected(config), networks))
+            def pause(keep):
+                return [radio.request(n, dict(config[n], enabled=False), next(ids), preserve=keep)
+                        for n in radios]
+            LOG.info("LED pause preserve PHY settings: %s", preserve)
+            self.commands.append(pause(preserve))
+            if preserve:
+                self.fallback = lambda: pause(False)
         if on:
             # This WTP serializes radio setup. Bring up the first BSS before
             # paying for the second radio, then replay remaining VLANs.
@@ -139,7 +154,17 @@ class RadioLink:
         return True
 
     def step(self, now, *, led_confirmed):
-        if self.pending is not None or self.phase in ("failed", "paused", "restored"):
+        if self.pending is not None:
+            return
+        if self.fallback and (self.phase == "failed" or
+                              (self.phase == "checking" and now - self.since > 45 and
+                               any(self.session.radio.read(n, self.since) or
+                                   self.session.radio.slots(n, self.since) for n in self.stopped))):
+            LOG.warning("LED pause retry with admin-only commands")
+            self.commands = [self.fallback()]
+            self.fallback = None
+            self.phase = "applying"
+        if self.phase in ("failed", "paused", "restored"):
             return
         if self.commands:
             batch = self.commands[0]
