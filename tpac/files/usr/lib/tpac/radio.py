@@ -1,4 +1,4 @@
-"""Radio binding for the reviewed AP1308GI V2. The optional catalog is display-only."""
+"""Radio binding for the reviewed AP1308GI V2. Optional profiles may narrow, never grant, writes."""
 from __future__ import annotations
 
 import struct
@@ -31,19 +31,84 @@ VERIFIED = {
 
 # This firmware accepts these wire fields but does not report their
 # effective values. Keep them separate from verified operating choices.
-EXPERIMENTAL = ("max_clients", "wmm", "short_gi", "dtim", "rts")
+ADVANCED = ("reject", "kick", "beacon", "max_clients", "wmm", "short_gi", "dtim", "rts")
 
 
 def choices(number):
     options = dict(VERIFIED[number])
-    for key in EXPERIMENTAL:
+    for key in ADVANCED:
         if key in RANGES:
             low, high = RANGES[key]
             options[key] = dict(min=low, max=high)
         else:
             options[key] = [True, False]
+    for key in ("reject", "kick"):
+        options[key]["default"] = 0
     options["max_clients"]["default"] = defaults(number)["max_clients"]
     return options
+
+
+# Protocol mode IDs for the reviewed binding. Never infer support for new
+# wire modes from advertised marketing names or from a newer catalog.
+MODE_STANDARDS = {5: {"b", "g"}, 6: {"b", "g", "n"}, 7: {"a", "n"}, 9: {"a", "n", "ac"}}
+
+
+def mode_rules(options):
+    rules = {}
+    for mode in options["mode"]:
+        standards = MODE_STANDARDS[mode]
+        ceiling = 80 if "ac" in standards else 40 if "n" in standards else 20
+        widths = [w for w in options["width"] if w <= ceiling]
+        if widths:
+            rules[str(mode)] = dict(width=widths, force={"wmm": True} if "n" in standards else {"short_gi": False})
+    return rules
+
+
+def restrict(options, band, spec, limits):
+    """Intersect exact radio limits and a unique FIT specification."""
+    for field in ("mode", "width", "channel", "power"):
+        if field in limits:
+            options[field] = [v for v in options[field] if v in limits[field]]
+    # AC100 mutex_channel is a per-radio allow-list, not a blacklist.
+    if "mutex_channel" in limits:
+        options["channel"] = [v for v in options["channel"] if v in limits["mutex_channel"]]
+    widths = spec.get("width_mhz", {}).get(band)
+    if widths:
+        options["width"] = [w for w in options["width"] if w in widths]
+    if spec.get("standards"):
+        standards = set(spec["standards"])
+        options["mode"] = [m for m in options["mode"] if MODE_STANDARDS[m] <= standards]
+    limit = spec.get("clients", {}).get(band)
+    if type(limit) is int and limit > 0:
+        bounds = options["max_clients"]
+        bounds["max"] = min(bounds["max"], limit)
+    rules = mode_rules(options)
+    options["mode"] = [m for m in options["mode"] if str(m) in rules]
+    options["width"] = [w for w in options["width"] if any(w in r["width"] for r in rules.values())]
+    return options
+
+
+def linked(options, patch, current=None):
+    """Return a new patch with implicit changes visible to preview and rollback."""
+    result = dict(patch)
+    if set(patch) == {"enabled"} and not patch["enabled"]:
+        return result
+    mode = patch.get("mode", (current or {}).get("mode"))
+    if mode is None:
+        return result  # sparse template, checked again against the target on use
+    rule = mode_rules(options).get(str(mode))
+    if not rule:
+        raise ValueError("Unsupported radio setting")
+    if "width" in patch and patch["width"] not in rule["width"]:
+        raise ValueError("Incompatible radio settings")
+    if current and "mode" in patch and current["width"] not in rule["width"] and "width" not in patch:
+        result["width"] = max(rule["width"])
+    for key, required in rule["force"].items():
+        if key in patch and patch[key] != required:
+            raise ValueError("Incompatible radio settings")
+        if current and current[key] != required:
+            result[key] = required
+    return result
 
 
 def supported(device, country):
@@ -67,7 +132,7 @@ def validate(number, values, *, writable=False):
     for key, value in values.items():
         if type(value) is not type(base[key]):
             raise ValueError("Invalid radio value")
-        if writable and key not in EXPERIMENTAL and value not in VERIFIED[number].get(key, ()):
+        if writable and key not in ADVANCED and value not in VERIFIED[number].get(key, ()):
             raise ValueError("Unsupported radio setting")
         if key in RANGES and value != base[key] and not RANGES[key][0] <= value <= RANGES[key][1]:
             raise ValueError("Radio value out of range")

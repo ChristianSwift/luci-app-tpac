@@ -173,21 +173,32 @@ class RadioManager:
         # Only a matching verified profile may narrow an existing binding.
         # FAT-only values, whole-device totals and ambiguous variants are advisory.
         stored = self.capability_snapshot().get("caps", {}).get(key)
+        spec, limits, hardware = {}, {}, {}
         if stored and stored[0] == device_key(device) and stored[1].get("matched"):
-            specs = stored[1].get("specifications", [])
+            cap = stored[1]
+            hardware = cap.get("hardware_limits", {}).get(radio.BANDS[n].split()[0], {})
+            specs = cap.get("specifications", [])
             if len(specs) == 1 and specs[0].get("scope") == "FIT":
-                band = radio.BANDS[n].split()[0]
-                limit = specs[0].get("clients", {}).get(band)
-                if type(limit) is int and limit > 0:
-                    bounds = allowed["max_clients"]
-                    bounds["max"] = min(bounds["max"], limit)
-        if channels and "channel" in allowed:
+                spec = specs[0]
+            for row in cap.get("radios", []):
+                if row.get("id") == n and row.get("band") == radio.BANDS[n]:
+                    limits = row.get("limits", {})
+                    break
+        if hardware:
+            low, high = hardware["power_dbm"]
+            allowed["power"] = [p for p in allowed["power"] if low <= p <= high]
+            bounds = allowed["max_clients"]
+            bounds["max"] = min(bounds["max"], hardware["clients"])
+            if "mutex_channel" in hardware:
+                allowed["channel"] = [v for v in allowed["channel"] if v in hardware["mutex_channel"]]
+        if channels:
             allowed["channel"] = [v for v in allowed["channel"] if v in channels]
-        return allowed
+        return radio.restrict(allowed, radio.BANDS[n].split()[0], spec, limits)
 
-    def _check_options(self, key, n, patch):
+    def _check_options(self, key, n, patch, allowed=None):
         radio.validate(n, patch, writable=True)
-        allowed = self._options(key, n)
+        if allowed is None:
+            allowed = self._options(key, n)
         for field, value in patch.items():
             spec = allowed[field]
             if isinstance(spec, dict):
@@ -196,6 +207,7 @@ class RadioManager:
             elif value in spec:
                 continue
             raise ValueError("Unsupported radio setting")
+        return allowed
 
     def describe(self, key, device, networks):
         session = self._link(key)
@@ -273,6 +285,7 @@ class RadioManager:
                 reason = "missing_ssid"
             elif not reason and live is not None and len(live) != len(ssids):
                 reason = "mismatch"
+            allowed = self._options(key, n) if ready and cfg else {}
             items.append(dict(radio_id=n, band=radio.BANDS.get(n) if known else None,
                               rescan_in=readings.rescan_in(n) if readings and cfg and cfg["enabled"] else 0,
                               slots_at=readings.bsses[n][1] if counts is not None else None,
@@ -282,7 +295,7 @@ class RadioManager:
                               observed=observed, observed_at=sample[1] if sample else None,
                               source="ap_resource" if observed else None, condition=reason,
                               defaults=radio.defaults(n) if ready and cfg else {},
-                              allowed=self._options(key, n) if ready and cfg else {}, ssids=ssids,
+                              allowed=allowed, mode_rules=radio.mode_rules(allowed) if allowed else {}, ssids=ssids,
                               can_apply=bool(idle and delivered and cfg and self._healthy(
                                   readings, current, networks, n if not cfg["enabled"] else None)),
                               can_repair=bool(idle and cfg and cfg["enabled"]
@@ -307,7 +320,7 @@ class RadioManager:
             if not patch or name in items or len(items) >= MAX_TEMPLATES:
                 raise ValueError("Invalid or duplicate radio template")
             radio.template(n, patch)
-            self._check_options(key, n, patch)
+            radio.linked(self._check_options(key, n, patch), patch)
             new[name] = dict(number=n, patch=dict(patch))
         self.templates[key] = new
         try:
@@ -329,16 +342,23 @@ class RadioManager:
             patch = item["patch"]
         if not patch:
             raise ValueError("Invalid radio fields")
-        self._check_options(key, n, patch)
+        allowed = self._check_options(key, n, patch)
         old = config[n]
+        switch_only = set(patch) == {"enabled"}
+        patch = radio.linked(allowed, patch, old)
         target = dict(old, **patch)
-        # A full radio bundle also resends the inherited channel.
-        if target["enabled"] and target["channel"] not in self._options(key, n)["channel"]:
-            raise ValueError("Unsupported radio setting")
+        # A complete radio bundle resends inherited fields. Re-evaluate the
+        # whole target at apply time, even if a catalog changed after preview.
+        if target["enabled"]:
+            self._check_options(key, n, target, allowed)
+        # Older stored configurations may have kick alone. Do not discard
+        # them on load, but require the AC invariant for new RSSI changes.
+        if patch.keys() & {"kick", "reject"} and target["kick"] and not target["reject"]:
+            raise ValueError("Incompatible radio settings")
         radio.combination(target)
         diff = {k: [old[k], v] for k, v in patch.items() if v != old[k]}
         if (not target["enabled"] and not config[3-n]["enabled"]
-                or (not target["enabled"] or not old["enabled"]) and set(diff) - {"enabled"}):
+                or (not target["enabled"] or not old["enabled"]) and not switch_only and set(diff) - {"enabled"}):
             raise ValueError("Keep one radio enabled and change radio state separately")
         return n, old, target, diff
 

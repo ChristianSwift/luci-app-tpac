@@ -2440,11 +2440,11 @@ msgstr "恢复默认"
 msgid "Per radio. Leave blank for AP default."
 msgstr "本频段的终端上限。留空使用 AP 默认值。"
 
-msgid "Disabling WMM may force legacy rates and 20 MHz."
-msgstr "关闭 WMM 可能降至旧无线模式和 20 MHz 带宽。"
+msgid "Modes with 802.11n or 802.11ac require WMM."
+msgstr "包含 802.11n 或 802.11ac 的模式会自动开启 WMM。"
 
-msgid "Shorter guard interval for higher data rates."
-msgstr "缩短保护间隔，可提高传输速率。"
+msgid "A shorter guard interval can improve throughput. Disabled in 802.11b/g mode."
+msgstr "缩短保护间隔可提高吞吐量。802.11b/g 模式下自动关闭。"
 
 msgid "Beacon intervals between multicast delivery notifications."
 msgstr "组播通知之间的信标间隔数。"
@@ -2505,3 +2505,6 @@ msgstr "型号资料仅供参考。FAT指独立模式，请核对硬件及固件
 
 msgid "AP models"
 msgstr "款AP"
+
+msgid "Hardware specifications"
+msgstr "硬件规格"

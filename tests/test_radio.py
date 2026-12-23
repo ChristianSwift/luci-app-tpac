@@ -54,8 +54,11 @@ class WireTests(unittest.TestCase):
             self.assertEqual(radio.VERIFIED[n]["reject"], [0, -85])
             self.assertEqual(radio.VERIFIED[n]["kick"], [0, -90])
             for field in ("reject", "kick"):
-                with self.assertRaises(ValueError):
-                    radio.validate(n, {field: -45}, writable=True)
+                for value in (-95, -76, -40, 0):
+                    radio.validate(n, {field: value}, writable=True)
+                for value in (-96, -39, -1, 1):
+                    with self.assertRaises(ValueError):
+                        radio.validate(n, {field: value}, writable=True)
         for n, mode in ((1, 3), (2, 8)):
             with self.assertRaises(ValueError):
                 radio.validate(n, dict(mode=mode), writable=True)
@@ -171,8 +174,8 @@ class RadioTrials(unittest.TestCase):
         self.state = Path(tmp.name)
         c = self.c = make_controller(self.state)
         self.api = IsapiApp(c, state_dir=self.state)
-        patch = mock.patch.dict(radio.VERIFIED, {1: dict(channel=[1,6], enabled=[True, False], power=[18,20]),
-                                                 2: dict(channel=[36,44], enabled=[True, False])})
+        patch = mock.patch.dict(radio.VERIFIED, {1: dict(radio.VERIFIED[1],channel=[1,6], power=[18,20]),
+                                                 2: dict(radio.VERIFIED[2],channel=[36,44])})
         patch.start()
         self.addCleanup(patch.stop)
         self.pair = {"radio1_wlan2":wp.WifiNetwork("Test24", "password24"),
@@ -1070,7 +1073,11 @@ class RadioTrials(unittest.TestCase):
         for n in (1, 2):
             row = self.state_of_ap()["radio_status"][n - 1]
             self.assertEqual(row["defaults"], radio.defaults(n))
-            for field, lo, hi in (("max_clients", 1, 100), ("dtim", 1, 255), ("rts", 1, 2347)):
+            for pair in [dict(kick=-80),dict(reject=-80,kick=-70)]:
+                with self.assertRaises(ApiError):
+                    self.rpc("preview", number=n, patch=pair)
+            self.rpc("preview", number=n, patch=dict(reject=-72,kick=-78))
+            for field, lo, hi in (("beacon", 40, 1000), ("reject", -95, -40), ("max_clients", 1, 100), ("dtim", 1, 255), ("rts", 1, 2347)):
                 spec = row["allowed"][field]
                 self.assertEqual((spec["min"], spec["max"]), (lo, hi))
                 for value in (lo, hi):
@@ -1082,7 +1089,11 @@ class RadioTrials(unittest.TestCase):
                         self.rpc("save", number=n, name="Bad", patch={field:value})
             for field in ("wmm", "short_gi"):
                 self.assertEqual(row["allowed"][field], [True, False])
-                self.assertEqual(self.rpc("preview", number=n, patch={field:False})["diff"][field], [True, False])
+                if field == "wmm":
+                    with self.assertRaises(ApiError):
+                        self.rpc("preview", number=n, patch={field:False})
+                else:
+                    self.assertEqual(self.rpc("preview", number=n, patch={field:False})["diff"][field], [True, False])
                 with self.assertRaises(ApiError):
                     self.rpc("preview", number=n, patch={field:0})
             self.assertEqual(row["allowed"]["max_clients"]["default"], 256)
@@ -1114,8 +1125,8 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(reload.templates[self.key]["N"]["patch"], {"mode": 7})
         self.assertEqual(self.rpc("preview", number=2, template="N")["diff"], {"mode": [9, 7]})
         self.c.radios.good.pop(self.key)
-        with self.assertRaises(ApiError):
-            self.rpc("preview", number=2, template="N")
+        self.assertEqual(self.rpc("preview", number=2, template="N")["diff"],
+                         {"mode": [9, 7], "width": [80, 40]})
         for patch in [dict(mode=7, width=80), dict(enabled=False, width=40)]:
             with self.assertRaises(ApiError):
                 self.rpc("save", number=2, patch=patch, name="Bad")
@@ -1146,6 +1157,57 @@ class RadioTrials(unittest.TestCase):
         cap["specifications"].pop()
         device["firmware"] = "changed"
         self.assertEqual(manager._options(self.key,1)["max_clients"]["max"],100)
+
+    def test_mode_rules_and_recovery_preview(self):
+        low, high = self.state_of_ap()["radio_status"]
+        self.assertEqual(low["mode_rules"]["5"],dict(width=[20],force={"short_gi":False}))
+        self.assertEqual(high["mode_rules"]["7"],dict(width=[20,40],force={"wmm":True}))
+        self.assertEqual(self.rpc("preview",number=2,patch={"mode":7})["diff"],
+                         {"mode":[9,7],"width":[80,40]})
+        self.assertEqual(self.rpc("preview",number=1,patch={"mode":5})["diff"]["short_gi"],[True,False])
+        for patch in (dict(mode=5, short_gi=True),dict(mode=6,wmm=False)):
+            with self.assertRaises(ApiError):
+                self.rpc("save",number=1,name="Invalid",patch=patch)
+        self.c.radios.good[self.key] = {1:dict(mode=5,wmm=False,short_gi=False)}
+        self.assertEqual(self.rpc("preview",number=1,patch={"mode":6})["diff"]["wmm"],[False,True])
+
+    def test_enable_corrects_inherited_legacy_flag_in_preview(self):
+        self.c.radios.good[self.key] = {1:dict(enabled=False, wmm=False)}
+        self.assertEqual(self.rpc("preview",number=1,patch={"enabled":True})["diff"],
+                         {"enabled":[False,True], "wmm":[False,True]})
+        with self.assertRaises(ApiError):
+            self.rpc("preview",number=1,patch={"enabled":True, "channel":6})
+
+    def test_profile_restricts_without_granting_and_rechecks_apply(self):
+        from tpac.identification import device_key
+        mgr = self.c.radios
+        before = self.rpc("preview",number=2,patch={"channel":44})
+        spec = dict(scope="FIT",standards=["a","n","ac","ax"],width_mhz={"5":[20,40,80,160]})
+        limits = dict(mode=[7,9,11],power=[17,20,30],mutex_channel=[36,48])
+        cap = dict(matched=True,specifications=[spec],radios=[dict(id=2,band="5 GHz",limits=limits)])
+        snapshot = {"caps":{self.key:(device_key(self.c._devices[self.key]),cap)}}
+        mgr.capability_snapshot = lambda:snapshot
+        opts = mgr._options(self.key,2)
+        self.assertEqual(opts["channel"],[36])
+        self.assertEqual(opts["mode"],[9,7])
+        self.assertEqual(opts["power"],[17,20])
+        self.assertEqual(opts["width"],[20,40,80])
+        with self.assertRaises(ApiError):
+            self.rpc("apply",number=2,patch={"channel":44},diff=before["diff"],ssids=before["ssids"])
+        spec.update(standards=["a","n"],width_mhz={"5":[20,40]})
+        self.assertEqual(mgr._options(self.key,2)["mode"],[7])
+        with self.assertRaises(ApiError):
+            self.rpc("preview",number=2,patch={"power":17})
+        self.assertEqual(self.rpc("preview",number=2,patch={"mode":7})["diff"]["width"],[80,40])
+        spec.update(scope="FAT")
+        self.assertEqual(mgr._options(self.key,2)["mode"],[9,7])
+        cap["hardware_limits"] = {"5": dict(power_dbm=[5,19], clients=32, ssids=4, mutex_channel=[36])}
+        narrowed = mgr._options(self.key,2)
+        self.assertEqual(narrowed["power"],[17])
+        self.assertEqual(narrowed["max_clients"]["max"],32)
+        self.assertEqual(mgr._options(self.key,1)["max_clients"]["max"],100)
+        cap.update(matched=False)
+        self.assertEqual(mgr._options(self.key,2)["channel"],[36,44])
 
     def test_last_band(self):
         self.c.radios.good[self.key] = {1:dict(enabled=False)}

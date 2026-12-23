@@ -159,6 +159,17 @@ function capabilityPanel(cap) {
 			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
 			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')
 		]) : '',
+		cap.hardware_limits ? box('column',[
+			E('strong',{},[_('Hardware specifications')]),
+			box('cap-facts',Object.keys(cap.hardware_limits).sort().map(function (band) {
+				var spec = cap.hardware_limits[band];
+				return cards.fact(band + ' GHz',box('stack',[
+					box('muted',[_('Maximum associations') + ' ' + spec.clients + ' · SSID × ' + spec.ssids]),
+					box('muted',[spec.power_dbm.join('–') + ' dBm']),
+					spec.mutex_channel ? box('muted',[_('Channel') + ' ' + spec.mutex_channel.join(', ')]) : ''
+				]));
+			}))
+		]) : '',
 		box('column',(cap.specifications || []).map(productSpec)),
 		box('cap-features',radios.concat(rows))
 	]);

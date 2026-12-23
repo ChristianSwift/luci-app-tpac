@@ -196,6 +196,7 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 | `condition` | `offline`、`disabled`、`unreported`、`waiting`、`stale`、`mismatch`、`missing_ssid` 或 `null`。分别表示离线、已关闭且上报空清单、未上报、等待新回报、回报过期、参数不符、缺少槽位和未发现异常 |
 | `rescan_in` | 建议复扫前等待的秒数。2.4 GHz 新增 WLAN 获得应答后最多提示 60 秒。仅作提示，不参与确认或回退 |
 | `ssids[]` | 期望的 `slot`、`ssid`、`hidden`、`vlan`。配置前的清单为 `listed_at_join`。运行清单匹配槽位为 `reported`，终端数为 `reported_clients`，射频对象上的 `reported_wlans` 给出 WLAN 数量，`reported_clients` 给出本次清单内各 WLAN 终端数之和，`slots_at` 给出清单时间。关闭射频需收到空清单。缺报为 `null`。最近的重建应答在 `last_replay` |
+| `mode_rules` | 只读。按模式编号字符串索引，`width` 为该模式允许的 MHz 列表，`force` 为强制设置，例如 `{"5":{"width":[20],"force":{"short_gi":false}}}`。旧版可能缺少该字段 |
 | `allowed`、`can_apply`、`can_repair` | 该 AP 支持的可写字段和值、当前能否试用、能否重建单频 SSID。仅最终回报超时、其他 WLAN 已成功下发且另一频段正常时，可单独恢复异常频段。服务端仍会检查并发、回读及组合 |
 | `radio_templates` | 以名称为键的本机模板。每项仅含 `number` 与 `patch`，不含 SSID 密码。每台 AP 最多 16 份 |
 | `radio_transaction` | 无记录时为空。进行中含 `number`、`phase`、`token`、`diff` 及可选的 `reason`、`slot`、`remaining`。剩余时间按阶段给出，单位为秒。终态只在本次控制器运行期间展示 |
@@ -203,6 +204,8 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 `reported_clients` 和 `stations[]` 的更新节奏不同。前者是 AP 在该次清单中上报的数量，后者是控制器已同步的终端明细。在刚关联、离线确认期或重连时两者可能不同。上报数为零和缺报 `null` 含义不同。控制器不会根据计数虚构终端，也不会根据 DHCP 租约判断无线关联。
 
 配置下发过程中，AP 可能先上报主网络、再上报其他槽位。整机下发时，或单频重建的命令尚未全部应答时，对应的 `condition` 为 `waiting`，运行清单与数量暂为空。核对完整清单前不能确认试用。开始确认后若再次收到缺少槽位的清单，立即撤销。
+
+安装识别包时，`capabilities.hardware_limits` 可返回按型号与硬件版本精确匹配的参考值。键为 `2.4`、`5` 等频段，值含 `clients`、`ssids`、`power_dbm`（上下限）和可选的 `mutex_channel`（允许信道数组）。该字段不授予写权限。
 
 可写射频的 `allowed` 用数组表示离散选项，用 `{min,max}` 表示整数闭区间。`max_clients.default=256` 表示使用 AP 默认上限。恢复默认时，界面从 `defaults` 读取当前允许的值，跳过启停字段，按普通变更预览和试用。
 
@@ -240,8 +243,9 @@ JOIN 的 `channels` 是候选列表。识别包的 `capabilities` 是只读档�
 - `{"action":"save","name":"办公区","number":1,"patch":{"channel":6}}` 保存一份差异模板。名称为 1–48 个可打印字符，不能重名。预览和应用时可将 `patch` 换为 `"template":"办公区"`。使用 `{"action":"delete","name":"办公区"}` 删除。
 - `{"action":"repair","number":1,"ssids":["Office","Guest"]}` 按当前射频的 `ssids` 顺序提交所有名称。仅在两频段均已启用且另一个频段回报正常时允许，可能导致目标频段短暂断线。不会带上已保存但尚未下发的无线配置编辑。
 - `enabled`、`wmm`、`short_gi` 为布尔量。其余字段用整数。信道为 `channel`，带宽 `width` 使用 MHz，模式 `mode` 使用 AP 模式编号，功率 `power` 使用 dBm。高级字段有 `max_clients`、`reject`、`kick`、`beacon`、`dtim` 和 `rts`。字段未列在 `allowed` 时只供查看。启停须独立提交，不能关闭最后一个启用的频段。
+- `allowed.reject`、`allowed.kick` 返回范围对象（min=-95、max=-40、default=0），整数 dBm，0 关闭。变更阈值后启用剔除要求拒绝已开启，且 kick ≤ reject。可同时提交两个值。`allowed.beacon` 返回 40–1000 TU 的范围对象。兼容旧版时也需接受枚举数组。
 
-当前验证的 TL-AP1308GI-PoE V2 使用下列模式编号。以目标 AP 当次返回的 `allowed` 为准。切换模式时若原带宽不符合要求，请同时提交新带宽，例如 `{"mode":5,"width":20}`。信号门槛以负数 dBm 表示，`0` 为关闭。Beacon 间隔使用 TU。
+当前验证的 TL-AP1308GI-PoE V2 使用下列模式编号。以目标 AP 当次返回的 `allowed` 为准。切换模式时可同时提交新带宽，例如 `{"mode":5,"width":20}`。省略带宽且原值不兼容时，服务端自动选取新模式允许的最大带宽，并将带宽与强制开关变化纳入 `diff`。显式提交冲突值会被拒绝，应用时会重新检查当前档案与整个目标配置。信号门槛以负数 dBm 表示，`0` 为关闭。Beacon 间隔使用 TU。
 
 | 物理射频 | 模式编号 | 无线模式 | 可用带宽 |
 | --- | --- | --- | --- |

@@ -62,6 +62,7 @@ class Rules(unittest.TestCase):
     def test_db_reproducible_metadata_and_limits(self):
         source = json.loads((ID_ROOT / "tpac-device-identification/data/rules.json").read_text())
         source["ap_catalog"] = json.loads((ID_ROOT / "tpac-device-identification/data/ap-catalog.json").read_text())
+        source["hardware_limits"] = json.loads((ID_ROOT / "tpac-device-identification/data/hardware-limits.json").read_text())
         self.assertEqual(self.db.meta, dict(source, oui_sha256=self.db.meta["oui_sha256"]))
         self.assertGreater(self.db.count, 30000)
         self.assertLess(self.db.path.stat().st_size, 2_000_000)
