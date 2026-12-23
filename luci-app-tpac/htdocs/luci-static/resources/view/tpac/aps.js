@@ -332,10 +332,6 @@ function maintenancePanel(viewSelf, dev, onForget) {
 	var toggle = E('button',{type:'button',role:'switch','class':'tp-power','aria-label':_('Indicator light'),
 		click:ui.createHandlerFn(viewSelf,function () { return light(dev.led === 'off'); })
 	},[E('span',{'class':'tp-track'})]);
-	var alternatives = box('row',[
-		action(_('LED on'),function () { return light(true); }),
-		action(_('LED off'),function () { return light(false); })
-	]);
 	var code = E('input',{type:'text','aria-label':_('Country'),value:dev.country || 'CN'});
 	var region = box('row tp-region',[code,action(_('Set country'),function () {
 		return request(callCountry(id,code.value.trim()),_('Set country failed'),_('Country updated'));
@@ -362,7 +358,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		result,
 		region,
 		box('switch-list tp-service-line',[
-			box('switch-line',[E('span',{},[_('Indicator light')]),toggle,alternatives]),
+			box('switch-line',[E('span',{},[_('Indicator light')]),toggle]),
 			policy
 		]),
 		box('row tp-between tp-service-line',[reboot,box('row',[reset,forget])])
@@ -375,13 +371,12 @@ function maintenancePanel(viewSelf, dev, onForget) {
 			versionKey = key;
 		}
 		region.hidden = !!dev.radio_admin_only;
-		toggle.hidden = !['on','off'].includes(dev.led);
+		var known = ['on','off'].includes(dev.led);
 		toggle.setAttribute('aria-checked',String(dev.led === 'on'));
-		alternatives.hidden = !toggle.hidden;
-		toggle.disabled = !dev.connected;
+		toggle.setAttribute('aria-busy',String(dev.connected && !known));
+		toggle.disabled = !dev.connected || !known;
 		policy.refresh();
 		reboot.disabled = reset.disabled = !dev.connected;
-		alternatives.querySelectorAll('button').forEach(function (button) { button.disabled = !dev.connected; });
 		syncUpgrade();
 	};
 	panel.refresh();

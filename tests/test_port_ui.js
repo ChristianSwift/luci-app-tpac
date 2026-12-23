@@ -93,7 +93,14 @@ install.click();
 assert.equal(calls.length,1);
 ap.connected=false; ap.led=null;
 tools.refresh();
-assert.ok(led.hidden && install.disabled);
+assert.ok(!led.hidden && led.disabled && install.disabled);
+ap.connected=true;
+tools.refresh();
+assert.ok(!led.hidden && led.disabled && led['aria-busy']==='true');
+assert.ok(!items.some(n=>n.tag==='button' && ['LED on','LED off'].includes(n.children[0])));
+ap.led='off';
+tools.refresh();
+assert.ok(!led.disabled && led['aria-checked']==='false');
 assert.ok(items.find(n=>n.class==='tp-row tp-region').hidden);
 console.log('Maintenance: indicator, firmware draft, upgrade cancellation and offline state OK');
 
