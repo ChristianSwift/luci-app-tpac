@@ -811,6 +811,7 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(restored._networks_for_identity('b'), self.c._device_networks['b'])
 
     def test_capacity_before_any_change(self):
+        self.c._devices["c"].update(model="TL-AP1308GI-PoE", hardware="2.0")
         self.c.profiles.save('Full', {s.name: wp.WifiNetwork(s.name, 'testpass') for s in wp.SLOTS if s.radio_id == 1})
         self.post(name='Full', add=['c'])
         self.post(name='Guest', add=['b'])

@@ -265,11 +265,12 @@ function manageAPs(view, profile, devices, refresh) {
 	var rows = devices.map(function (dev) {
 		var id = dev.identity || dev.base_mac;
 		var assigned = (dev.profiles || []).includes(profile.name);
-		var limit = dev.slot_limit;
+		var limit = dev.slot_limit, slots = dev.slot_limits || {};
+		var capacity = [slots['2.4'] || limit,slots['5'] || limit];
 		var used = [1, 2].map(function (radio) {
 			return (dev.assigned_slots || []).filter(function (slot) { return slot.startsWith('radio' + radio + '_'); }).length;
 		});
-		var full = !assigned && limit && used.some(function (n, i) { return n + demand[i] > limit; });
+		var full = !assigned && limit && used.some(function (n, i) { return n + demand[i] > capacity[i]; });
 		var checkbox = E('input', { 'type': 'checkbox', 'value': id, 'aria-label': apLabel(dev) });
 		checkbox.checked = assigned;
 		checkbox.disabled = !!full;
@@ -280,7 +281,7 @@ function manageAPs(view, profile, devices, refresh) {
 				box('name', [dev.alias || dev.wtp_name || dev.model || _('Access point')]),
 				box('meta', [[dev.source_ip, id].filter(Boolean).join(' · ')]),
 				full ? box('problem', [_('Not enough WLAN slots')]) : limit ?
-					box('muted', [_('Slots in use') + ' · 2.4 GHz ' + used[0] + '/' + limit + ' · 5 GHz ' + used[1] + '/' + limit]) : ''
+					box('muted', [_('Slots in use') + ' · 2.4 GHz ' + used[0] + '/' + capacity[0] + ' · 5 GHz ' + used[1] + '/' + capacity[1]]) : ''
 			]),
 			cards.badge(dev.connected ? _('Online') : _('Offline'), dev.connected ? 'good' : 'neutral')
 		]);

@@ -29,12 +29,12 @@ LOG = logging.getLogger("tpac.controller")
 
 ROAM_ADDRESS_WINDOW = 60.0
 
-# Keep clear of the built-in JOIN sequence, extra WLAN blocks (80..9d)
+# Keep clear of the built-in JOIN sequence, extra WLAN blocks (80..a3)
 # and the config file (f0). Every step, including both jumps, must advance
 # by less than half of the 8-bit sequence space. On the 2018 WTP, cycling
 # a0..ef alone looks like a backwards jump and can silently lose the next
 # request even though its predecessor was acknowledged.
-LIVE_TXIDS = (*range(0xA0, 0xF0), *range(0x30, 0x80))
+LIVE_TXIDS = (*range(0xA4, 0xF0), *range(0x30, 0x80))
 
 
 def interface_mac(interface: str) -> bytes:
@@ -403,6 +403,7 @@ class Controller:
     def _merge_profiles(self, names: list[str], overrides=None, *, identity=None) -> dict[str, wp.WifiNetwork] | None:
         networks: dict[str, wp.WifiNetwork] = {}
         device = self._devices.get(identity, {})
+        limits = self.radios.slot_limits(identity)
         legacy = device.get("radio_admin_only")
         if legacy is None and device.get("model"):
             legacy = control.legacy_radio(device["model"], device.get("hardware"), device.get("firmware"))
@@ -428,10 +429,12 @@ class Controller:
             for slot, network in profile.items():
                 if not network.enabled:
                     continue
-                if slot in networks:
-                    band = wp.SLOT_BY_NAME[slot].band
+                requested = wp.SLOT_BY_NAME[slot]
+                limit = limits["2.4" if requested.radio_id == 1 else "5"]
+                if slot in networks or requested.wlan_id > limit:
+                    band = requested.band
                     slot = next(
-                        (c.name for c in wp.SLOTS if c.band == band and c.name not in networks), None
+                        (c.name for c in wp.SLOTS if c.band == band and c.wlan_id <= limit and c.name not in networks), None
                     )
                     if slot is None:
                         raise ValueError(f"no free {band} slot left for profile {name!r}")
@@ -1688,7 +1691,7 @@ class Controller:
                     **{key: value for key, value in device.items() if key != "last_seen"},
                     "alias": self._ap_aliases.get(device.get("identity"), ""),
                     "connected": device.get("source_ip") in connected_ips,
-                    "slot_limit": wp.MAX_WLANS_PER_RADIO,
+                    "slot_limit": min(limits.values()), "slot_limits": limits,
                     "assigned_slots": list(networks),
                     "assigned_vlans": {k: v.vlan for k, v in networks.items()},
                     **self.radios.describe(device["identity"], device, networks),
@@ -1702,6 +1705,7 @@ class Controller:
                     "country": self._device_country.get(device.get("identity", "")),
                 }
                 for device in sorted(self._devices.values(), key=lambda item: item["base_mac"])
+                for limits in [self.radios.slot_limits(device.get("identity"))]
                 for networks in [self._networks_for_identity(device.get("identity", ""))]
             ]
 

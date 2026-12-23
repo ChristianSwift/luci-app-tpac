@@ -166,6 +166,13 @@ class RadioManager:
                 return False
         return True
 
+    def slot_limits(self, key):
+        from .slot_limits import limits
+        device = self.c._devices.get(key, {})
+        stored = self.capability_snapshot().get("caps", {}).get(key)
+        cap = stored[1] if stored and stored[0] == device_key(device) else {}
+        return limits(device, cap, wp.MAX_WLANS_PER_RADIO)
+
     def _options(self, key, n):
         allowed = copy.deepcopy(radio.choices(n))
         device = self.c._devices[key]
@@ -185,11 +192,13 @@ class RadioManager:
                     limits = row.get("limits", {})
                     break
         if hardware:
-            low, high = hardware["power_dbm"]
+            low, high = hardware.get("power_dbm", [0, 100])
             allowed["power"] = [p for p in allowed["power"] if low <= p <= high]
             bounds = allowed["max_clients"]
-            bounds["max"] = min(bounds["max"], hardware["clients"])
-            if "mutex_channel" in hardware:
+            bounds["max"] = min(bounds["max"], hardware.get("clients", bounds["max"]))
+            if hardware.get("clients"):
+                spec = dict(spec, clients={})
+            if "mutex_channel" in hardware and not channels:
                 allowed["channel"] = [v for v in allowed["channel"] if v in hardware["mutex_channel"]]
         if channels:
             allowed["channel"] = [v for v in allowed["channel"] if v in channels]

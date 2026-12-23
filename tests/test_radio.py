@@ -255,8 +255,8 @@ class RadioTrials(unittest.TestCase):
                     for i, k in enumerate(wp.SLOT_BY_NAME)}
         join = control.ConfigSequence(networks=networks, ap_mac=bytes(6))
         self.assertFalse({m[12] for m in join._pending} & set(ids))
-        self.assertEqual(len(set(ids[:160])), 160)
-        self.assertEqual(ids[:160], ids[160:320])
+        self.assertEqual(len(set(ids[:156])), 156)
+        self.assertEqual(ids[:156], ids[156:312])
 
     def test_reused_request_numbers_are_not_old_on_the_legacy_peer(self):
         # Simulate a peer retaining request IDs for a 36-step age window.
@@ -1208,6 +1208,14 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(mgr._options(self.key,1)["max_clients"]["max"],100)
         cap.update(matched=False)
         self.assertEqual(mgr._options(self.key,2)["channel"],[36,44])
+
+    def test_model_slots(self):
+        from tpac.slot_limits import limits
+        dev = self.c._devices[self.key]
+        self.assertEqual(self.c.radios.slot_limits(self.key), {"2.4":8,"5":8})
+        self.assertEqual(limits(dict(model="TL-AP300I-PoE",hardware="1.1"),{},8)["2.4"],4)
+        self.assertEqual(limits({}, {}, 8)["5"],7)
+        self.assertEqual(limits(dev,dict(resolved={"5":{"ssids":4}},sources={"5":{"ssids":"join"}}),8)["5"],4)
 
     def test_last_band(self):
         self.c.radios.good[self.key] = {1:dict(enabled=False)}

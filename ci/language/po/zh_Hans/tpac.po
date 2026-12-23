@@ -2508,3 +2508,15 @@ msgstr "款AP"
 
 msgid "Hardware specifications"
 msgstr "硬件规格"
+
+msgid "Same model"
+msgstr "同型号参考"
+
+msgid "Reported capabilities"
+msgstr "设备能力"
+
+msgid "External Ethernet PHYs"
+msgstr "外接以太网 PHY 数"
+
+msgid "Default power"
+msgstr "默认功率"

@@ -287,7 +287,7 @@ JSON
 
 仅编辑 `split` 的一个频段时发送 `{"name":"Office","edit_band":true,"push":true,"wlans":{"5GHz":{"ssid":"Office-Fast"}}}`。只允许 `ssid` 和可选 `password`，两个名称仍须不同。
 
-**槽位模式**。使用 `radio1_wlan1` 至 `radio1_wlan7` 和 `radio2_wlan1` 至 `radio2_wlan7`。每个值是一个 WLAN 对象。实际 AP 容量受固件限制。指定已有槽位时先读取配置，避免把配置槽位和 AP 上实际分配的槽位混用。
+**槽位模式**（按 AP 的 `slot_limits` 分别读取 `2.4`、`5` 的上限，旧字段 `slot_limit` 返回两者较小值。`capabilities.resolved` 与 `sources` 分别给出各频段能力及来源）。使用 `radio1_wlan1` 至 `radio1_wlan8` 和 `radio2_wlan1` 至 `radio2_wlan8`。每个值是一个 WLAN 对象。实际 AP 容量受固件限制。指定已有槽位时先读取配置，避免把配置槽位和 AP 上实际分配的槽位混用。
 
 > 自定义配置用槽位模式保存时，遗漏的 WLAN 会被删除，即使 `replace=false` 也一样。默认合并逻辑可沿用同槽位同安全模式的旧密码，`replace=true` 不保留旧密码。内置 `default` 只能合并编辑已有槽位。要局部更新，请使用 `/profile_options`。
 

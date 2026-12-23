@@ -136,7 +136,7 @@ function capabilityPanel(cap) {
 	var origin = {controller:_('Controller limit'),profile:_('Model profile'),test:_('Hardware test')};
 	var why = {unknown_profile:_('No matching model profile'),firmware_changed:_('Firmware changed. Verification required.'),
 		conflict:_('AP report conflicts with the profile')};
-	var rows = Object.keys(cap.features).map(function (key) {
+	var rows = Object.keys(cap.features).filter(function (key) { return key !== 'ssid_slots' && cap.features[key].state !== 'verified'; }).map(function (key) {
 		var feat = cap.features[key];
 		return box('row tp-between',[box('inline',[E('strong',{},[keys[key] || key]),
 			feat.value ? box('number',[String(feat.value)]) : '',cards.hint(keys[key] || key,origin[feat.source] || feat.source)]),
@@ -159,18 +159,41 @@ function capabilityPanel(cap) {
 			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
 			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')
 		]) : '',
-		cap.hardware_limits ? box('column',[
-			E('strong',{},[_('Hardware specifications')]),
-			box('cap-facts',Object.keys(cap.hardware_limits).sort().map(function (band) {
-				var spec = cap.hardware_limits[band];
-				return cards.fact(band + ' GHz',box('stack',[
-					box('muted',[_('Maximum associations') + ' ' + spec.clients + ' · SSID × ' + spec.ssids]),
-					box('muted',[spec.power_dbm.join('–') + ' dBm']),
-					spec.mutex_channel ? box('muted',[_('Channel') + ' ' + spec.mutex_channel.join(', ')]) : ''
-				]));
-			}))
+		cap.resolved ? box('stack tp-spec',[
+			E('strong',{},[_('Reported capabilities')]),
+			box('cap-facts',Object.keys(cap.resolved).sort().map(function (band) {
+				var spec = cap.resolved[band], src = cap.sources[band];
+				var names = {ssids:'SSID',clients:_('Maximum associations'),power_dbm:_('Transmit power'),
+					channels:_('Channel'),support_11ac:'802.11ac',dft_tx_power:_('Default power'),
+					width_mhz:_('Channel widths'),mbps:_('Rated speed')};
+				var units = {power_dbm:' dBm',dft_tx_power:' dBm',width_mhz:' MHz',mbps:' Mbps'};
+				return cards.fact(band + ' GHz',box('stack',Object.keys(names).filter(function (k) {
+					return spec[k] != null;
+				}).map(function (k) {
+					var value = spec[k], source = src[k];
+					if (Array.isArray(value)) value = value.join(k === 'power_dbm' ? '–' : ', ');
+					if (typeof value === 'boolean') value = value ? _('Enabled') : _('Disabled');
+					if (source === 'apdb') source = 'APDB · ' + (cap.hardware_match === 'model' ? _('Same model') + ' ' : '') + cap.hardware_versions.join('/');
+					if (source === 'join') source = _('Reported by AP');
+					return box('row tp-between',[box('muted',[names[k],cards.hint(names[k],source)]),
+						E('strong',{},[String(value) + (units[k] || '')])]);
+				})));
+			})),
+			cap.ap_details && cap.ap_details.ext_wire_phy ? box('muted',[_('External Ethernet PHYs') + ' · ' + cap.ap_details.ext_wire_phy + ' · APDB']) : ''
 		]) : '',
-		box('column',(cap.specifications || []).map(productSpec)),
+		box('column',(cap.specifications || []).map(function (item) {
+			if (!cap.resolved) return productSpec(item);
+			var other = Object.assign({},item);
+			['ssids','clients','mbps','width_mhz'].forEach(function (key) {
+				if (!item[key]) return;
+				other[key] = Object.assign({},item[key]);
+				Object.keys(other[key]).forEach(function (band) {
+					if (cap.resolved[band] && cap.resolved[band][key] != null) delete other[key][band];
+				});
+				if (!Object.keys(other[key]).length) delete other[key];
+			});
+			return productSpec(other);
+		})),
 		box('cap-features',radios.concat(rows))
 	]);
 }

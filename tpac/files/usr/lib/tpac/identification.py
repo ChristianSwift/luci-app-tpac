@@ -17,7 +17,7 @@ ENTRY = Path(__file__).resolve().parent.parent / MODULE / "__init__.py"
 def device_key(d):
     # Invalidate on fresh JOIN data, before the next background tick.
     return tuple(str(d.get(key) or "") for key in ("model", "hardware", "firmware", "max_radios",
-                                                   "radios_in_use", "channels", "slot_limit"))
+                                                   "radios_in_use", "channels"))
 
 
 class Identification:

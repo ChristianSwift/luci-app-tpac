@@ -58,7 +58,7 @@ SLOTS: list[Slot] = [
          bytes.fromhex("02028000000000000000000000000000000101"), "5GHz"),
 ]
 
-MAX_WLANS_PER_RADIO = 7
+MAX_WLANS_PER_RADIO = 8
 _known = {(slot.radio_id, slot.wlan_id) for slot in SLOTS}
 for _radio, _band in ((1, "2.4GHz"), (2, "5GHz")):
     for _wlan in range(1, MAX_WLANS_PER_RADIO + 1):
