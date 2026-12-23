@@ -115,7 +115,11 @@ class Queue:
         job.update(state=state, updated=int(time.time()))
         if message:
             job["reason"] = message
-        self.ops.save()
+        # "sending" is journaled before dispatch. Both sending and sent are
+        # interrupted and fenced on restart, so the notification alone does
+        # not require another full flash write.
+        if state != "sent":
+            self.ops.save()
         if job["current"]:
             self.c.record(job["current"], "fleet_job", "Fleet task",
                           {"job": job["id"], "state": state, "source": job["source"]})
@@ -167,6 +171,9 @@ class Queue:
                 and key not in self.c.radios.active and self.c._apply_status_locked(key) == "confirmed"
                 and self.c._upgrades.get(key, {}).get("phase") not in ("uploading", "installing"), BUSY)
         if job["mode"] == "optimize":
+            if "floorplan" in job["private"]:
+                from .floorplans import installed, UNAVAILABLE
+                require(installed(), UNAVAILABLE)
             require(not self.ops.state["paused"] and job["private"]["survey"] == self.ops.generation, STALE)
             require(job["private"]["inventory"] == self.ops.inventory_stamp(), STALE)
         require(time.time() < job["time_limit"], EXPIRED)

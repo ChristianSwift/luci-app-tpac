@@ -12,6 +12,9 @@ BANDS = {1: "2.4 GHz", 2: "5 GHz"}
 BASE = {1: (1, 6, 20), 2: (36, 9, 80)}
 WIDTH = {20: 0, 40: 1, 80: 3}
 MAX_AGE = 100
+# Ordinary WLAN reports arrive every 30 s. Permit a single missed report,
+# never treat two isolated snapshots minutes apart as continuous evidence.
+MAX_COUNT_GAP = 70
 RESCAN_SECONDS = 60
 # Narrower than the AC's general syntax. Values outside this binding may
 # describe another AP, another regulatory domain, or a different wire format.
@@ -290,6 +293,7 @@ class Readings:
         self.inventory = None
         self.bsses = {}
         self.slots_changed_at = {}
+        self._counts_since = {}
         self.reporting_slots = False
         self.last_add = {}
 
@@ -301,13 +305,27 @@ class Readings:
             return 0
         return max(0, RESCAN_SECONDS - int(time.monotonic() - stamp))
 
+    def clients_changed(self, number):
+        # A fresh join/leave event can race the next periodic WLAN inventory.
+        self._counts_since.pop(number, None)
+
+    def stable_counts(self, n, after=0):
+        start = self._counts_since.get(n)
+        return (start is not None and start >= after and self.slots(n, after) is not None
+                and self.bsses[n][0] - start >= 10)
+
+    def continuous_counts(self, n, since):
+        return n in self._counts_since and self._counts_since[n] <= since
+
     def observe(self, message):
         current = reports(message)
         for n, entries in slot_reports(message).items():
             self.reporting_slots = True
             now = time.monotonic()
-            if n not in self.bsses or self.bsses[n][2] != entries:
+            if n not in self.bsses or self.bsses[n][2] != entries or now - self.bsses[n][0] > MAX_COUNT_GAP:
                 self.slots_changed_at[n] = now
+                self._counts_since[n] = now
+            self._counts_since.setdefault(n, now)
             self.bsses[n] = (now, int(time.time()), entries)
         for n, data in current.items():
             self.samples[n] = (time.monotonic(), int(time.time()), data)

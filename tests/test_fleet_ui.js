@@ -13,7 +13,7 @@ for (const name of ['operations','measurements','diagnostics','tuning_history'])
     assert.ok(acl.read.ubus.tpac.includes(name));
 String.prototype.format = function (...args) { return this.replace(/%s/g, () => args.shift()); };
 function E(tag, attrs={}, children=[]) {
-    return {tag,...attrs,children,addEventListener(name,fn){this[name]=fn;},setAttribute(){},
+    return {tag,...attrs,children,options:tag==='select'?children:null,addEventListener(name,fn){this[name]=fn;},setAttribute(){},
         value:attrs.value || '', append(x){this.children.push(x);}};
 }
 const calls = [];
@@ -37,6 +37,21 @@ assert.match(dump(),/Floor 2/);
 assert.match(dump(),/VLAN 208/);
 assert.doesNotMatch(dump(),/Unaffected/);
 assert.match(dump(),/17 dBm/);
+const policyRow = {identity:'ap', name:'A', state:'unchanged', steps:[], effective:{
+    'policy/1/channel':'auto','policy/1/channels':[6],'policy/1/maintenance':{start:'22:00',stop:'06:00',days:[0,4]}},
+    sources:{'policy/1/channel':'ap','policy/1/channels':'ap','policy/1/maintenance':'ap'}};
+const configPreview = {mode:'apply',changed:true,rows:[policyRow],counts:{unchanged:1}};
+const prior = {identity:'ap',effective:{'policy/1/channels':[1,11]},sources:{'policy/1/channels':'ap'}};
+f.review(configPreview,{config:cfg,devices:[prior]});
+assert.match(dump(),/Controller settings only/);
+assert.doesNotMatch(dump(),/Unchanged|Start pilot/);
+assert.match(dump(),/1, 11/);
+assert.match(dump(),/Mon Fri · 22:00/);
+assert.deepEqual(configPreview.counts,{unchanged:1});
+f.review({...configPreview,mode:'optimize',changed:false},{config:cfg,devices:[prior]});
+assert.doesNotMatch(dump(),/Controller settings only/);
+assert.match(dump(),/Unchanged/);
+f.review(plan,{config:cfg});
 assert.equal(calls.length,0);
 assert.ok(f.button('test',()=>{}).disabled);
 assert.ok(!f.button('read',()=>{},'',true).disabled);
@@ -45,6 +60,25 @@ assert.ok(!f.button('test',()=>{}).disabled);
 assert.equal(f.format('kick',0),'Disabled');
 assert.equal(f.format('enabled',false),'Disabled');
 assert.equal(f.format('power','default'),'AP default');
+const policy = {channels:[6]};
+const pool = f.pool('channel',[1,6,11],undefined,[6,11]);
+pool.read(policy);
+assert.deepEqual(policy,{});
+pool.input.value='limit';
+pool.input.change();
+pool.read(policy);
+assert.deepEqual(policy,{channels:[6,11]});
+pool.input.value='all';
+pool.read(policy);
+assert.deepEqual(policy,{channels:[]});
+const power = f.pool('power',[17,20],undefined);
+power.input.value='limit';
+assert.throws(()=>power.read(policy),/Select at least one value/);
+const offline = f.pool('power',[],[17]);
+offline.read(policy);
+assert.deepEqual(policy.powers,[17]);
+assert.equal(f.format('powers',[17,20]),'17 dBm, 20 dBm');
+assert.equal(f.format('channels',[]),'All permitted values');
 const maintenance = f.maintenance({start:'22:00',stop:'06:00',days:[0,4]});
 let obj = {};
 maintenance.read(obj);

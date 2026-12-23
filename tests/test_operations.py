@@ -186,6 +186,30 @@ class Fleet(unittest.TestCase):
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
         self.assertEqual(self.call("job", job=job["id"])["state"], "cancelled")
 
+    def test_channel_and_power_timeout_restores_then_pauses(self):
+        x = self.fixture
+        plan = self.preview(self.group(radios={"2": {"channel": 44, "power": 17}}))
+        job = self.start(plan)
+        x.answer()
+        x.s._answer_control(test_radio.report())
+        x.s._answer_control(test_radio.report(2, 9, 44, 17))
+        self.c.radios.tick()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["state"], "confirming")
+        self.c.radios.active[self.key]["deadline"] = 0
+        self.c.radios.tick()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["state"], "rolling_back")
+        x.answer()
+        x.readback()
+        x.answer()
+        self.ops.tick()
+        finished = self.call("job", job=job["id"])
+        self.assertEqual((finished["state"], finished["rows"][0]["state"]), ("paused", "rolled_back"))
+        self.assertIsNone(self.ops.queue.active())
+        actual = make_controller(x.state).radios.config(self.key)
+        self.assertEqual([(actual[n]["channel"], actual[n]["power"]) for n in (1, 2)], [(1, 20), (36, 20)])
+
     def test_rollback_two_radios_unwinds_the_first_committed_change(self):
         x = self.fixture
         job = self.start(self.preview(self.group(radios={"1": {"channel": 6}, "2": {"channel": 44}})))
@@ -277,11 +301,11 @@ class Fleet(unittest.TestCase):
         self.assertEqual(self.ops.rev, 0)
         self.assertEqual(self.start(plan)["state"], "sent")
 
-    def test_serial_pilot_failure_retry_three_aps(self):
+    def simulated_aps(self, count):
         c = self.c
         keys = [self.key]
-        for i in (2, 3):
-            k = "02:00:00:11:22:%02d" % (32 + i)
+        for i in range(2, count + 1):
+            k = "02:00:00:11:22:%02x" % (0x32 + i)
             keys.append(k)
             remote = ("192.0.2.%d" % i, 1234)
             c._adopted.add(k)
@@ -293,6 +317,81 @@ class Fleet(unittest.TestCase):
             session._push_queue = []
             c._sessions[remote] = session
             c._led[k] = "on"
+        return keys
+
+    def test_storing_pause_and_recovery_acknowledgement_is_atomic(self):
+        # Losing the last audit row, or clearing a recovery lock only in
+        # memory, makes the next write unsafe even if this request failed.
+        for _ in range(40):
+            self.ops._audit("save", "test")
+        self.ops.state["blocked"][self.key] = "pilot"
+        self.ops.state["paused"] = True
+        self.ops.windows[(self.key, 1)] = [(1234, ())]
+        prior = copy.deepcopy(self.ops.state)
+        generation = self.ops.generation
+        ack = dict(identity=self.key, job="pilot", checked=True)
+        with mock.patch.object(self.c, "_save_state", side_effect=OSError("read-only")):
+            for action, data in (("acknowledge", ack), ("pause", {"paused": False})):
+                with self.subTest(action=action):
+                    with self.assertRaises(OSError):
+                        self.call(action, **data)
+                    self.assertEqual(self.ops.state, prior)
+                    self.assertTrue(self.ops.queue.locked(self.key))
+                    self.assertEqual(self.ops.generation, generation)
+                    self.assertIn((self.key, 1), self.ops.windows)
+        self.call("acknowledge", **ack)
+        self.assertFalse(self.ops.queue.locked(self.key))
+        self.assertFalse(self.call("pause", paused=False)["paused"])
+        self.assertFalse(self.ops.windows)
+        self.assertEqual(self.ops.generation, generation+1)
+        self.assertEqual([item["action"] for item in self.ops.state["audit"][-2:]], ["acknowledge", "pause"])
+
+    def test_late_directory_sync_error_restores_locks_and_projects_on_disk(self):
+        self.ops.state["blocked"][self.key] = "pilot"
+        self.ops.state["paused"] = True
+        self.ops.save()
+        before = copy.deepcopy(self.ops.state)
+        for action, data in (
+            ("pause", dict(paused=False)),
+            ("acknowledge", dict(identity=self.key, job="pilot", checked=True)),
+            ("floorplan_update", dict(id="west", revision=0, value=self.wireless_map(scheduled=False))),
+        ):
+            with self.subTest(action=action):
+                # The file has been replaced when directory fsync fails.
+                with mock.patch("tpac.persist.os.fsync", side_effect=[None, OSError("late"), None, None]):
+                    with self.assertRaisesRegex(OSError, "late"):
+                        self.call(action, **data)
+                self.assertEqual(self.ops.state, before)
+                restarted = make_controller(self.fixture.state)
+                self.assertEqual(restarted.operations.state, before)
+
+    def test_journal_before_send_covers_crash_after_dispatch(self):
+        snapshots = []
+        with mock.patch.object(self.c, "_save_state", side_effect=lambda: snapshots.append(copy.deepcopy(self.ops.dump()))):
+            job = self.start(self.preview(self.group(led=False)))
+            self.assertEqual(job["state"], "sent")
+            self.assertEqual(snapshots[-1]["jobs"][0]["state"], "sending")
+            issued = len(self.fixture.s._push_queue)
+            self.ops.load(snapshots[-1])
+            self.assertEqual(self.ops.state["jobs"][0]["state"], "interrupted")
+            self.assertEqual(self.ops.state["blocked"][self.key], job["id"])
+            self.ops.tick()
+            self.assertEqual(len(self.fixture.s._push_queue), issued)
+
+    def test_inventory_scale_does_not_write_during_preview(self):
+        keys = self.simulated_aps(32)
+        group = self.group(led=False)
+        group["value"]["members"] = keys
+        with mock.patch.object(self.c, "_save_state") as save:
+            for _ in range(17):
+                self.assertEqual(self.preview(group)["counts"], {"ready": 32})
+            self.assertLessEqual(len(self.ops.previews), 16)
+            save.assert_not_called()
+            self.assertFalse(any(s._push_queue for s in self.c._sessions.values()))
+
+    def test_serial_pilot_failure_retry_three_aps(self):
+        c = self.c
+        keys = self.simulated_aps(3)
         group = self.group(led=False)
         group["value"]["members"] = keys
         job = self.start(self.preview(group))
@@ -433,6 +532,19 @@ class Fleet(unittest.TestCase):
         self.assertNotIn("Lobby", self.c._device_profile[other])
         self.assertEqual(self.ops.state["enroll"][other], "review")
 
+    def test_editor_and_solver_share_verified_candidates(self):
+        row = self.call("status")["devices"][0]["radios"][0]
+        self.assertEqual(row["candidates"], dict(channel=[1, 6], power=[18, 20]))
+        self.assertEqual(tuning.candidate_pool(dict(row, allowed={"channel": [1, 2], "power": [3, 20]})),
+                         dict(channel=[1], power=[20]))
+        self.assertEqual(tuning.candidate_pool(dict(row, radio_id=19)), dict(channel=[], power=[]))
+        self.assertEqual(tuning.candidate_pool({}), dict(channel=[], power=[]))
+        self.save(self.group(policies={"1": {"channels": [6], "powers": [18]}}))
+        self.save(self.single(policies={"1": {"channels": []}}))
+        effective = self.call("status")["devices"][0]["effective"]
+        self.assertEqual(effective["policy/1/channels"], [])
+        self.assertEqual(effective["policy/1/powers"], [18])
+
     def test_api_alias_and_acl(self):
         plan = self.api("POST", "groups", revision=0, value={"name": "First", "members": [self.key]})
         self.assertEqual(self.api("GET", "groups")["items"], {})
@@ -448,6 +560,142 @@ class Fleet(unittest.TestCase):
                 self.fixture.api.token = "test"
                 self.api("GET", route)
             self.assertEqual(err.exception.status, 401)
+
+    def wireless_map(self, **params):
+        data = dict(schema=1, name="Level 1", scheduled=False,
+                    calibration=[dict(points=0, offset=0)] * 2, matrix=[
+                        dict(identity=self.key, number=1, power=20, channel=1, width=20,
+                             points=60, priority=True, minimum=-67, edge=-59, neighbors=[])])
+        return dict(data, **params)
+
+    @mock.patch("tpac.floorplans.installed", return_value=True)
+    def test_project_sync_permissions_and_invalidated_previews(self, installed):
+        self.save(self.group(policies={"1": dict(channel="auto", power="auto", interval=30)}))
+        inventory = self.api("GET", "floorplans")
+        self.assertNotIn("ssids", json.dumps(inventory))
+        self.assertNotIn("stations", json.dumps(inventory))
+        data = self.wireless_map(scheduled=True)
+        self.api("PUT", "floorplans/lab", revision=0, value=data)
+        ref = dict(id="lab", revision=1)
+        self.assertEqual(self.api("GET", "floorplans/lab")["project"]["matrix"], data["matrix"])
+        original = set(self.ops.previews)
+        advice = self.api("POST", "floorplans/luci/preview", **ref)
+        self.assertNotIn("id", advice)
+        self.assertNotIn("profiles", json.dumps(advice))
+        self.assertEqual(set(self.ops.previews), original)
+        self.assertEqual(advice["rows"][0]["suggestions"][0]["evidence"], "prediction")
+        self.ops._scheduled_preview(50)
+        self.assertEqual(self.ops.state["history"][-1]["floorplan"], ref)
+        with self.assertRaises(ApiError) as err:
+            self.api("PUT", "floorplans/lab", revision=0, value=data)
+        self.assertEqual(err.exception.status, 409)
+        self.call("ingest", source="survey", at=int(time.time()), identity=self.key, number=1,
+                  window=10, count=1, neighbors=[], busy={"1": 88, "6": 5})
+        plan = self.api("POST", "optimization/preview", revision=self.ops.rev, floorplan=ref)
+        self.assertEqual(plan["rows"][0]["steps"][0]["diff"], {"channel": [1, 6]})
+        self.assertEqual(plan["rows"][0]["suggestions"][0]["evidence"], "combined")
+        installed.return_value = False
+        with self.assertRaises(ValueError):
+            self.start(plan)
+        self.assertFalse(self.call("status")["floorplans"])
+        installed.return_value = True
+        self.api("DELETE", "floorplans/lab", revision=1)
+        with self.assertRaises(ValueError):
+            self.start(plan)
+        self.assertTrue(self.key in self.c._adopted)
+        self.assertFalse(self.fixture.s._push_queue)
+        self.assertEqual(self.api("PUT", "floorplans/lab", revision=0, value=data)["revision"], 3)
+        with self.assertRaises(ApiError):
+            self.api("POST", "floorplans/luci/preview", **ref)
+
+    @mock.patch("tpac.floorplans.installed", return_value=True)
+    def test_luci_project_session_metadata_and_scope(self, _installed):
+        other = "02:00:00:00:00:bb"
+        self.c._devices[other] = dict(self.c._devices[self.key], identity=other, base_mac=other)
+        self.c._adopted.add(other)
+        self.c._device_networks[other] = copy.deepcopy(self.fixture.pair)
+        self.save(self.group(policies={str(n): dict(channel="auto", interval=30) for n in (1, 2)}))
+        data = self.wireless_map(scheduled=True)
+        auth = dict(ubus_rpc_session="rpc-marker")
+        answer = self.api("POST", "floorplans/luci/update", **auth, id="test", revision=0, remove=False, value=data)
+        ref = dict(id="test", revision=answer["revision"])
+        self.assertEqual(answer["projects"][0]["members"], [self.key])
+        self.assertNotIn("rpc-marker", json.dumps(self.ops.dump()))
+        for action in ("floorplans", "floorplan_update", "floorplan_read", "floorplan_preview"):
+            with self.assertRaises(ApiError):
+                self.api("POST", "operations", action=action, payload=ref)
+        with self.assertRaises(ApiError):
+            self.api("POST", "floorplans/luci/read", id="test", extra="x")
+        status = self.api("GET", "floorplans")["devices"][0]["radios"][0]
+        self.assertIn("observed_at", status)
+        self.assertEqual(set(status["observed"]), {"channel", "power"})
+        self.assertEqual(status["candidates"], dict(channel=[1, 6], power=[18, 20]))
+        plan = self.api("POST", "floorplans/luci/preview", **ref, **auth)
+        self.assertEqual([r["identity"] for r in plan["rows"]], [self.key])
+        self.assertEqual([s["number"] for s in plan["rows"][0]["suggestions"]], [1])
+        with self.assertRaises(ApiError):
+            self.api("POST", "optimization/preview", floorplan=ref, revision=self.ops.rev, targets=[other])
+        with self.assertRaises(ApiError):
+            self.api("POST", "floorplans/luci/preview", **ref, **auth, extra="x")
+        self.ops._scheduled_preview(20)
+        self.assertEqual([(p["floorplan"], [s["number"] for s in p["rows"][0]["suggestions"]])
+                          for p in self.ops.state["history"]], [(ref, [1]), (None, [2])])
+        self.api("POST", "floorplans/luci/update", **auth, **ref, remove=True, value={})
+        self.assertFalse(self.fixture.s._push_queue)
+
+    def test_malformed_project_storage_is_preserved_without_stopping_recovery(self):
+        self.save(self.group())
+        self.call("floorplan_update", id="plan", revision=0, value=self.wireless_map())
+        src = copy.deepcopy(self.ops.dump())
+        self.ops.load(copy.deepcopy(src))
+        self.assertIsNone(self.ops.map_error)
+        src["floorplans"]["plan"]["matrix"][0]["number"] = "invalid"
+        self.ops.load(src)
+        self.assertFalse(self.ops._error)
+        self.assertFalse(self.call("floorplans")["active"])
+        self.assertFalse(self.call("floorplans")["projects"])
+        self.assertEqual(self.ops.dump()["floorplans"], src["floorplans"])
+        self.assertEqual(self.preview()["rows"][0]["group"], "west")
+        with self.assertRaisesRegex(ValueError, "needs repair"):
+            self.call("floorplan_update", id="plan", revision=0, value=self.wireless_map())
+
+    def test_project_input_is_strict_bounded_and_atomic(self):
+        data = self.wireless_map()
+        for change in (dict(identity="virtual"), dict(number=True), dict(power=19), dict(channel=6),
+                       dict(edge=float("nan")), dict(neighbors=[dict(identity=self.key, rssi=-25)])):
+            with self.assertRaises(ApiError):
+                self.api("PUT", "floorplans/abc", revision=0, value=self.wireless_map(
+                    matrix=[dict(data["matrix"][0], **change)]))
+        for change in (dict(geometry=[]), dict(photo="xyz"), dict(matrix=[]), dict(stations=[]),
+                       dict(samples=[]), dict(matrix=data["matrix"]*65)):
+            with self.assertRaises(ApiError):
+                self.api("PUT", "floorplans/abc", revision=0, value=self.wireless_map(**change))
+        with mock.patch.object(self.ops, "save", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.call("floorplan_update", id="abc", revision=0, value=data)
+        self.assertFalse(self.ops.state["floorplans"])
+        self.assertEqual(self.ops.state["floorplan_seq"], 0)
+        self.assertFalse(self.fixture.s._push_queue)
+
+    def test_prediction_only_respects_band_locks_and_survey_disagreement(self):
+        row = self.call("status")["devices"][0]["radios"][0]
+        pred = self.wireless_map()["matrix"][0]
+        pred["neighbors"] = [dict(identity="other", rssi=-50)]
+        peers = {"other": dict(current=(1, 20), target=(1, 20))}
+        locked = tuning.choose(row, {}, None, time.time(), peers, pred)
+        self.assertEqual(locked["patch"], {})
+        auto = tuning.choose(row, {"channel": "auto"}, None, time.time(), peers, pred)
+        self.assertEqual(auto["patch"], {"channel": 6})
+        self.assertIsNone(auto["candidates"][0]["busy"])
+        self.assertIn("external_unknown", auto["reasons"])
+        power = tuning.choose(row, {"power": "auto"}, None, time.time(), peers, pred)
+        self.assertEqual(power["patch"], {"power": 18})
+        self.assertIn("uplink_unknown", power["reasons"])
+        measured = dict(at=int(time.time()), busy={"1": 1, "6": 95},
+                        neighbors=[dict(identity="other", rssi=-90, channel=1, width=20)])
+        known = tuning.choose(row, {"channel": "auto"}, measured, time.time(), peers, pred)
+        self.assertEqual(known["patch"], {})
+        self.assertIn("survey_disagrees", known["reasons"])
 
     def test_measurements_and_locked_fields(self):
         self.save(self.group(policies={"1": dict(channel="auto", power="manual", interval=30)}))
@@ -492,6 +740,33 @@ class Fleet(unittest.TestCase):
         self.assertEqual(len(make_controller(self.fixture.state).operations.state["attempts"][self.key]["1"]), 1)
         with self.assertRaises(ValueError):
             self.preview(self.group(policies={"1": dict(policy, maintenance=dict(window, days=[7]))}))
+
+    def test_client_metrics_keep_their_own_timestamps_and_direction(self):
+        row = dict(radio_id=1, slots_at=398, reported_clients=0, observed_at=399)
+        clients = [dict(radio=1, signal_at=200, rssi=-65), dict(radio=2, signal_at=397, rssi=-20),
+                   dict(radio=1, signal_at=398, rssi=0), dict(radio=1, signal_at=402, rssi=-12)]
+        def read(r):
+            return {m["field"]:m for m in tuning.metrics(r, None, 400, clients)}
+        values = read(row)
+        self.assertEqual(values["associations"]["value"], 0)
+        self.assertEqual(values["associations"]["age"], 2)
+        self.assertEqual(values["signal"]["state"], "expired")
+        clients.append(dict(radio=1, signal_at=350, rssi=-74))
+        sig = read(row)["signal"]
+        self.assertEqual((sig["value"], sig["direction"], sig["age"], sig["state"]), (-74, "ap_rx", 50, "fresh"))
+        self.assertEqual(read(dict(row, slots_at=None))["associations"]["state"], "missing")
+        self.assertEqual(read(dict(row, radio_id=3))["signal"]["state"], "missing")
+
+    def test_external_24ghz_neighbors_can_overlap_from_other_channels(self):
+        payload = dict(source="client_probe", at=110, identity=self.key, number=1, window=20,
+                       count=2, neighbors=[dict(channel=3, width=20, rssi=-70)])
+        sample = tuning.sample(payload, 111, [self.key])
+        self.assertEqual(sample["neighbors"][0]["channel"], 3)
+        self.assertGreater(tuning.overlap(1, (1,), (3,)), 0)
+        self.assertNotIn(3, radio.CHANNELS[1])
+        payload["neighbors"][0]["channel"] = 14
+        with self.assertRaises(ValueError):
+            tuning.sample(payload, 111, [self.key])
 
     def test_missing_measurement_is_not_zero(self):
         out = self.call("measurements")["devices"][0]

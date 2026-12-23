@@ -103,15 +103,16 @@ function topology(data, selected, embedded) {
 	var hub = el('hub', [el('source',[cards.icon('server')]),el('info',[text('strong','TPAC'),text('sub','OpenWrt')])]);
 	var branches = data.aps.map(function (a) {
 		var radios = air.slice(0,2).map(function (label,i) {
-			var active = a.online && (a.radios[i] || a.counts.bands[i]);
+			var extra = a.unlisted?.[i], active = a.online && (a.radios[i] || a.counts.bands[i] || extra);
 			var line = el('frequency',[dot(active ? colors[i] : 'off'),text('freq',label),
-				el('inline',[embedded ? '' : cards.icon('clients'),text('num',active ? a.counts.bands[i] : '—')])]);
+				el('inline',[embedded ? '' : cards.icon('clients'),text('num',active ? String(a.counts.bands[i])+(extra ? '*' : '') : '—')])]);
 			var names = embedded ? [] : a.networks[i].map(function (net) {
 				return el('ssid',[text('network',net.ssid),net.vlan ? cards.vlanBadge(net.vlan) : '']);
 			});
 			return el('radio',[line].concat(names), 'div', {
 				'data-color':active ? colors[i] : 'off',
-				title:active ? _('Wireless clients') : _('Offline or unassigned')
+				title:extra ? _('AP client count %s · Listed clients %s').format(a.counts.bands[i]+extra,a.counts.bands[i]) :
+					active ? _('Wireless clients') : _('Offline or unassigned')
 			});
 		});
 		var card = el('ap', [photo(a),el('info',[
@@ -123,7 +124,8 @@ function topology(data, selected, embedded) {
 		return el('branch',[card,el('radios',radios)],'div',{'data-tone':tone(a),'data-selected':selected === a.id ? 'yes':'no'});
 	});
 	var map = el('map',[hub,el('branches',branches)]);
-	return el('top',[title,el('viewport',[map])]);
+	var gap = data.aps.some(function (a) { return a.unlisted?.some(Boolean); });
+	return el('top',[title,el('viewport',[map]),gap ? text('unlisted','* '+_('AP client count pending verification')) : '']);
 }
 
 function distribution(c, embedded) {

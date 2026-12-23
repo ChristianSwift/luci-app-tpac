@@ -240,6 +240,9 @@ class DtlsSession:
                 if self._wait_radios:
                     self._finish_pair()
             client_events = stations.parse(message)
+            for event in client_events:
+                if event["op"] in ("assoc", "disassoc"):
+                    self.radio.clients_changed(event["radio"])
             if self._legacy_radio:
                 now = time.monotonic()
                 client_events = self._associations.confirmed(message, client_events, now)
@@ -453,6 +456,10 @@ class DtlsSession:
         request, self._port_request = self._port_request, None
         self._awaiting = None
         self._on_event(event, title, {"transaction": request[12], "code": code})
+
+    def station_unreachable(self, number: int, mac: str) -> None:
+        if self._legacy_radio:
+            self._associations.lost_neighbor(number, mac)
 
     def can_update_pair(self) -> bool:
         return self._sync is not None and self._can_configure()

@@ -19,7 +19,8 @@ var states = {
 	interrupted:_('Interrupted'), skipped:_('Skipped'), clock:_('Waiting for clock synchronization'),
 	confirmed:_('Confirmed'), led_trial:_('Testing LED'), busy:_('Busy'), local_policy:_('Individual timer or radio link'),
 	missing_report:_('No AP report'), applying:_('Applying'), restoring_tag:_('Restoring configuration tag'),
-	cancelling:_('Cancelling'), recovering:_('Recovering'), rejoining:_('Reconnecting')
+	cancelling:_('Cancelling'), recovering:_('Recovering'), rejoining:_('Reconnecting'),
+	controller_only:_('Controller settings only')
 };
 var names = {enabled:_('Enabled'), width:_('Channel width'), mode:_('Wireless mode'), power:_('Transmit power'),
 	channel:_('Channel'), beacon:'Beacon', reject:_('Weak signal rejection'), kick:_('Weak signal removal'),
@@ -29,6 +30,8 @@ var names = {enabled:_('Enabled'), width:_('Channel width'), mode:_('Wireless mo
 var reasons = {
 	manual:_('Manual settings'), frozen:_('Suggestions frozen'), one_block:_('All primary channels share one block'),
 	missing_measurement:_('No recent survey'), expired:_('Survey expired'), missing_neighbors:_('Neighbor scan missing'),
+	floorplan_estimate:_('Predicted from the floor plan'), external_unknown:_('External channel use unknown'),
+	uplink_unknown:_('Client uplink not measured'), survey_disagrees:_('Prediction differs by at least 10 dB. Using the survey'),
 	incomplete_window:_('Not all channels were measured in this window'), unknown_secondary:_('Unknown secondary channel'),
 	keep_current:_('No significant improvement'), keep_power:_('Keep transmit power'), less_overlap:_('Less overlap'),
 	less_busy:_('Lower channel utilization'), lower_capacity:_('Narrower channels reduce peak throughput'),
@@ -86,11 +89,39 @@ function check(label, value) {
 	el.input = input;
 	return el;
 }
+function pool(key, options, value, inherited) {
+	var plural = key+'s';
+	var active = value == null ? '' : value.length ? 'limit' : 'all';
+	var fallback = inherited?.length ? inherited.map(function (v) { return format(key,v); }).join(', ') : '';
+	var mode = select([['',[_('Inherit'),fallback].filter(Boolean).join(' · ')],
+		['all',_('All permitted values')],['limit',_('Choose values')]],active);
+	var boxes = options.map(function (v) {
+		return check(format(key,v),(value || inherited || []).includes(v));
+	});
+	var selected = box('row',boxes), unavailable = (value || []).filter(function (v) { return !options.includes(v); });
+	// Do not drop an existing limit when an AP is offline or no longer supports it.
+	var keep = unavailable.map(function (v) {
+		var item = check(format(key,v)+' · '+_('Unsupported'),true);
+		selected.append(item);
+		return item;
+	});
+	mode.options[2].disabled = !boxes.length && !keep.length;
+	function draw() { selected.hidden = mode.value !== 'limit'; }
+	mode.addEventListener('change',draw);
+	draw();
+	return {node:box('stack',[field(names[plural],mode),selected]),input:mode,read:function (out) {
+		if (mode.value === '') { delete out[plural]; return; }
+		if (mode.value === 'all') { out[plural] = []; return; }
+		var values = options.concat(unavailable).filter(function (_,i) { return (boxes[i] || keep[i-boxes.length]).input.checked; });
+		if (!values.length) throw Error(names[plural]+' · '+_('Select at least one value'));
+		out[plural] = values;
+	}};
+}
+var week = [_('Mon'),_('Tue'),_('Wed'),_('Thu'),_('Fri'),_('Sat'),_('Sun')];
 function maintenance(value) {
 	var active = check(_('Set a maintenance window'),!!value);
 	var start = E('input',{type:'time',value:value?.start || '01:00'});
 	var stop = E('input',{type:'time',value:value?.stop || '04:00'});
-	var week = [_('Mon'),_('Tue'),_('Wed'),_('Thu'),_('Fri'),_('Sat'),_('Sun')];
 	var days = week.map(function (label,i) { return check(label,!value || value.days.includes(i)); });
 	var fields = box('column',[box('row',days),box('op-grid',[field(_('Start'),start),field(_('End'),stop)]),
 		box('muted',[_('Observation only. This window does not allow unattended changes.')])]);
@@ -117,7 +148,10 @@ function badge(state) {
 function band(n) { return Number(n) === 1 ? '2.4 GHz' : Number(n) === 2 ? '5 GHz' : _('Unknown'); }
 function format(key,v) {
 	if (v == null || v === '') return '—';
-	if (key === 'maintenance') return v.start+' – '+v.stop;
+	if (key === 'channels' || key === 'powers')
+		return v.length ? v.map(function (n) { return format(key.slice(0,-1),n); }).join(', ') : _('All permitted values');
+	if (key === 'maintenance') return v.days.map(function (n) { return week[n]; }).join(' ')+' · '+v.start+' – '+v.stop;
+	if (key === 'interval' && !v) return _('Manually');
 	if (v === 'default') return _('AP default');
 	if (v === 'auto') return _('Automatic (AC)');
 	if (v === 'manual') return _('Manual');
@@ -180,10 +214,32 @@ function impact(row) {
 		if (!ssids.includes(label)) ssids.push(label);
 	});
 	return ssids.length ? box('column',[box('row',ssids.map(function (s) { return cards.badge(s,'blue'); })),
-		box('muted',[_('Clients on this AP: %s').format(row.clients)])]) : '';
+		box('muted',[_('Clients on this AP: %s').format(row.clients)]),
+		row.unlisted_clients ? box('muted',[_('AP reports include %s additional connections pending verification.').format(row.unlisted_clients)]) : '']) : '';
 }
 
 
+function policyChanges(previous, row, config, proposed) {
+	// A policy changes the next calculation, without necessarily queuing an AP write.
+	if (!previous || row.reason) return [];
+	var before = previous.effective || {}, after = row.effective || {};
+	var paths = new Set(Object.keys(before).concat(Object.keys(after)));
+	var changes = [];
+	paths.forEach(function (path) {
+		if (!path.startsWith('policy/')) return;
+		var key = path.split('/')[2], initial = previous.sources?.[path], next = row.sources?.[path];
+		var same = JSON.stringify(before[path]) === JSON.stringify(after[path]);
+		if (same && initial === next) return;
+		function display(value, origin, cfg) {
+			var text = value == null ? (['channel','power'].includes(key) ? _('Manual') : _('Inherit')) : format(key,value);
+			return origin && initial !== next ? text+' · '+source(origin,cfg) : text;
+		}
+		changes.push(box('op-diff',[E('span',{},[band(path.split('/')[1])+' · '+names[key]]),
+			E('span',{},[display(before[path],initial,config)]),cards.icon('arrow'),
+			E('strong',{},[display(after[path],next,proposed)])]));
+	});
+	return changes;
+}
 function review(plan, data, after, back) {
 	var ready = plan.rows.filter(function (r) { return r.state === 'ready'; });
 	var pilot = select(ready.map(function (r) { return [r.identity,r.name+' · '+r.identity]; }));
@@ -209,13 +265,24 @@ function review(plan, data, after, back) {
 		});
 		if (!plan.labels) proposed[kind] = config[kind];
 	});
+	var counts = Object.assign({},plan.counts);
+	var previous = new Map((data.devices || []).map(function (d) { return [d.identity,d]; }));
 	var cardsList = plan.rows.map(function (row) {
 		var move = row.group !== row.previous_group;
+		var policies = plan.changed && plan.mode === 'apply' ?
+			policyChanges(previous.get(row.identity),row,config,proposed) : [];
+		var state = row.state;
+		if (state === 'unchanged' && (move || policies.length)) {
+			counts.unchanged--;
+			state = 'controller_only';
+			counts[state] = (counts[state] || 0) + 1;
+		}
 		return box('op-entry',[
-			box('row tp-between',[E('strong',{},[row.name]),badge(row.state)]),
+			box('row tp-between',[E('strong',{},[row.name]),badge(state)]),
 			move ? box('row', [config.groups[row.previous_group]?.name || _('Ungrouped'), cards.icon('arrow'),
 				row.group ? (proposed.groups[row.group]?.name || _('New group')) : _('Ungrouped')]) : '',
 			row.reason ? box('problem',[tr.message(row.reason)]) : '',
+			policies.length ? box('stack',[E('strong',{},[_('Policy')])].concat(policies)) : '',
 			box('stack',row.steps.map(change)),impact(row),inheritance(row,proposed)
 		]);
 	});
@@ -223,7 +290,8 @@ function review(plan, data, after, back) {
 	if (plan.changed) actions.push(button(_('Save without applying'),function () { return submit(false); }));
 	if (ready.length) actions.push(button(_('Start pilot'),function () { return submit(true); },'cbi-button-action'));
 	ui.showModal(_('Preview changes'),[box('op-modal tpac',[
-		box('row',Object.keys(plan.counts).map(function (s) { return box('row',[badge(s),String(plan.counts[s])]); })),
+		box('row',Object.keys(counts).filter(function (s) { return counts[s]; })
+			.map(function (s) { return box('row',[badge(s),String(counts[s])]); })),
 		box('column',cardsList),ready.length ? field(_('Pilot AP'),pilot) : '',
 		ready.some(function (r) { return r.steps.some(function (s) { return s.kind !== 'led'; }); }) ?
 			box('muted',[_('Wireless clients may disconnect. On older APs, LAN 1 may briefly revert to the default VLAN after reconnecting.')]) : '',
@@ -239,7 +307,7 @@ function preview(data, changes, targets, after, back) {
 }
 return baseclass.extend({
 	load:load, action:action, inspect:inspect, checked:checked, notify:notify, writable:writable, id:id,
-	button:button, select:select, field:field, check:check, maintenance:maintenance, more:more, badge:badge, band:band, format:format,
+	button:button, select:select, field:field, check:check, pool:pool, maintenance:maintenance, more:more, badge:badge, band:band, format:format,
 	when:when, parts:parts, route:route, link:link, names:names, reason:reason, source:source, inheritance:inheritance,
 	change:change, impact:impact, preview:preview, review:review
 });

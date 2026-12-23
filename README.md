@@ -20,6 +20,8 @@
 
 在「AP 分组」配置继承与单台例外，在「自动调优」比较信道和功率，在「任务」逐台试用、确认和恢复。客户端详情支持会话诊断与脱敏导出。实测范围、缺测处理与示例见[使用指南](docs/operations.md)和[开发计划](docs/0.4.0-plan.md)。
 
+选装 [无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan/blob/codex/0.4.0/docs/usage.md) 后，可导入 PNG、JPEG 或 PDF，描墙、放置 AP、比较双频覆盖并同步到调优页面。默认在浏览器本地保存图纸。信道和功率可独立选择自动计算，执行前需要人工确认。
+
 ## 0.3 系列射频管理
 
 打开 **服务 → TPAC → 接入点 → 射频管理**。每个频段一张卡片，点 **AP 回报** 对照配置和运行值。匹配的 TL-AP1308GI-PoE V2 可在修改参数后预览差异、保存模板或开始试用。请从有线连接操作。进入确认阶段后，实测网络并在 **120 秒内** 保留设置，超时将自动恢复。
@@ -195,9 +197,9 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 | --- | --- |
 | Lite | TPAC 核心、主界面、简体中文 |
 | Standard | Lite 加设备识别和 Vantage 仪表盘 |
-| Full | Standard 加[无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan)，等待独立 IPK 就绪 |
+| Full | Standard 加[无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan) |
 
-当前开发分支输出前两档 ZIP、单独 IPK、components.json 和 SHA256SUMS。完整发布须通过六包检查。各平台独立构建和托管附件。
+当前开发分支输出三档 ZIP、六个独立 IPK、components.json 和 SHA256SUMS。完整发布须通过六包检查。各平台独立构建和托管附件。
 
 解压所选套装后，在路由器上进入 IPK 所在目录执行以下命令。
 

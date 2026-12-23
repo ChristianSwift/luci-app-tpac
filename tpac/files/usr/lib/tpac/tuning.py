@@ -68,7 +68,10 @@ def sample(payload, now, known_ids):
                     and peer not in seen, BAD_SAMPLE)
             seen.add(peer)
         number(neighbor.get("rssi"), -125, -1)
-        require(number(neighbor.get("channel"), 1, 196, True) in radio.CHANNELS[rid] and
+        # An external BSS can overlap a permitted controller channel without
+        # itself being a selectable channel on this model.
+        observed_channels = range(1, 14) if rid == 1 and peer is None else radio.CHANNELS[rid]
+        require(number(neighbor.get("channel"), 1, 196, True) in observed_channels and
                 number(neighbor.get("width"), 20, 80, True) in radio.WIDTHS[rid], BAD_SAMPLE)
     if "coverage" in payload:
         coverage = payload["coverage"]
@@ -81,7 +84,7 @@ def sample(payload, now, known_ids):
     return copy.deepcopy(payload)
 
 
-def metrics(row, survey, now):
+def metrics(row, survey, now, stations=()):
     ts = row.get("observed_at")
     actual = row.get("observed") or {}
     out = []
@@ -99,6 +102,22 @@ def metrics(row, survey, now):
                         count=(1 if native else obj["count"]) if age is not None else 0,
                         expires=at+ttl if age is not None else None,
                         state="missing" if age is None else ("fresh" if 0 <= now-at < ttl else "expired")))
+    # Station RSSI and VLAN inventories have independent clocks. An inventory
+    # refresh must never make a cached association RSSI appear current.
+    latest = max(((s["signal_at"], s["rssi"]) for s in stations
+                  if s.get("radio") == row.get("radio_id")
+                  and type(s.get("signal_at")) is int and 0 < s["signal_at"] <= now
+                  and type(s.get("rssi")) is int and -127 <= s["rssi"] < 0), default=(None, None))
+    for key, at, value, direction in (
+            ("associations", row.get("slots_at"), row.get("reported_clients"), "ap"),
+            ("signal", *latest, "ap_rx")):
+        if not at or value is None:
+            at = value = None
+        age = int(now-at) if at is not None else None
+        out.append(dict(field=key, value=value, source="ap_resource" if at else None,
+                        at=at, age=age, direction=direction, window=None, count=int(at is not None),
+                        expires=at+radio.MAX_AGE if at else None,
+                        state="missing" if age is None else ("fresh" if 0 <= now-at < radio.MAX_AGE else "expired")))
     return out
 
 
@@ -117,8 +136,16 @@ def overlap(rid, a, b):
     return len(set(a).intersection(b)) / len(a)
 
 
-def choose(row, policy, data, now, peers):
-    """Rank complete samples only. Other managed radios remain constraints."""
+def candidate_pool(row):
+    """Offer exactly the supported, verified subset in both the editor and solver."""
+    verified = radio.VERIFIED.get(row.get("radio_id"), {})
+    allowed = row.get("allowed") or {}
+    return {key: sorted(set(allowed.get(key, ())) & set(verified.get(key, ())))
+            for key in ("channel", "power")}
+
+
+def choose(row, policy, data, now, peers, prediction=None):
+    """Rank observed costs and opt-in spatial risks without synthesizing a scan."""
     rid = row["radio_id"]
     old = row.get("desired") or {}
     observed = row.get("observed") or {}
@@ -142,10 +169,11 @@ def choose(row, policy, data, now, peers):
             or any(observed.get(k) != old[k] for k in ("channel", "power", "mode"))):
         reasons.append("unverified_state")
         return result
-    options = {}
-    for field in ("channel", "power"):
-        options[field] = sorted(set(allowed[field]) & set(radio.VERIFIED[rid][field]) &
-                                set(policy.get(field+"s") or allowed[field]))
+    options = candidate_pool(row)
+    for field, values in options.items():
+        restrict = policy.get(field+"s")
+        if restrict:
+            options[field] = [value for value in values if value in restrict]
         if policy.get(field) == "auto" and not options[field]:
             reasons.append("no_candidates")
             return result
@@ -153,15 +181,38 @@ def choose(row, policy, data, now, peers):
     if rid == 2 and ch_auto and not policy.get("allow_width") and len({
             block(rid, x, width) for x in options["channel"] + [ch]}) == 1:
         reasons.append("one_block")
-    if not data or not 0 <= now-data["at"] < MAX_AGE:
+    fresh = bool(data and 0 <= now-data["at"] < MAX_AGE)
+    if not fresh:
         reasons.append("expired" if data else "missing_measurement")
-        return result
-    result.update(evidence="survey", measured_at=data["at"], expires=data["at"]+MAX_AGE)
-    busy = data.get("busy", {})
-    neighbors = data.get("neighbors")
+        if not prediction:
+            return result
+        result.update(evidence="prediction", expires=int(now)+120)
+        reasons.append("external_unknown")
+    else:
+        result.update(evidence="combined" if prediction else "survey",
+                      measured_at=data["at"], expires=data["at"]+MAX_AGE)
+    busy = data.get("busy", {}) if fresh else {}
+    neighbors = data.get("neighbors") if fresh else []
     if neighbors is None:
         reasons.append("missing_neighbors")
-        return result
+        if not prediction:
+            return result
+        neighbors = []
+    if prediction:
+        reasons.append("floorplan_estimate")
+        neighbors = list(neighbors)
+        measured = {n["identity"]: n["rssi"] for n in neighbors if n.get("identity")}
+        for n in prediction["neighbors"]:
+            key = n["identity"]
+            if key in measured:
+                if abs(measured[key]-n["rssi"]) >= 10:
+                    reasons.append("survey_disagrees")
+            elif key in peers:
+                c, w = peers[key]["current"]
+                neighbors.append(dict(identity=key, channel=c, width=w, rssi=n["rssi"]))
+            else:
+                reasons.append("neighbor_changed")
+                return result
     if any(n.get("identity") and (n["identity"] not in peers or
            peers[n["identity"]]["current"] != (n["channel"], n["width"])) for n in neighbors):
         reasons.append("neighbor_changed")
@@ -173,12 +224,14 @@ def choose(row, policy, data, now, peers):
         pairs = [(ch, width)] + [(x, w) for w in widths for x in options["channel"] if (x, w) != (ch, width)]
         if rid == 1 and (width != 20 or any(n["width"] != 20 for n in neighbors)):
             reasons.append("unknown_secondary")
-        elif any(str(c) not in busy for x, w in pairs for c in block(rid, x, w)):
+        elif fresh and any(str(c) not in busy for x, w in pairs for c in block(rid, x, w)):
             reasons.append("incomplete_window")
+        elif not fresh and not neighbors:
+            reasons.append("missing_neighbors")
         else:
             for candidate, w in pairs:
                 occupied = block(rid, candidate, w)
-                cost = sum(busy[str(c)] for c in occupied) / len(occupied)
+                cost = sum(busy[str(c)] for c in occupied) / len(occupied) if fresh else None
                 coupling = 0
                 for n in neighbors:
                     peer = peers.get(n.get("identity"))
@@ -187,8 +240,8 @@ def choose(row, policy, data, now, peers):
                 switch = 3 if (candidate, w) != (ch, width) else 0
                 narrower = 12 * math.log2(width/w)
                 result["candidates"].append(dict(channel=candidate, width=w, block=list(occupied),
-                    busy=round(cost, 2), coupling=round(coupling, 2), switch=switch, width_cost=narrower,
-                    score=round(cost+coupling+switch+narrower, 2)))
+                    busy=round(cost, 2) if fresh else None, coupling=round(coupling, 2), switch=switch,
+                    width_cost=narrower, score=round((cost or 0)+coupling+switch+narrower, 2)))
             before = result["candidates"][0]
             best = min(result["candidates"], key=lambda r: r["score"])
             if before["score"] - best["score"] >= MIN_GAIN:
@@ -199,18 +252,23 @@ def choose(row, policy, data, now, peers):
             else:
                 reasons.append("keep_current")
     if pw_auto:
-        coverage = data.get("coverage")
+        coverage = data.get("coverage") if fresh else None
+        if not coverage and prediction and prediction["points"]:
+            coverage = prediction
+            reasons.append("uplink_unknown")
+        elif coverage and prediction and prediction["points"] and abs(coverage["edge"]-prediction["edge"]) >= 10:
+            reasons.append("survey_disagrees")
         if (not coverage or coverage["power"] != power or coverage["channel"] != ch
                 or result["proposal"]["channel"] != ch or result["proposal"]["width"] != width):
             reasons.append("missing_coverage")
-        elif coverage["uplink"] < coverage["minimum"]:
+        elif "uplink" in coverage and coverage["uplink"] < coverage["minimum"]:
             reasons.append("weak_uplink")
         else:
             gap = coverage["edge"] - coverage["minimum"]
             choices = options["power"]
             lower = [x for x in choices if x < power and gap+x-power >= 3]
             higher = [x for x in choices if x > power and gap+x-power >= 0]
-            if gap < 0 and higher and neighbors:
+            if gap < 0 and higher and (neighbors or coverage is prediction):
                 result["proposal"]["power"] = min(higher)
                 reasons.append("coverage_gap")
             elif lower and any(n["rssi"] > -67 and overlap(rid, block(rid, ch, width),
@@ -223,7 +281,7 @@ def choose(row, policy, data, now, peers):
     return result
 
 
-def solve(devices, policies, samples, targets, now):
+def solve(devices, policies, samples, targets, now, predictions=None, due=None):
     """One greedy pass per band, highest measured contention first, fixed tie break."""
     output = {key: [] for key in targets}
     for rid in (1, 2):
@@ -242,13 +300,18 @@ def solve(devices, policies, samples, targets, now):
             return -busy.get(str(rows[key]["desired"]["channel"]), 0), key
         original = copy.deepcopy(peers)
         for key in sorted(set(rows).intersection(targets), key=priority):
+            if due is not None and (key, rid) not in due:
+                continue
+            if predictions is not None and (key, rid) not in predictions:
+                continue
             policy = policies.get((key, rid), {})
             sample = samples.get((key, rid))
-            result = choose(rows[key], policy, sample, now, peers)
+            prediction = (predictions or {}).get((key, rid))
+            result = choose(rows[key], policy, sample, now, peers, prediction)
             # A later candidate can depend on a neighbor moving first. Keep
             # the forecast visible, but never offer it as the pilot.
             if result["patch"] and peers != original:
-                independent = choose(rows[key], policy, sample, now, original)
+                independent = choose(rows[key], policy, sample, now, original, prediction)
                 if independent["patch"] != result["patch"]:
                     result["deferred"] = True
                     result["reasons"].append("recalculate_after_trial")

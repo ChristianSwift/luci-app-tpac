@@ -41,6 +41,7 @@ def dashboard_tile(devices, profiles=()):
             slot = wp.SLOT_BY_NAME.get(station.get("slot"))
             radio = slot.radio_id if slot else station.get("radio")
             clients[mac] = radio if radio in (1, 2) else None
+    total = len(clients)
     enabled = sum(any(w.get("enabled", True) for w in (p.get("wlans") or {}).values())
                   for p in profiles)
     confirmed = sum(d.get("apply_status") == "confirmed" for d in online)
@@ -62,9 +63,9 @@ def dashboard_tile(devices, profiles=()):
             metric("Online APs", len(online), len(adopted)),
             metric("Offline APs", offline, level="warn" if offline else "off"),
             metric("Pending adoption", pending, level="warn" if pending else "off"),
-            metric("Wireless clients", len(clients), trend=True),
-            metric("2.4 GHz clients", list(clients.values()).count(1), len(clients), trend=True),
-            metric("5 GHz clients", list(clients.values()).count(2), len(clients), trend=True),
+            metric("Wireless clients", total, trend=True),
+            metric("2.4 GHz clients", list(clients.values()).count(1), total, trend=True),
+            metric("5 GHz clients", list(clients.values()).count(2), total, trend=True),
             metric("Enabled profiles", enabled, len(profiles)),
             metric("APs with confirmed Wi-Fi", confirmed, len(online),
                    level="err" if failed else "warn" if updating else "ok"),
@@ -76,6 +77,8 @@ def dashboard_tile(devices, profiles=()):
         tile["note"] = "Applying AP settings"
     elif offline:
         tile["note"] = "Check offline access points"
+    elif any(d.get("unlisted_clients") for d in online):
+        tile["note"] = "AP client count pending verification"
     elif None in clients.values():
         tile["note"] = "Some clients have no reported band"
     return tile
@@ -140,7 +143,7 @@ class IsapiApp:
                     raise ApiError(409 if conflict else 400, "conflict" if conflict else "bad_request", str(exc)) from exc
                 if answer is not None:
                     return 200, answer
-            if (suffix.split("/")[0] in fleet_api.KINDS + ("operations", "plans", "jobs", "optimization")
+            if (suffix.split("/")[0] in fleet_api.KINDS + ("operations", "plans", "jobs", "optimization", "floorplans")
                     or suffix.startswith("radio/") or suffix == "adopt/preview"):
                 try:
                     answer = fleet_api.dispatch(self.controller.operations, method, suffix, data, query)
@@ -196,7 +199,11 @@ class IsapiApp:
             if scope not in ("online", "offline", "all", "legacy"):
                 raise ApiError(400, "bad_request", "Invalid client scope")
             snapshot = self.identification.read()
-            result = {"clients": self._clients(snapshot, scope)}
+            devices = self.controller.devices()
+            result = {"clients": self._clients(snapshot, scope, devices)}
+            missing = sum(sum(d.get("unlisted_clients", {}).values()) for d in devices)
+            if missing and scope != "offline":
+                result["unlisted_clients"] = missing
             if scope != "legacy":
                 result["identification_active"] = bool(snapshot.get("status", {}).get("active"))
             return 200, result
@@ -509,13 +516,13 @@ class IsapiApp:
                 row["client_name"] = (name if info.get("manual_name") else names.get(mac)) or name
         return payload
 
-    def _clients(self, snapshot=None, scope="legacy") -> list[dict]:
+    def _clients(self, snapshot=None, scope="legacy", devices=None) -> list[dict]:
         if snapshot is None:
             snapshot = self.identification.read()
         names = self.client_names.list()
         active = snapshot.get("status", {}).get("active")
         online, disconnected = {}, {}
-        for device in self.controller.devices():
+        for device in self.controller.devices() if devices is None else devices:
             connected = device.get("status") == "adopted" and bool(device.get("connected"))
             for station in device.get("stations") or []:
                 mac = (station.get("mac") or "").lower()

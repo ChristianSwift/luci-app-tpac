@@ -219,6 +219,8 @@ return view.extend({
 	render:function (payload) {
 		var owner = this, state = {scope:'online',q:'',filters:{}}, page = 0, count = 40, request = 0, live;
 		var root = cards.root('clients'), grid = box('client-grid',[]), counter = cards.badge('0');
+		var pending = box('muted',[]);
+		pending.setAttribute('role','status');
 		function fromLink() {
 			var params = new URLSearchParams(location.hash.slice(1));
 			['brand','type'].forEach(function (key) { if (params.has(key)) state.filters[key] = params.get(key); });
@@ -326,6 +328,9 @@ return view.extend({
 		}
 		function paint() {
 			var filtered = (payload.clients || []).filter(function (c) { return matches(c,state); });
+			var missing = state.scope === 'offline' || state.q || Object.keys(state.filters).length ? 0 : payload.unlisted_clients;
+			pending.hidden = !missing;
+			pending.textContent = missing ? _('AP reports include %s additional connections pending verification.').format(missing) : '';
 			var pages = Math.max(1,Math.ceil(filtered.length/count));
 			page = Math.max(0,Math.min(page,pages-1));
 			counter.textContent = String(filtered.length);
@@ -342,7 +347,7 @@ return view.extend({
 				E('span',{},[_('Device')]),box('client-ip',[_('IP')]),box('client-ap',[_('AP')]),box('client-ssid',[_('Wireless network')]),
 				box('client-rssi',[_('Signal')]),box('client-time',[_('Online duration')])
 			]));
-			else rows.push(box('empty',[cards.icon('clients'),payload.ok === false ? tr.error(payload,_('Unreachable')) :
+			else if (!missing) rows.push(box('empty',[cards.icon('clients'),payload.ok === false ? tr.error(payload,_('Unreachable')) :
 				(payload.clients || []).length ? _('No matching devices') : _('No connected clients')]));
 			dom.content(grid,rows);
 			pager.hidden = pages < 2;
@@ -366,7 +371,7 @@ return view.extend({
 				E('button',{type:'button','class':'btn cbi-button',click:function () {
 					diagnostics.exportDialog(payload.clients || [],state);
 				}},[_('Export')])])]),
-			box('card tp-client-card',[box('row tp-client-tools',[search,options]),grid,pager]),drawer);
+			box('card tp-client-card',[box('row tp-client-tools',[search,options]),pending,grid,pager]),drawer);
 		update(payload || {});
 		function paused() {
 			return drawer.open || document.hidden || grid.querySelector('.tp-mac-help[aria-expanded=true]') ||

@@ -60,7 +60,7 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     assert.equal(wireless.querySelector('.tp-rf-fallback').hidden,true);
     merged.radio_status[0].ssids[0].reported_clients=3;
     wireless.refresh();
-    assert.equal(wireless.querySelector('.tp-joined')['aria-label'],'Clients 3');
+    assert.equal(wireless.querySelector('.tp-joined')['aria-label'],'AP client count 3 · Listed clients 0');
     merged.radio_status[0].ssids=[];
     merged.apply_slots={};
     wireless.refresh();

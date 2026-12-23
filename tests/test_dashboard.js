@@ -20,6 +20,17 @@ assert.equal(combined.aps.length,3);
 assert.deepEqual(combined.all,{total:5,bands:[2,1,2],signal:[1,1,1,1,1]});
 assert.deepEqual(combined.aps.map(a=>a.counts.total),[3,2,0]);
 assert.ok(!JSON.stringify(combined).includes('stale'));
+const gap = stats.collect([
+    device('online',[station('AA',1,-52)],{unlisted_clients:{1:1,2:2}}),
+    device('offline',[],{connected:false,unlisted_clients:{1:8}}),
+    device('bad',[],{unlisted_clients:{1:-2,2:'3'}})
+]);
+assert.deepEqual(gap.all,{total:1,bands:[1,0,0],signal:[1,0,0,0,0]});
+assert.deepEqual(gap.aps[0].unlisted,[1,2]);
+assert.deepEqual(gap.aps[2].unlisted,[0,0]);
+assert.deepEqual(gap.all,gap.aps[0].counts);
+assert.equal(gap.aps[0].clients,undefined);
+assert.equal(gap.aps[1].counts.total,0);
 const named = stats.collect([device('device', [], {model:'TL-AP',alias:'东厅'})]).aps[0];
 assert.equal(named.alias,'东厅');
 assert.equal(named.model,'TL-AP');

@@ -4,10 +4,11 @@ from __future__ import annotations
 import copy
 import uuid
 
-from . import fleet, jobs, planning
+from . import fleet, floorplans, jobs, planning
 from .fleet import require
 
-CONFLICTS = (planning.STALE, jobs.EXPIRED, jobs.NOT_RUNNING, jobs.KEY_REUSED, jobs.BUSY)
+CONFLICTS = (planning.STALE, jobs.EXPIRED, jobs.NOT_RUNNING, jobs.KEY_REUSED, jobs.BUSY,
+             floorplans.CHANGED, floorplans.STALE, floorplans.MISSING)
 READS = ("status", "measurements", "history", "job")
 KINDS = ("groups", "templates", "schedules", "overrides", "defaults")
 
@@ -15,12 +16,28 @@ KINDS = ("groups", "templates", "schedules", "overrides", "defaults")
 def dispatch(ops, method, suffix, data, query):
     parts = suffix.split("/")
     kind = parts[0]
+    if kind == "floorplans":
+        if len(parts) == 1 and method == "GET":
+            return ops.request("floorplans")
+        if len(parts) == 2:
+            key = parts[1]
+            if method == "GET":
+                return ops.request("floorplan_read", dict(id=key))
+            if method in ("PUT", "DELETE"):
+                fleet.fields(data, ("revision", "value") if method == "PUT" else ("revision",))
+                return ops.request("floorplan_update", dict(data, id=key, remove=method == "DELETE"))
+        if len(parts) == 3 and parts[1] == "luci" and method == "POST":
+            if parts[2] in ("read", "preview", "update"):
+                # rpcd appends session metadata to calls made through LuCI.
+                # Never send it to the planner, audit log or stored project.
+                payload = {k: v for k, v in data.items() if k != "ubus_rpc_session"}
+                return ops.request("floorplan_" + parts[2], payload, "luci")
     if suffix == "operations":
         if method == "GET":
             return ops.request("status")
         if method == "POST":
             action, payload = data.get("action"), data.get("payload", {})
-            require(isinstance(payload, dict))
+            require(isinstance(payload, dict) and isinstance(action, str) and not action.startswith("floorplan"))
             return ops.request(action, payload, "luci")
     if suffix == "radio/measurements" and method == "POST":
         return ops.request("ingest", data)

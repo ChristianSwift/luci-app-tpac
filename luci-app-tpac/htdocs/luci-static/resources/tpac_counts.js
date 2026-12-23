@@ -45,6 +45,12 @@ function collect(devices, detailed) {
 		}
 		list.push(ap);
 		if (!ap.online) return;
+		// A legacy AP may retain old WLAN counts for several minutes after
+		// a private address changes. Never add them to the online totals.
+		if (d.unlisted_clients) ap.unlisted = [1,2].map(function (n) {
+			var extra = d.unlisted_clients[n];
+			return Number.isInteger(extra) && extra > 0 && extra <= 4096 ? extra : 0;
+		});
 		(d.stations || []).forEach(function (station) {
 			var mac = String(station.mac || '').trim().toLowerCase();
 			if (!mac) return;

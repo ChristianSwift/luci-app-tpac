@@ -86,8 +86,13 @@ function apHeader(viewSelf, dev) {
 			box('row tp-delivery',[box('muted',[_('Wireless delivery')]),
 				cards.badge(tr.state(dev.apply_status,'apply'),cards.tone(dev.apply_status))]);
 		delivery.hidden = !dev.connected && dev.apply_status === 'confirmed';
+		var listed = (dev.stations || []).length;
+		var extra = Object.values(dev.unlisted_clients || {}).reduce(function (a,b) { return a+b; },0);
+		var total = E('strong',{},[dev.connected ? String(listed) : '—']);
+		if (extra) total.title = _('AP client count %s · Listed clients %s').format(listed+extra,listed);
 		header.querySelector('.tp-ap-summary').replaceChildren(
-			box('row tp-ap-clients',[cards.icon('clients'),_('Clients'),E('strong',{},[dev.connected ? String((dev.stations || []).length) : '—'])]),
+			box('row tp-ap-clients',[cards.icon('clients'),_('Clients'),total]),
+			extra ? cards.badge(_('%s unverified').format(extra),'warn') : '',
 			delivery,
 			cards.badge(dev.connected ? _('Online') : _('Offline'),dev.connected ? 'good' : 'bad')
 		);

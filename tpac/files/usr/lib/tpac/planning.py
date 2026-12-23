@@ -78,7 +78,8 @@ def policy_map(cfg, devices):
 def identify(c, key, before, cfg, device):
     return dict(identity=key, name=device.get("alias") or device.get("model") or key,
                 previous_group=fleet.member_of(before, key), group=fleet.member_of(cfg, key),
-                profiles=profiles(c, key), clients=len(device.get("stations", [])),
+                profiles=profiles(c, key),
+                clients=len(device.get("stations", [])), unlisted_clients=sum(device.get("unlisted_clients", {}).values()),
                 slot_limits=c.radios.slot_limits(key), ssids=wlans(c._networks_for_identity(key)),
                 steps=[], effective={}, sources={}, state="unchanged")
 

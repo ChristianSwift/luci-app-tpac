@@ -1,6 +1,6 @@
 # TPAC ISAPI V1 开发指南
 
-在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。0.4 版新增[分组、计划、调优、诊断和恢复接口](operations.md#isapi-v1)。
+在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。0.4 版新增[分组、计划、调优、诊断和恢复接口](operations.md#isapi-v1)和[无线规划接口](operations.md#无线规划接口)。
 
 [快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [本地设备识别](#本地设备识别) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
 
@@ -83,6 +83,8 @@ curl -sS -H "Authorization: Bearer $TPAC_TOKEN" "$BASE/aps"
 ### 客户端与 AP 响应
 
 `GET /clients` 保留原有字段和旧版名称表语义。指定 `?scope=online`、`offline` 或 `all` 会附带顶层 `identification_active` 和逐行 `online`。只有在线且已收养的 AP 参与在线计数，同一 MAC 只计算一次。停用扩展时 `offline` 返回空列表，`all` 回退到控制器当前快照。过期离线记录不再返回。同时在线超过 512 台时，超出识别缓存容量的行仍包含基础字段，可能缺少 `identification`，设备分布将其计入未知。
+
+控制器重连后可能先收到每个 SSID 的人数，再收到终端明细。0.4 版在 AP 已确认配置且清单稳定时，用 `GET /aps` 中单台 AP 的 `unlisted_clients` 标出各频段仍待核实的数量，例如 `{"1":1}`。`GET /clients` 在存在差额时返回同名的顶层整数汇总，`scope=offline` 除外。该数值未按 MAC 去重，不应当作新设备录入。列表只返回有身份的终端，详情未齐时请稍后再取快照。
 
 MAC 使用六组十六进制字节，以冒号分隔。接受大小写，拒绝全零和组播地址。允许修正 `name`、`brand`、`model`、`type`，每项最多 96 个可显示字符。类型枚举为 `phone`、`tablet`、`computer`、`network`、`nas`、`iot`、`media`、`printer`、`other`。旧版 `/clients/names` 维护独立别名。显示名优先使用识别包的人工名称，其次是旧别名、自动名称。别名与识别结果不参与设备鉴权。
 

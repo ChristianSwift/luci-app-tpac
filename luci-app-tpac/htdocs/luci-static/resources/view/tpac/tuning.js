@@ -11,11 +11,11 @@ var past = rpc.declare({object:'tpac',method:'tuning_history',expect:{}});
 var box = cards.box, btn = f.button;
 var metricNames = {channel:_('Channel'),power:_('Transmit power'),mode:_('Wireless mode'),width:_('Channel width'),
 	busy:_('Channel utilization'),neighbors:_('Neighbor APs'),noise:_('Noise floor'),retry:_('Retries'),load:_('Load'),
-	coverage:_('Coverage samples'),scan_ms:_('Scan duration'),signal:_('Signal'),associations:_('Associated clients')};
+	coverage:_('Coverage samples'),scan_ms:_('Scan duration'),signal:_('Latest client signal at AP'),associations:_('Associated clients')};
 
 function policyFor(d,n) {
 	var prefix = 'policy/'+n+'/', policy = {};
-	Object.keys(d.effective).forEach(function (k) {
+	Object.keys(d.effective || {}).forEach(function (k) {
 		if (k.startsWith(prefix)) policy[k.slice(prefix.length)] = d.effective[k];
 	});
 	return policy;
@@ -37,12 +37,16 @@ function policyEditor(data,d,n) {
 		add(field,[[true,_('Enabled')],[false,_('Disabled')]]);
 	});
 	add('interval',[[0,_('Manually')]].concat([15,30,60,180,360,720,1440].map(function (v) { return [v,_('Every %s min').format(v)]; })));
+	var available = d.radios.find(function (r) { return r.radio_id === n; })?.candidates || {};
+	var pools = ['channel','power'].map(function (k) {
+		return f.pool(k,available[k] || [],current[k+'s'],current[k+'s'] == null ? values[k+'s'] : null);
+	});
 	var windowEditor = f.maintenance(current.maintenance);
 	var restore = f.check(_('Restore original manual values'),false);
 	var enabled = Object.keys(backup).filter(function (key) { return values[key] === 'auto'; });
 	var summaries = ['channel','power'].map(function (key) {
 		return cards.fact(f.names[key],f.format(key,values[key] || 'manual')+' · '+
-			f.source(d.sources['policy/'+n+'/'+key],data.config));
+			f.source(d.sources?.['policy/'+n+'/'+key],data.config));
 	});
 	function show() { ui.showModal(_('AC coordination'),[body]); }
 	function save() {
@@ -53,6 +57,7 @@ function policyEditor(data,d,n) {
 			else opts[key] = v === 'manual' || v === 'auto' ? v : JSON.parse(v);
 		});
 		layer.policies ||= {};
+		pools.forEach(function (item) { item.read(opts); });
 		layer.policies[band] = opts;
 		windowEditor.read(opts);
 		if (restore.input.checked) enabled.forEach(function (key) {
@@ -64,7 +69,8 @@ function policyEditor(data,d,n) {
 		return f.preview(data,[{kind:'overrides',id:d.identity,value:layer}],[d.identity],null,show);
 	}
 	var body = box('op-modal tpac',[cards.heading(d.name,cards.badge(f.band(n),'blue')),box('op-grid',summaries),
-		box('op-grid',inputs),windowEditor.node,enabled.length ? box('row',[restore,box('meta',[enabled.map(function (k) {
+		box('op-grid',inputs),box('op-grid',pools.map(function (p) { return p.node; })),
+		windowEditor.node,enabled.length ? box('row',[restore,box('meta',[enabled.map(function (k) {
 			return f.names[k]+' '+f.format(k,backup[k]);
 		}).join(' · ')])]) : '',box('muted',[_('Scheduled calculations only make recommendations. Changes require an AP trial and confirmation.')]),
 		box('row tp-modal-actions',[btn(_('Cancel'),ui.hideModal,'',true),btn(_('Preview changes'),save,'cbi-button-action')])]);
@@ -74,6 +80,7 @@ function readMetric(item) {
 	var value = item.value;
 	if (item.state !== 'fresh') return item.state === 'expired' ? _('Expired') : _('Not reported');
 	if (item.field === 'neighbors') return String(value.length);
+	if (item.field === 'signal') return value+' dBm';
 	if (item.field === 'coverage') return value.points+' · '+value.edge+' dBm';
 	if (item.field === 'busy' || item.field === 'noise') return Object.keys(value).map(function (ch) {
 		return ch+' · '+value[ch]+(item.field === 'busy' ? '%' : ' dBm');
@@ -94,7 +101,7 @@ function spectrum(r, survey) {
 	var channels = r.allowed?.channel || [];
 	if (!channels.length) return '';
 	var busy = survey?.metrics.find(function (m) { return m.field === 'busy' && m.state === 'fresh'; })?.value || {};
-	var width = r.desired.width, ch = r.observed?.channel, chosen = Number(r.radio_id) === 2;
+	var width = r.desired?.width, ch = r.observed?.channel, chosen = Number(r.radio_id) === 2;
 	var block = function (x) { return chosen ? Math.floor((x-36)/(width/5)) : x; };
 	var lane = box('op-spectrum',channels.map(function (channel) {
 		var active = ch === channel, same = ch && block(channel) === block(ch), value = busy[channel];
@@ -150,7 +157,7 @@ function recommendations(rows,devices) {
 					bar.style.width = Math.max(1,100*v.score/maximum)+'%';
 					return box('stack',[box('row tp-between',[v.channel+' · '+v.width+' MHz',box('number',[String(v.score)])]),
 						box('op-bar',[bar]),box('muted',[_('Utilization %s · overlap %s · change %s · capacity %s')
-							.format(v.busy+'%',v.coupling,v.switch,v.width_cost)])]);
+							.format(v.busy == null ? _('Unknown') : v.busy+'%',v.coupling,v.switch,v.width_cost)])]);
 				})));
 			}
 			return box('op-entry',content);
@@ -180,14 +187,32 @@ return view.extend({
 		}),data.devices.map(function (d) { return ['a/'+d.identity,d.name+' · '+(d.source_ip || d.identity)]; })));
 		scope.setAttribute('aria-label',_('Target'));
 		scope.classList.add('tp-op-scope');
+		var maps = data.floorplans || [], requested = (location.hash.match(/^#floorplan=([a-zA-Z0-9_-]+\.\d+)$/) || [])[1];
+		var mapSelect = f.select([['',_('Surveys only')]].concat(maps.map(function (m) {
+			return [m.id+'.'+m.revision,m.name+' · r'+m.revision];
+		})),requested || '');
+		mapSelect.setAttribute('aria-label',_('Wireless planning'));
+		var stale = requested && mapSelect.value !== requested;
+		var warning = box('problem',[_('Wireless plan changed. Reload it before continuing')]);
+		if (stale) {
+			mapSelect.append(E('option',{value:'stale',disabled:true},[_('Expired')]));
+			mapSelect.value = 'stale';
+		}
 		function targets() {
-			return data.devices.filter(function (d) { return !scope.value || scope.value === 'a/'+d.identity || scope.value === 'g/'+d.group; });
+			var map = maps.find(function (m) { return m.id+'.'+m.revision === mapSelect.value; });
+			return data.devices.filter(function (d) {
+				return (!map || map.members.includes(d.identity)) &&
+					(!scope.value || scope.value === 'a/'+d.identity || scope.value === 'g/'+d.group);
+			});
 		}
 		function calculate() {
-			var current = scope.value;
-			return f.action('optimize',{revision:data.revision,targets:targets().map(function (d) { return d.identity; })})
+			if (stale || !targets().length) return;
+			var current = scope.value, selected = mapSelect.value;
+			var args = {revision:data.revision,targets:targets().map(function (d) { return d.identity; })};
+			if (selected) args.floorplan = {id:selected.split('.')[0],revision:Number(selected.split('.')[1])};
+			return f.action('optimize',args)
 				.then(function (plan) {
-					if (!root.isConnected || current !== scope.value) return;
+					if (!root.isConnected || current !== scope.value || selected !== mapSelect.value) return;
 					var rows = recommendations(plan.rows,data.devices);
 					result.hidden = false;
 					result.replaceChildren(cards.section(_('Recommendations'),rows.length ? rows : [box('muted',[_('No supported radios')])],
@@ -197,6 +222,8 @@ return view.extend({
 		}
 		function draw() {
 			result.hidden = true;
+			warning.hidden = !stale;
+			run.disabled = !f.writable() || !!stale || !targets().length;
 			var cardsList = targets().map(function (d) {
 				var info = sensors.find(function (row) { return row.identity === d.identity; });
 				return box('card',[box('row tp-between',[box('row',[cards.productImage(d),box('stack',[box('name',[d.name]),
@@ -219,14 +246,16 @@ return view.extend({
 			devices.replaceChildren.apply(devices,cardsList.length ? cardsList : [box('muted',[_('No matching access points')])]);
 		}
 		scope.addEventListener('change',draw);
+		var run = btn(_('Calculate'),calculate,'cbi-button-action');
+		mapSelect.addEventListener('change',function () { stale = false; draw(); });
 		root.append(box('row tp-between',[box('title',[_('Radio optimization')]),box('row',[
 			f.link('groups',_('AP groups')),f.link('jobs',_('Tasks')),btn(_('Refresh'),function () { location.reload(); },'',true)])]),
-			box('row tp-between',[box('row',[scope,btn(_('Calculate'),calculate,'cbi-button-action')]),box('row',[
+			warning,box('row tp-between',[box('row',[scope,maps.length || stale ? mapSelect : '',run]),box('row',[
 				btn(_('Import survey'),importSurvey),btn(data.paused ? _('Resume calculations') : _('Pause calculations'),function () {
 					return f.action('pause',{paused:!data.paused}).then(function () { location.reload(); });
 				})])]),result,devices,
 			cards.section(_('Scheduled recommendations'),history.length ? history.slice().reverse().map(function (entry) {
-				return f.more(f.when(entry.at),recommendations(entry.rows,data.devices));
+				return f.more(f.when(entry.at)+(entry.floorplan ? ' · '+_('Wireless planning')+' r'+entry.floorplan.revision : ''),recommendations(entry.rows,data.devices));
 			}) : [box('muted',[_('No scheduled calculations yet')])]));
 		draw();
 		return root;

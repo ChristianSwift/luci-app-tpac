@@ -17,8 +17,9 @@ DISASSOC_GRACE = 180.0
 SILENT_AFTER = 120.0
 EXPLICIT_GRACE = 10.0
 # The V2 sends per-WLAN counts and station RSSI on independent timers.
-# Pair a signal list with the preceding inventory within one RSSI cycle.
+# Pair a signal list with the preceding inventory within one WLAN cycle.
 INVENTORY_SKEW = 35.0
+SIGNAL_GAP = 330.0  # Some V2s send type 51 only once every five minutes.
 
 
 def bridge_activity(interface):
@@ -99,6 +100,13 @@ class LegacyAssociations:
     def __init__(self):
         self.pending = {}
         self.surveys = {}
+        self.unreachable = {}
+
+    def lost_neighbor(self, number, mac):
+        # Some APs repeat both the count and the old private MAC after a
+        # switch. Do not undo a confirmed NUD failure with a stale list.
+        self.surveys.pop(number, None)
+        self.unreachable.setdefault(number, set()).add(mac)
 
     def activity(self, message, readings, networks, now):
         """A signal alone can refresh known clients but cannot establish a slot.
@@ -112,6 +120,8 @@ class LegacyAssociations:
             self.surveys.clear()
             return []
         number, signals = survey
+        blocked = self.unreachable.get(number, set())
+        blocked.intersection_update(signals)
         previous = self.surveys.pop(number, None)
         slot = None
         counts = readings.slots(number)
@@ -126,19 +136,19 @@ class LegacyAssociations:
             recent = 0 <= now - reported <= INVENTORY_SKEW
             if previous:
                 stamp, last_tx, last_slot, last_macs, last_report = previous
-                if (candidate == last_slot and signals.keys() == last_macs and now - stamp <= 70
-                        and readings.slots_changed_at[number] <= last_report):
+                if (candidate == last_slot and signals.keys() == last_macs and now - stamp <= SIGNAL_GAP
+                        and readings.continuous_counts(number, last_report)):
                     if reported == last_report:
                         # Another 51 can arrive before the next 45. Keep the
                         # first sample but never count one inventory twice.
                         self.surveys[number] = previous
                     elif (recent and stamp < reported and now - stamp >= 10
-                          and 10 <= reported - last_report <= 70 and txid != last_tx):
+                          and 10 <= reported - last_report <= SIGNAL_GAP + INVENTORY_SKEW and txid != last_tx):
                         slot = candidate
             if recent and number not in self.surveys:
                 self.surveys[number] = now, txid, candidate, set(signals), reported
         return [dict(op="signal", mac=mac, radio=number, rssi=rssi, wlan=slot)
-                for mac, rssi in signals.items() if mac not in self.pending]
+                for mac, rssi in signals.items() if mac not in self.pending and mac not in blocked]
 
     def confirmed(self, message, events, now):
         self.pending = {mac: item for mac, item in self.pending.items() if item[0] > now}
@@ -163,7 +173,37 @@ class LegacyAssociations:
                 mac = _mac(data[41:47])
                 if mac in self.pending:
                     out.append(self.pending.pop(mac)[1])
+        for event in out:
+            if event["op"] == "assoc" and event.get("radio") in self.unreachable:
+                self.unreachable[event["radio"]].discard(event["mac"])
         return out
+
+
+def unlisted_clients(device):
+    """Return only the gap in a verified inventory. Never invent station records."""
+    if (device.get("status") != "adopted" or not device.get("connected")
+            or device.get("apply_status") != "confirmed"):
+        return {}
+    known = {}
+    for station in device.get("stations", ()):
+        slot = station.get("slot")
+        if not slot:
+            return {}
+        known[slot] = known.get(slot, 0) + 1
+    missing = {}
+    for row in device.get("radio_status") or ():
+        n = row["radio_id"]
+        if n not in (1, 2) or not row.get("counts_stable"):
+            continue
+        counts = {s["slot"]: s.get("reported_clients") for s in row.get("ssids", ())}
+        if (not counts or any(type(c) is not int or not known.get(slot, 0) <= c <= 256
+                              for slot, c in counts.items())
+                or any(slot.startswith(f"radio{n}_") and slot not in counts for slot in known)):
+            continue
+        gap = sum(c - known.get(slot, 0) for slot, c in counts.items())
+        if gap:
+            missing[str(n)] = gap
+    return missing
 
 
 class StationTable:

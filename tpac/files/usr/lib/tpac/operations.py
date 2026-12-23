@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import diagnostics, fleet, jobs, planning, radio, tuning, wifi_profile as wp
+from . import diagnostics, fleet, floorplans, jobs, planning, radio, tuning, wifi_profile as wp
 from .fleet import require
 from .planning import STALE
 from .radio_manager import BUSY
@@ -26,7 +26,8 @@ def clock_ready():
 
 def blank():
     return dict(schema=SCHEMA, revision=0, config=fleet.blank(), jobs=[], tracking={}, blocked={},
-                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={})
+                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={},
+                floorplans={}, floorplan_seq=0)
 
 
 class Operations:
@@ -46,6 +47,7 @@ class Operations:
         self._last_led = {}
         self._clock_ready = clock_ready
         self._error = False
+        self.map_error = None
 
     @property
     def rev(self):
@@ -58,8 +60,18 @@ class Operations:
     def load(self, raw):
         if raw is None:
             return
+        original = raw
         try:
             require(isinstance(raw, dict) and raw.get("schema") == SCHEMA)
+            try:
+                floorplans.verify_storage(raw.get("floorplans", {}), raw.get("floorplan_seq", 0))
+                self.map_error = None
+            except (KeyError, TypeError, ValueError, RecursionError):
+                # Keep the original bytes' contents available for repair without
+                # disabling unrelated recovery tasks or survey-only calculations.
+                LOG.error("Wireless plan storage needs repair")
+                self.map_error = {k: raw[k] for k in ("floorplans", "floorplan_seq") if k in raw}
+                raw = dict(raw, floorplans={}, floorplan_seq=0)
             for k, default in blank().items():
                 require(type(raw.get(k, default)) is type(default))
             fleet.validate(raw["config"], self.c._adopted, self.names())
@@ -81,10 +93,12 @@ class Operations:
             LOG.error("Invalid extra fleet state, no operations will be scheduled")
             self.state = blank()
             self._error = True
-            self._unparsed = raw
+            self._unparsed = original
 
     def dump(self):
-        return self._unparsed if self._error else self.state
+        if self._error:
+            return self._unparsed
+        return {**self.state, **self.map_error} if self.map_error else self.state
 
     def save(self):
         require(not self._error, "Fleet storage needs repair")
@@ -114,6 +128,12 @@ class Operations:
                    for item in self.cfg[bucket].values())
 
     def forget(self, key):
+        for record in self.state["floorplans"].values():
+            if any(r["identity"] == key for r in record["matrix"]):
+                record["scheduled"] = False
+                self.state["floorplan_seq"] += 1
+                record["revision"] = self.state["floorplan_seq"]
+                self.generation += 1
         for group in self.cfg["groups"].values():
             if key in group["members"]:
                 group["members"].remove(key)
@@ -219,6 +239,8 @@ class Operations:
             row["radios"] = [{k: r.get(k) for k in ("radio_id", "band", "desired", "observed", "observed_at",
                                                      "allowed", "can_apply", "condition", "mode_rules")}
                               for r in device.get("radio_status", [])]
+            for item in row["radios"]:
+                item["candidates"] = tuning.candidate_pool(item)
             row["options"] = ({str(n): self.c.radios._options(key, n) for n in radio.BASE}
                               if self.c.radios.supported(key) else {})
             try:
@@ -236,6 +258,7 @@ class Operations:
                     profiles=sorted(self.names()), auto_bind=sorted(self.c._auto_bind),
                     paused=self.state["paused"], audit=self.state["audit"][-20:],
                     manual=self.state["manual"], jobs=[jobs.public(x, self.c) for x in self.state["jobs"]],
+                    floorplans=floorplans.listing(self) if floorplans.installed() else [],
                     migrated=self.rev > 0, storage_error=self._error)
 
     def measurements(self):
@@ -263,7 +286,8 @@ class Operations:
                 guard = tuning.guard(now, self.state["attempts"].get(key, {}).get(str(n), []), times,
                                      in_window=active)
                 guard.update(maintenance=maintenance, in_window=active, paused=self.state["paused"])
-                row["radios"].append(dict(number=n, metrics=tuning.metrics(r, survey, now), guard=guard))
+                reported = device.get("stations", ()) if link else ()
+                row["radios"].append(dict(number=n, metrics=tuning.metrics(r, survey, now, reported), guard=guard))
             rows.append(row)
         return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
 
@@ -294,7 +318,7 @@ class Operations:
         require(type(data.get("revision")) is int and data["revision"] == self.rev, STALE)
         return fleet.edit(self.cfg, data.get("changes", []), self.c._adopted, self.names())
 
-    def preview(self, data, mode="apply", undo=None, retain=True):
+    def preview(self, data, mode="apply", undo=None, retain=True, due=None):
         cfg = self._candidate(data)
         require(mode in ("apply", "rollback", "optimize", "timer"))
         require(mode == "apply" or cfg == self.cfg, "Save settings before optimization")
@@ -302,7 +326,16 @@ class Operations:
         # Editing a group must not deploy a staged change on another AP.
         # A target-less, edit-less preview still means the whole inventory.
         default = [] if data.get("changes") else sorted(devices)
+        predictions = None
+        if "floorplan" in data:
+            require(mode == "optimize", floorplans.INVALID)
+            ref = data["floorplan"]
+            floorplans.fields(ref, ("id", "revision"))
+            predictions = floorplans.predictions(self, ref, devices)
+            default = sorted({key for key, _ in predictions})
         targets = list(fleet.selection(data.get("targets", default), devices))
+        if predictions is not None:
+            require(set(targets) <= set(default), floorplans.INVALID)
         if cfg != self.cfg:
             # Include all affected members even if the caller omitted some.
             for key, device in devices.items():
@@ -323,7 +356,10 @@ class Operations:
         solutions = {}
         if mode == "optimize":
             private["inventory"] = self.inventory_stamp()
-            solutions = tuning.solve(devices, planning.policy_map(cfg, devices), self.samples, targets, now)
+            if predictions is not None:
+                public["floorplan"] = private["floorplan"] = copy.deepcopy(ref)
+            solutions = tuning.solve(devices, planning.policy_map(cfg, devices), self.samples, targets, now,
+                                     predictions, due)
         if mode == "timer":
             require(self._clock_ready(), "Waiting for clock synchronization")
             sid = fleet.identifier(data.get("schedule"))
@@ -371,6 +407,8 @@ class Operations:
         require(plan["revision"] == self.rev and private["profiles"] == planning.profile_stamp(self.c), STALE)
         require(not self.queue.active(), BUSY)
         if plan["mode"] == "optimize":
+            if "floorplan" in private:
+                floorplans.predictions(self, private["floorplan"], self.devices())
             require(not self.state["paused"] and private["survey"] == self.generation and
                     private["inventory"] == self.inventory_stamp(), STALE)
         for row in plan["rows"]:
@@ -385,6 +423,20 @@ class Operations:
         audit = self.state["audit"]
         audit.append(dict(action=action, source=source, at=int(time.time()), revision=self.rev))
         del audit[:-40]
+
+    def _save_control(self, action, source, **changes):
+        # Never release a recovery lock or resume calculations before a
+        # successful journal write. Keep the old bounded audit list intact.
+        prior = self.state
+        self.state = dict(prior, audit=prior["audit"][:], **changes)
+        try:
+            self._audit(action, source)
+            self.save()
+        except Exception as exc:
+            self.state = prior
+            if isinstance(exc, OSError):
+                self.c.radios._restore_snapshot()
+            raise
 
     def _commit(self, preview, source, persist=True):
         if preview["config"] == self.cfg:
@@ -556,24 +608,43 @@ class Operations:
         if self.state["paused"] or not self._clock_ready() or self.queue.active():
             return
         policies = planning.policy_map(self.cfg, self.devices())
-        due = []
+        due = set()
+        targets = set()
         for pair, policy in policies.items():
             interval = policy.get("interval")
             if not interval or policy.get("frozen") or "auto" not in (policy.get("channel"), policy.get("power")):
                 continue
             if now < self.due.get(pair, 0):
                 continue
-            if pair[0] not in due:
-                if len(due) >= fleet.MAX_ITEMS:
-                    break
-                due.append(pair[0])
+            if pair[0] not in targets and len(targets) >= fleet.MAX_ITEMS:
+                continue
+            targets.add(pair[0])
+            due.add(pair)
             self.due[pair] = now + interval*60
-        if due:
-            plan = self.preview(dict(revision=self.rev, targets=due), "optimize", retain=False)
+        if not due:
+            return
+        # A scheduled map only covers the radios it predicts. Keep the other
+        # surveys separate, including surveys on the same AP's other band.
+        active = next((p for p in self.state["floorplans"].values() if p["scheduled"]), None)
+        mapped = set()
+        ref = None
+        if active and floorplans.installed():
+            ref = dict(id=active["id"], revision=active["revision"])
+            try:
+                mapped = due.intersection(floorplans.predictions(self, ref, self.devices()))
+            except ValueError:
+                pass
+        for pairs, project in ((mapped, ref), (due - mapped, None)):
+            if not pairs:
+                continue
+            args = dict(revision=self.rev, targets=sorted({key for key, _ in pairs}))
+            if project:
+                args["floorplan"] = project
+            plan = self.preview(args, "optimize", retain=False, due=pairs)
             history = self.state["history"]
-            history.append(dict(at=int(time.time()), revision=self.rev, rows=[
+            history.append(dict(at=int(time.time()), revision=self.rev, floorplan=args.get("floorplan"), rows=[
                 dict(identity=r["identity"], state=r["state"],
-                     suggestions=[{k: s[k] for k in ("number", "reasons", "proposal", "current")}
+                     suggestions=[{k: s[k] for k in ("number", "reasons", "proposal", "current", "evidence")}
                                   for s in r.get("suggestions", [])]) for r in plan["rows"]]))
             del history[:-12]
 
@@ -604,7 +675,16 @@ class Operations:
             return dict(ok=True, history=self.state["history"], paused=self.state["paused"])
         if action == "job":
             return jobs.public(self.queue.find(data.get("job")), self.c)
+        if action == "floorplans":
+            return floorplans.inventory(self)
+        if action == "floorplan_read":
+            fleet.fields(data, ("id",))
+            return dict(ok=True, project=floorplans.read(self, data))
         require(not self._error, "Fleet storage needs repair")
+        if action == "floorplan_update":
+            return floorplans.update(self, data, source)
+        if action == "floorplan_preview":
+            return floorplans.advice(self, data)
         if action == "ingest":
             return self.ingest(data)
         if action == "station_reading":
@@ -623,11 +703,9 @@ class Operations:
             return self.retry(data, action == "rollback")
         if action == "pause":
             require(type(data.get("paused")) is bool)
-            self.state["paused"] = data["paused"]
+            self._save_control(action, source, paused=data["paused"])
             self.windows.clear()
             self.generation += 1
-            self._audit(action, source)
-            self.save()
             return dict(ok=True, paused=self.state["paused"])
         if action == "acknowledge":
             key = data.get("identity")
@@ -635,8 +713,8 @@ class Operations:
                     and self.state["blocked"][key] == data.get("job") and data.get("checked") is True, jobs.VERIFY)
             require(self.c.radios._link(key) and key not in self.c.radios.active and key not in self.c._joining
                     and self.c._apply_status_locked(key) == "confirmed", BUSY)
-            del self.state["blocked"][key]
-            self._audit(action, source)
-            self.save()
+            remaining = self.state["blocked"].copy()
+            del remaining[key]
+            self._save_control(action, source, blocked=remaining)
             return dict(ok=True)
         raise ValueError("Unknown fleet action")

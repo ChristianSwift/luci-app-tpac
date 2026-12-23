@@ -131,6 +131,20 @@ case "$1" in
 			json_add_object data; json_close_object
 		json_close_object
 		json_add_object operations; json_close_object
+		json_add_object floorplans; json_close_object
+		json_add_object floorplan_read
+			json_add_string id ""
+		json_close_object
+		json_add_object floorplan_preview
+			json_add_string id ""
+			json_add_int revision 0
+		json_close_object
+		json_add_object floorplan_update
+			json_add_string id ""
+			json_add_int revision 0
+			json_add_object value; json_close_object
+			json_add_boolean remove 0
+		json_close_object
 		json_add_object measurements; json_close_object
 		json_add_object tuning_history; json_close_object
 		json_add_object diagnostics
@@ -232,6 +246,10 @@ case "$1" in
 			status) emit_raw_or_error "$(http_call GET /status)" ;;
 			discovery) emit_raw_or_error "$(http_call GET /discovery)" ;;
 			operations) http_call GET /operations ;;
+			floorplans) http_call GET /floorplans ;;
+			floorplan_read) http_call POST /floorplans/luci/read "$(read_input)" ;;
+			floorplan_preview) http_call POST /floorplans/luci/preview "$(read_input)" ;;
+			floorplan_update) http_call POST /floorplans/luci/update "$(read_input)" ;;
 			measurements) http_call GET /radio/measurements ;;
 			tuning_history) http_call GET /optimization/history ;;
 			diagnostics) http_call POST /diagnostics "$(read_input)" ;;

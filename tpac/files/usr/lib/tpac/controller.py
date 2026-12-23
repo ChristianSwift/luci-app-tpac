@@ -1484,6 +1484,9 @@ class Controller:
                             continue
                         for s in self._stations_locked(ap):
                             if (s["mac"], s["since"], s["slot"]) == (mac, since, slot):
+                                session = self.radios._link(ap)
+                                if session:
+                                    session.station_unreachable(s["radio"], mac)
                                 self._stations.apply(ap, [dict(s, op="disassoc")])
                                 LOG.info("Old private station %s lost neighbour resolution", mac)
             except OSError:
@@ -1903,6 +1906,10 @@ class Controller:
                 for networks in [self._networks_for_identity(device.get("identity", ""))]
             ]
 
+        for device in devices:
+            gap = stations.unlisted_clients(device)
+            if gap:
+                device["unlisted_clients"] = gap
         if enrich:
             self._client_addresses.enrich([s for device in devices for s in device["stations"]])
         return devices

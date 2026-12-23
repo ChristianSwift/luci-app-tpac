@@ -303,6 +303,9 @@ class RadioManager:
                               slots_at=readings.bsses[n][1] if counts is not None else None,
                               reported_wlans=len(counts) if counts is not None else None,
                               reported_clients=sum(counts.values()) if counts is not None else None,
+                              counts_stable=bool(delivered and ready and not reason and live and not trial
+                                                 and readings.complete(n, networks, after)
+                                                 and readings.stable_counts(n, after)),
                               desired=cfg, ack=readings.acks.get(n) if readings else None,
                               observed=observed, observed_at=sample[1] if sample else None,
                               source="ap_resource" if observed else None, condition=reason,

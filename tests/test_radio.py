@@ -674,6 +674,31 @@ class RadioTrials(unittest.TestCase):
         row, = self.c._stations_locked(self.key)
         self.assertEqual((row["slot"], row["ssid"]), ("radio1_wlan2", "Test24"))
 
+    def test_five_minute_rssi_cadence_with_continuous_wlan_inventories(self):
+        self.s._firmware = radio.MODEL[2]
+        self.survey(30, 1, (0, 1), age=29)
+        for at in range(31, 300, 30):
+            self.station_counts(at, (0, 1))
+        self.assertFalse(self.c._client_ap)
+        self.survey(330, 2, (0, 1), age=29)
+        row, = self.c._stations_locked(self.key)
+        self.assertEqual((row["slot"], row["vlan"]), ("radio1_wlan3", 208))
+
+    def test_slow_rssi_cannot_bridge_inventory_gap_or_switch_failure(self):
+        self.s._firmware = radio.MODEL[2]
+        self.survey(30, 1, age=29)
+        self.survey(330, 2, age=29)
+        self.assertFalse(self.c._client_ap)
+        self.s.station_unreachable(1, "02:00:00:01:02:03")
+        for i in range(3, 6):
+            self.survey(300+30*i, i)
+        self.assertFalse(self.c._client_ap)
+        self.survey(480, 6, (0, 0), macs=())
+        self.survey(510, 7)
+        self.assertFalse(self.c._client_ap)
+        self.survey(540, 8)
+        self.assertTrue(self.c._client_ap)
+
     def test_intervening_inventory_change_resets_inference(self):
         self.s._firmware = radio.MODEL[2]
         self.survey(40, 3, age=19)
@@ -786,6 +811,50 @@ class RadioTrials(unittest.TestCase):
         self.answer()
         self.assertEqual(self.phase(), "recovery_failed")
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
+
+    def test_stable_inventory_reports_gap_without_fabricating_client(self):
+        from tpac.isapi import dashboard_tile
+        instant = time.monotonic()
+        self.station_counts(instant-29, (0, 1))
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        self.station_counts(instant-28, (0, 1))  # a burst is not corroboration
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        self.station_counts(instant, (0, 1))
+        d = self.state_of_ap()
+        self.assertEqual(d.get("unlisted_clients"), {"1": 1})
+        self.assertFalse(d["stations"])
+        self.assertFalse(self.c._client_ap)
+        self.assertFalse(self.c._presence)
+        self.assertEqual(dashboard_tile([d])["items"][3]["value"], 0)
+        self.assertIn("verification", dashboard_tile([d])["note"])
+        row = self.c.operations.snapshot()["devices"][0]
+        self.assertEqual((row["clients"], row["unlisted_clients"]), (0, 1))
+        def clients(scope):
+            return self.api.handle("GET", "/ISAPI/TPAC/V1/clients?scope="+scope, b"", {})[1]
+        self.assertEqual(clients("online")["unlisted_clients"], 1)
+        self.assertEqual(clients("online")["clients"], [])
+        self.assertNotIn("unlisted_clients", clients("offline"))
+        self.c._client_events(self.key,[dict(op="assoc",mac="02:00:00:00:00:02",radio=1,wlan=3,rssi=-63)])
+        d = self.state_of_ap()
+        self.assertNotIn("unlisted_clients", d)
+        self.assertEqual(dashboard_tile([d])["items"][3]["value"], 1)
+
+    def test_client_gap_invalidated_by_change_timeout_and_pending_delivery(self):
+        instant = time.monotonic()
+        self.station_counts(instant-200, (0, 1))
+        self.station_counts(instant-60, (0, 1))
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        self.station_counts(instant-30, (0, 1))
+        self.assertEqual(self.state_of_ap().get("unlisted_clients"), {"1": 1})
+        self.s.radio.clients_changed(1)
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        self.station_counts(instant-15, (1, 0))
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        self.station_counts(instant, (1, 0))
+        self.c._apply_status[self.key].update(timed_out=True)
+        self.assertNotIn("unlisted_clients", self.state_of_ap())
+        with mock.patch("time.monotonic", return_value=instant+radio.MAX_AGE+1):
+            self.assertFalse(self.s.radio.stable_counts(1))
 
     def test_client_count_comes_from_complete_slot_report(self):
         self.assertIsNone(self.state_of_ap()["radio_status"][0]["reported_clients"])

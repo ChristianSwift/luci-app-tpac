@@ -411,9 +411,11 @@ function panel(dev) {
 				if (slot.state && !/^(confirmed|succeeded|unchanged)$/.test(slot.state))
 					labels.push(cards.badge(tr.state(slot.state,'apply'),cards.tone(slot.state)));
 				if (missing) labels.push(cards.badge(conditions.missing_ssid,'bad'));
-				var count = w.reported_clients == null ? counts.get(w.slot) || 0 : w.reported_clients;
+				var count = counts.get(w.slot) || 0;
+				var label = w.reported_clients != null && w.reported_clients !== count ?
+					_('AP client count %s · Listed clients %s').format(w.reported_clients,count) : _('Clients')+' '+count;
 				if (dev.connected && r.condition !== 'disabled')
-					labels.push(E('span',{'class':'tp-joined',title:_('Clients')+' '+count,'aria-label':_('Clients')+' '+count},
+					labels.push(E('span',{'class':'tp-joined',title:label,'aria-label':label},
 						[cards.icon('clients'),String(count)]));
 				var attrs = {'class':'tp-rf-network'}, editable = edit && w.slot && id;
 				if (editable) {
@@ -609,7 +611,7 @@ function panel(dev) {
 			var message = difference ? _('AP client count %s · Listed clients %s').format(r.reported_clients,clients) : _('Clients')+' '+clients;
 			if (clientText !== message) {
 				clientText = message;
-				count.replaceChildren(cards.icon('clients'),String(r.reported_clients == null ? clients : r.reported_clients));
+				count.replaceChildren(cards.icon('clients'),String(clients));
 				count.setAttribute('aria-label',message);
 				count.title = message;
 			}

@@ -80,12 +80,17 @@ function settingsEditor(data, layer, targets) {
 		['channel','power'].forEach(function (key) {
 			var input = f.select([inherit,['manual',_('Manual')],['auto',_('Automatic (AC)')]], policy[key] || '');
 			control(policyNodes,f.names[key],input,function (out,v) { write(key,v,out); });
-			var k = key+'s', limits = E('input',{type:'text',maxlength:100,placeholder:_('All permitted values')});
-			limits.value = (policy[k] || []).join(', ');
-			control(candidates,f.names[k],limits,function (out,v) {
-				var list = v.trim().split(/[,，\s]+/);
-				if (list.some(function (n) { return !/^\d+$/.test(n); })) throw Error(_('Enter numbers separated by commas'));
-				write(k,Array.from(new Set(list.map(Number))),out);
+			var k = key+'s', lists = (targets.length ? targets : data.devices).map(function (d) {
+				return d.radios.find(function (r) { return String(r.radio_id) === band; })?.candidates?.[key] || [];
+			}).filter(function (v) { return v.length; });
+			var common = (lists[0] || []).filter(function (v) { return lists.every(function (a) { return a.includes(v); }); });
+			var pool = f.pool(key,common,policy[k]);
+			candidates.push(pool.node);
+			picks.push(pool.input);
+			getters.push(function (out) {
+				var copy = {};
+				pool.read(copy);
+				if (k in copy) write(k,copy[k],out);
 			});
 		});
 		['frozen','allow_width'].forEach(function (key) {
@@ -110,8 +115,9 @@ function settingsEditor(data, layer, targets) {
 	body.push.apply(body,radios);
 	body.push(box('row',[btn(_('Restore inheritance'),function () {
 		picks.forEach(function (input) {
-			if (input.type === 'checkbox') { input.checked = false; input.dispatchEvent(new Event('change')); }
+			if (input.type === 'checkbox') input.checked = false;
 			else input.value = '';
+			input.dispatchEvent(new Event('change'));
 		});
 	},'tp-rf-tool')]));
 	return {node:box('column',body),read:function () {
