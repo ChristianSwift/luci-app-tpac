@@ -2572,8 +2572,8 @@ msgstr "按路由器本地时间执行。手动操作保持到下一个定时点
 msgid "Lock FIT/FAT button"
 msgstr "锁定 FIT/FAT 按钮"
 
-msgid "Prevents physical mode changes. The switch shows the requested setting when the AP only reports support."
-msgstr "锁定后无法用实体按钮切换工作模式。若 AP 只上报支持能力，开关显示控制器设定值，实际状态需在设备上确认。"
+msgid "Locks the physical mode switch remotely. An AP can have a switch without advertising remote locking. Without readback, only the requested setting is shown."
+msgstr "远程锁定 AP 的实体模式开关。配有实体开关的 AP 也可能未声明远程锁定能力。未回报状态时仅显示控制器设定值。"
 
 msgid "Turning off the LED can disconnect all wireless clients, including on a schedule. Continue?"
 msgstr "关灯可能导致所有无线客户端断开连接，定时关灯也会触发。继续吗？"
@@ -2595,3 +2595,6 @@ msgstr "状态不一致"
 
 msgid "Setting only"
 msgstr "仅设定值"
+
+msgid "Remote lock not advertised"
+msgstr "未声明远程锁定"

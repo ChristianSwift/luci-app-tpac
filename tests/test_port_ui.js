@@ -61,13 +61,19 @@ console.log('VLAN inline hint, live changes, validation, clear and discard OK');
 
 // The merged maintenance tab keeps firmware input intact across AP polls.
 const calls=[];
-const maintenance = Function('rpc','E','_','ui','cards','tr','confirm',
+const maintenance = Function('document','rpc','E','_','ui','cards','tr','confirm',
     read('view/tpac/aps').split('return view.extend(')[0]+'return maintenancePanel;')(
-    {declare:spec=>(...args)=>{ calls.push([spec.method,...args]);return Promise.resolve({ok:true}); }},
+    document,{declare:spec=>(...args)=>{ calls.push([spec.method,...args]);return Promise.resolve({ok:true}); }},
     E,x=>x,{createHandlerFn:(_,fn)=>fn,addNotification(){}},cards,{firmware:()=>''},()=>false);
 const ap={identity:'ap1',connected:true,led:'off',firmware:'1.0',hardware:'2.0',radio_admin_only:true};
 const tools=maintenance({},ap,()=>assert.fail('unexpected removal'));
+ap.led_policy={settings:{sync:false,timer:false,locked:false,start:'08:00',stop:'22:00',start_day:-1,stop_day:-1},reported:{},button_supported:false};
+tools.refresh();
 const items=walk(tools);
+assert.equal(items.filter(n=>n.role==='switch').length,4);
+assert.ok(items.some(n=>n.textContent==='Remote lock not advertised'));
+assert.ok(items.find(n=>n.role==='switch' && n['aria-label']==='Lock FIT/FAT button').disabled);
+assert.ok(read('view/tpac/aps').includes("section(_('Wireless management'),'wifi',[rf])"));
 const led=items.find(n=>n.role==='switch'), pkg=items.find(n=>n.placeholder==='firmware zip name');
 const install=items.find(n=>n.tag==='button' && n.children.includes('Upgrade'));
 assert.ok(install.disabled && !led.hidden);

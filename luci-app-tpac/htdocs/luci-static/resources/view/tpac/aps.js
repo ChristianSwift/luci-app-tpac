@@ -225,7 +225,7 @@ function wirelessPolicy(viewSelf, dev) {
 	var controls = box('policy-grid',[
 		toggle('sync',_('Sync LED and Wi-Fi'),_('Switching the LED also switches Wi-Fi on supported APs.')),
 		toggle('timer',_('LED schedule'),_('Uses router time. Manual changes last until the next scheduled switch.')),
-		toggle('locked',_('Lock FIT/FAT button'),_('Prevents physical mode changes. The switch shows the requested setting when the AP only reports support.'))
+		toggle('locked',_('Lock FIT/FAT button'),_('Locks the physical mode switch remotely. An AP can have a switch without advertising remote locking. Without readback, only the requested setting is shown.'))
 	]);
 	var times = box('policy-grid',[timeRow('start',_('LED on')),timeRow('stop',_('LED off'))]);
 	var error = box('muted');
@@ -256,7 +256,7 @@ function wirelessPolicy(viewSelf, dev) {
 		lockNote.textContent = state.reported.locked != null ?
 			(state.reported.locked === p.locked ? '' : _('State differs')) :
 			state.button_supported === true ? _('Setting only') :
-			state.button_supported === false ? _('Unsupported') : _('Not reported');
+			state.button_supported === false ? _('Remote lock not advertised') : _('Not reported');
 		lockNote.hidden = !lockNote.textContent;
 		Object.keys(fields).forEach(function (k) {
 			var f = fields[k];
@@ -353,12 +353,14 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		}).catch(notifyError);
 	},'cbi-button-negative');
 	forget.disabled = !id;
+	var policy = wirelessPolicy(viewSelf,dev);
 	var panel = box('ap-tools',[
 		box('row tp-between',[versions,box('row',[check,manual])]),
 		result,
 		box('row tp-between tp-service-line',[
 			box('row',[E('strong',{},[_('Indicator light')]),toggle,alternatives]),region
 		]),
+		policy,
 		box('row tp-between tp-service-line',[reboot,box('row',[reset,forget])])
 	]);
 	var versionKey;
@@ -373,6 +375,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		toggle.setAttribute('aria-checked',String(dev.led === 'on'));
 		alternatives.hidden = !toggle.hidden;
 		toggle.disabled = !dev.connected;
+		policy.refresh();
 		reboot.disabled = reset.disabled = !dev.connected;
 		alternatives.querySelectorAll('button').forEach(function (button) { button.disabled = !dev.connected; });
 		syncUpgrade();
@@ -409,8 +412,8 @@ function apCard(viewSelf, dev, actions) {
 		panels.append(panel);
 	}
 	var warning = E('span',{'class':'tp-alert-dot'},['!']);
-	var rf = radios.panel(dev), policy = wirelessPolicy(viewSelf,dev);
-	section(_('Wireless management'),'wifi',[rf,policy]);
+	var rf = radios.panel(dev);
+	section(_('Wireless management'),'wifi',[rf]);
 	if (ports) {
 		section(_('LAN ports'),'ethernet',[ports]);
 		choices[1].tab.append(warning);
@@ -460,7 +463,6 @@ function apCard(viewSelf, dev, actions) {
 		maintenance.refresh();
 		if (ports) ports.refresh(vlanDevices);
 		rf.refresh();
-		policy.refresh();
 	};
 	return card;
 }
