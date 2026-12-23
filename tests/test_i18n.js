@@ -27,7 +27,7 @@ assert.equal(tr.state('succeeded', 'apply'), 'AP 已确认');
 assert.equal(tr.profile({builtin:false, name:'pending'}), 'pending');
 
 // Exercise the packaged catalog with real event codes, including legacy raw titles.
-const po = fs.readFileSync(__dirname + '/../ci/language/po/zh_Hans/tpac.po', 'utf8');
+const po = fs.readFileSync(require('./components') + '/luci-i18n-tpac-zh-cn/po/zh_Hans/tpac.po', 'utf8');
 for (const [, en, zh] of po.matchAll(/^msgid "([^"]+)"\nmsgstr "([^"]+)"/gm))
 	translations.set(en, zh);
 const ui = fs.readFileSync(__dirname + '/../luci-app-tpac/htdocs/luci-static/resources/tpac_ui.js', 'utf8');

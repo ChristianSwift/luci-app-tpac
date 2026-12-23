@@ -12,7 +12,7 @@
 
 **实机截图** · OpenWrt 24.10.8 / Vantage 1.4.1 / TL-AP1308GI-PoE。点击图片查看原图。
 
-图中的仪表盘需要**主分支构建**中的 `luci-app-tpac-vantage-dashboard` 扩展。在最近一次成功构建的 **Artifacts** 中下载 `luci-app-tpac-openwrt-24.10`。早期测试版 `v0.1.0-beta.1` 未包含此扩展。
+图中的仪表盘来自[独立的 Vantage 扩展](https://github.com/ChristianSwift/luci-app-tpac-vantage-dashboard)，可单独下载或选用 Standard 套装。
 
 [简体中文语言包](https://github.com/ChristianSwift/luci-i18n-tpac-zh-cn) · [无线高级设置及原厂功能对照](docs/wireless-advanced.md) · [开发文档](开发文档.md) · [致谢与许可](#致谢与许可)
 
@@ -40,7 +40,7 @@ LuCI 0.2.2-1 起，客户端详情侧栏在页面可见时每 3 秒查询一次�
 
 ## 0.2.0 本地设备识别
 
-[识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 单独维护代码、规则和数据库。主项目用 [固定提交和摘要](ci/identification.json) 校验离线源码归档，调用独立构建并将 IPK 收入五包合集。识别包 0.2.0-5 提供 131 条设备规则、6 条主机名精确匹配规则与十种品牌字母徽标，搭配 LuCI 0.2.0-3 显示。识别包使用接口 v1，兼容控制器 0.2.0-1。维护者可执行 `sh ci/sync-identification.sh ../tpac-device-identification <commit>` 更新快照，再运行 `sh ci/build.sh` 验证兼容性。
+[识别包独立仓库](https://github.com/ChristianSwift/tpac-device-identification) 维护代码、规则和数据库。主项目按[组件清单](components.lock.json)固定源码并验证兼容性。
 
 [查看主分支构建](https://github.com/ChristianSwift/luci-app-tpac/actions/workflows/ci.yml?query=branch%3Amain) · [识别依据、隐私与资源实测](docs/device-identification.md) · [ISAPI 接口](docs/isapi.md#本地设备识别)
 
@@ -78,9 +78,8 @@ luci-app-tpac/          # 本地 feed / git root
 ├── README.md
 ├── docs/isapi.md
 ├── tpac/               # 守护进程包
-├── ci/identification.json            # 独立识别包版本锁定
-├── luci-app-tpac/      # LuCI 包
-└── luci-app-tpac-vantage-dashboard/  # 可选的 Vantage 仪表盘集成
+├── components.lock.json  # 独立组件版本、提交和源码摘要
+└── luci-app-tpac/        # LuCI 包和共用拓扑组件
 ```
 
 ## 依赖
@@ -102,7 +101,9 @@ luci-app-tpac/          # 本地 feed / git root
 src-link tpac /path/to/luci-app-tpac
 src-link tpacid /path/to/tpac-device-identification
 
-./scripts/feeds update tpac tpacid
+src-link tpacdash /path/to/luci-app-tpac-vantage-dashboard
+
+./scripts/feeds update tpac tpacid tpacdash
 ./scripts/feeds install tpac luci-app-tpac tpac-device-identification luci-app-tpac-vantage-dashboard
 make menuconfig   # Network -> tpac ; LuCI -> luci-app-tpac
 make package/tpac/compile package/luci-app-tpac/compile V=s
@@ -184,11 +185,17 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 ## 测试和发布
 
-GitHub Actions 和 GitLab CI 运行同一个 `sh ci/build.sh`。构建机需要 Git、Python 3 及 cryptography、Node.js、GCC 和 gettext。脚本执行 Python、Shell、JavaScript 回归测试，校验界面和 RPC 文件，并编译随仓库固定的中文包源码。两个平台均可独立构建。更新中文包后，在主仓库根目录执行 `sh ci/sync-language.sh ../luci-i18n-tpac-zh-cn`，核对 `ci/language` 的差异后一起提交。
+[0.4.0 开发计划](docs/0.4.0-plan.md) 第 7 节说明组件升级及发布门槛。需要 Git、Python 3 及 cryptography、Node.js、GCC、gettext 和 sha256sum。运行 `sh ci/build.sh` 进行联合构建，使用 `TPAC_OFFLINE=1` 可强制从已锁定的快照重建。
 
-`artifacts/` 下包含 OpenWrt 24.10 的五个通用 IPK、完整 ZIP 和 `SHA256SUMS`。控制器和界面均为脚本，直接打包，无需目标架构 SDK。推送形如 `v0.1.0-beta.1` 的标签后，两个平台在校验通过后发布附件。测试版请先备份配置。
+| 整合包 | 组件 |
+| --- | --- |
+| Lite | TPAC 核心、主界面、简体中文 |
+| Standard | Lite 加设备识别和 Vantage 仪表盘 |
+| Full | Standard 加[无线规划](https://github.com/ChristianSwift/luci-app-tpac-floorplan)，等待独立 IPK 就绪 |
 
-解压完整包后，在路由器上进入 IPK 所在目录执行以下命令。
+当前开发分支输出前两档 ZIP、单独 IPK、components.json 和 SHA256SUMS。完整发布须通过六包检查。各平台独立构建和托管附件。
+
+解压所选套装后，在路由器上进入 IPK 所在目录执行以下命令。
 
 ```sh
 opkg update

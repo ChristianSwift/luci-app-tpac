@@ -23,6 +23,7 @@ default:
     - apt-get update -qq
     - apt-get install -y --no-install-recommends gcc libc6-dev gettext python3 python3-cryptography git ca-certificates
   script:
+    # Fetch and validate the pinned projects before packaging each tier.
     - sh ci/build.sh
     - (cd artifacts && sha256sum -c SHA256SUMS)
   artifacts:

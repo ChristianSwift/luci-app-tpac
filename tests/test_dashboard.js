@@ -1,8 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const extension = __dirname + '/../luci-app-tpac-vantage-dashboard/htdocs/luci-static/resources/';
-const path = extension.replace('-vantage-dashboard','');
+const extension = require('./components') + '/luci-app-tpac-vantage-dashboard/luci-app-tpac-vantage-dashboard/htdocs/luci-static/resources/';
+const path = __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/';
 const stats = new Function('baseclass', fs.readFileSync(path+'tpac_counts.js','utf8'))({extend: x=>x});
 const station = (mac,radio,rssi,slot) => ({mac,radio,rssi,slot});
 const device = (identity,stations,extra={}) => ({identity,status:'adopted',connected:true,stations,...extra});
@@ -28,7 +28,7 @@ const one = radio=>stats.collect([device('one',[station('mac',radio,-66)])]);
 assert.deepEqual(one(2).all,{total:1,bands:[0,1,0],signal:[0,1,0,0,0]});
 assert.deepEqual(one(1).all.bands,[1,0,0]);
 assert.deepEqual(one(0).all.bands,[0,0,1]);
-const po = fs.readFileSync(__dirname + '/../ci/language/po/zh_Hans/tpac.po','utf8');
+const po = fs.readFileSync(require('./components') + '/luci-i18n-tpac-zh-cn/po/zh_Hans/tpac.po','utf8');
 for(const file of ['tpac_topology.js','view/tpac/overview.js']) {
     for(const [,label] of fs.readFileSync(path+file,'utf8').matchAll(/_\('([^']+)'\)/g))
         assert.ok(po.includes('msgid "'+label+'"\nmsgstr "'),label);

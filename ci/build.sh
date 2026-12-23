@@ -5,9 +5,23 @@ python3 -B tests/test_regressions.py
 python3 -B tests/test_radio.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export TPAC_ID_SOURCE="$tmp/identification"
-python3 ci/unpack-identification.py "$TPAC_ID_SOURCE"
-sh "$TPAC_ID_SOURCE/ci/build.sh"
+export TPAC_ID_SOURCE="$tmp/tpac-device-identification"
+export TPAC_COMPONENTS="$tmp"
+python3 -B ci/components.py prepare "$tmp"
+unset CI_JOB_TOKEN
+mkdir -p artifacts
+rm -f artifacts/*.ipk artifacts/*.zip artifacts/SHA256SUMS artifacts/components.json
+for component in "$tmp"/*; do
+    sh "$component/ci/build.sh"
+    (cd "$component/artifacts" && sha256sum -c SHA256SUMS)
+    set -- "$component"/artifacts/*.ipk
+    [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+    case "${1##*/}" in
+        "${component##*/}"_*.ipk) cp "$1" artifacts/ ;;
+        *) echo "Component produced unexpected package" >&2; exit 1 ;;
+    esac
+done
+python3 -B tests/test_bundles.py
 python3 -B tests/test_identification.py
 sh tests/test_dhcp_sync_unit.sh
 for f in tests/test_*.js; do node "$f"; done
@@ -20,12 +34,5 @@ for path in Path('.').glob('luci-app-tpac*/root/usr/share/**/*.json'):
     json.loads(path.read_bytes())
 PY
 
-# The pinned language sources travel with this checkout. Neither CI needs
-# network access or cross-project credentials for the other repository.
-cp -R ci/language "$tmp/lang"
-sh "$tmp/lang/ci/build.sh"
-mkdir -p artifacts
-rm -f artifacts/*.ipk artifacts/*.zip artifacts/SHA256SUMS
-cp "$tmp"/lang/artifacts/*.ipk "$TPAC_ID_SOURCE"/artifacts/*.ipk artifacts/
-python3 ci/package.py
+python3 -B ci/package.py
 cat artifacts/SHA256SUMS

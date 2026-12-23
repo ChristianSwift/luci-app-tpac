@@ -1,11 +1,13 @@
 """Package the architecture-independent OpenWrt 24.10 scripts and LuCI assets."""
 import gzip
-import hashlib
 import io
 import re
 import stat
 import tarfile
-import zipfile
+import json
+import os
+from bundles import bundle
+from components import LOCK, MAP
 from pathlib import Path
 
 OUT = Path('artifacts')
@@ -19,8 +21,9 @@ def field(key, source=makefile):
 VERSION = field('PKG_VERSION') + '-' + field('PKG_RELEASE')
 luci = Path('luci-app-tpac/Makefile').read_text()
 LUCI_VERSION = field('PKG_VERSION', luci) + '-' + field('PKG_RELEASE', luci)
-dashboard = Path('luci-app-tpac-vantage-dashboard/Makefile').read_text()
-assert field('PKG_VERSION', dashboard) + '-' + field('PKG_RELEASE', dashboard) == VERSION
+pins = json.loads(LOCK.read_text())
+expected = {name: item['version'] for name, item in pins.items()}
+expected.update({'tpac': VERSION, 'luci-app-tpac': LUCI_VERSION})
 HOOK = """#!/bin/sh
 [ "$IPKG_NO_SCRIPT" = 1 ] && exit 0
 [ -s "$IPKG_INSTROOT/lib/functions.sh" ] || exit 0
@@ -71,8 +74,6 @@ License: GPL-3.0-only
 Installed-Size: {sum(len(raw) for raw, _ in data.values())}
 Description: TPAC {name} for OpenWrt 24.10
 """
-    if name == 'luci-app-tpac-vantage-dashboard':
-        metadata += "Conflicts: luci-app-tpac-dashboard\nReplaces: luci-app-tpac-dashboard\n"
     ctrl = {'control': (metadata.encode(), 0o644)}
     for method in ('postinst', 'prerm'):
         ctrl[method] = (HOOK.replace('METHOD', method).encode(), 0o755)
@@ -93,8 +94,8 @@ def verify(path):
             name = control.splitlines()[0].split()[1]
             assert 'Architecture: all' in control and 'Depends:' in control
             version, = (line.split()[1] for line in control.splitlines() if line.startswith('Version: '))
-            # Both pinned repositories use independent releases.
-            assert name in ('luci-i18n-tpac-zh-cn', 'tpac-device-identification') or version == (LUCI_VERSION if name == 'luci-app-tpac' else VERSION)
+            if version != expected[name]:
+                raise ValueError('Incorrect package version for ' + name)
             assert path.name == f'{name}_{version}_all.ipk'
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read())) as data:
             assert all((i.isfile() or i.isdir()) and i.name.startswith('./') and '..' not in i.name for i in data)
@@ -130,6 +131,10 @@ def verify(path):
             elif name == 'luci-app-tpac-vantage-dashboard':
                 data.getmember('./www/luci-static/resources/preload/tpacdash.js')
                 assert not any('/menu.d/' in path or '/view/tpac/' in path for path in data.getnames())
+            elif name == MAP:
+                assert 'luci-app-tpac' in control.split('Depends:')[1].splitlines()[0]
+                assert any(key.startswith('./www/luci-static/resources/view/') and key.endswith('.js') for key in data.getnames())
+                assert any('/menu.d/' in key and key.endswith('.json') for key in data.getnames())
             else:
                 data.getmember('./usr/lib/lua/luci/i18n/tpac.zh-cn.lmo')
     return name
@@ -138,18 +143,11 @@ def verify(path):
 package('tpac', 'python3, python3-cryptography, dnsmasq', [('tpac/files', '')])
 package('luci-app-tpac', 'luci-base, tpac, rpcd, curl',
         [('luci-app-tpac/root', ''), ('luci-app-tpac/htdocs', 'www/')])
-package('luci-app-tpac-vantage-dashboard', 'luci-app-tpac',
-        [('luci-app-tpac-vantage-dashboard/htdocs', 'www/')])
 packages = sorted(OUT.glob('*.ipk'))
-assert len(packages) == 5 and {verify(p) for p in packages} == {'tpac', 'tpac-device-identification', 'luci-app-tpac', 'luci-app-tpac-vantage-dashboard', 'luci-i18n-tpac-zh-cn'}
-bundle = OUT/f'TPAC-{LUCI_VERSION}-zh-cn.zip'
-with zipfile.ZipFile(bundle, 'w') as z:
-    for path in packages:
-        z.writestr(zipfile.ZipInfo(path.name), path.read_bytes())
-with zipfile.ZipFile(bundle) as z:
-    assert z.testzip() is None
-    assert z.namelist() == [path.name for path in packages]
-    assert all(z.read(path.name) == path.read_bytes() for path in packages)
-with (OUT/'SHA256SUMS').open('w') as sums:
-    for path in [*packages, bundle]:
-        print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name, sep='  ', file=sums)
+checked = {verify(path): path for path in packages}
+if set(checked) != set(expected) or len(checked) != len(packages) or VERSION != LUCI_VERSION:
+    raise ValueError('Package set does not match the lock file')
+tag = os.environ.get('CI_COMMIT_TAG')
+if os.environ.get('GITHUB_REF_TYPE') == 'tag':
+    tag = os.environ['GITHUB_REF_NAME']
+bundle(OUT, LUCI_VERSION, checked, tag)

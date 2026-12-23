@@ -33,7 +33,7 @@ def upload(path, method, data, content_type):
 
 links = []
 for asset in sorted(Path('artifacts').iterdir()):
-    if not asset.is_file() or (asset.suffix not in ('.zip', '.ipk') and asset.name != 'SHA256SUMS'):
+    if not asset.is_file() or (asset.suffix not in ('.zip', '.ipk') and asset.name not in ('SHA256SUMS', 'components.json')):
         continue
     path = f'/packages/generic/{name}/{tag[1:]}/{asset.name}'
     upload(path, 'PUT', asset.read_bytes(), 'application/octet-stream')

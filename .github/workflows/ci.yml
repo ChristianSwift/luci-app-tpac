@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc libc6-dev gettext python3 python3-cryptography git
-      - name: Test, build OpenWrt packages and verify checksums
+      - name: Build locked repositories, test tiered bundles and verify checksums
         run: |
           PATH="/usr/bin:$PATH" sh ci/build.sh
           (cd artifacts && sha256sum -c SHA256SUMS)
@@ -62,5 +62,5 @@ jobs:
           sha256sum -c SHA256SUMS
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" ./*.ipk ./*.zip ./SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" ./*.ipk ./*.zip ./components.json ./SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "luci-app-tpac $TAG" --notes-file release-notes.md "${flags[@]}"
