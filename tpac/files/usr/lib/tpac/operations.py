@@ -89,6 +89,14 @@ class Operations:
             # replayed. Evaluate the current local window on the next tick.
             for key, item in self.state["timers"].items():
                 require(key in self.c._adopted and isinstance(item, dict) and type(item.get("base")) is bool)
+            # Earlier previews could leave a neutral AC marker behind after
+            # a policy was removed. Reconcile it before the first preview,
+            # using the persisted device binding only. Do not contact APs.
+            known = {key: self.c._devices[key] for key in self.c._adopted
+                     if key in self.c._devices and self.c.radios.supported(key)
+                     and (key in self.state["manual"] or key in self.state["tracking"])}
+            for (key, n), policy in planning.policy_map(self.cfg, known).items():
+                self._sync_policy_state(key, n, policy, policy)
         except (KeyError, ValueError, TypeError, AttributeError):
             LOG.error("Invalid extra fleet state, no operations will be scheduled")
             self.state = blank()
@@ -438,17 +446,47 @@ class Operations:
                 self.c.radios._restore_snapshot()
             raise
 
+    def _sync_policy_state(self, key, n, before, policy):
+        # Each automatic field has its own manual fallback. Preserve the
+        # original when changing the interval, candidate set or group.
+        manual = self.state["manual"].get(key, {})
+        backup = manual.get(str(n), {})
+        current = self.c.radios.config(key)[n]
+        tracked = self.state["tracking"].get(key, {}).copy()
+        for field in ("channel", "power", "width"):
+            automatic = policy.get(field) == "auto"
+            if field == "width":
+                automatic = policy.get("channel") == "auto" and policy.get("allow_width") is True
+            elif automatic:
+                if before.get(field) != "auto":
+                    backup[field] = current[field]
+            else:
+                backup.pop(field, None)
+            # Keep reversible changes and direct edits. Discard only an
+            # inactive AC marker already back at its original value.
+            path = "radio/%d/%s" % (n, field)
+            record = tracked.get(path)
+            if (not automatic and record and record.get("auto") and
+                    record["base"] == record["value"] == current[field]):
+                del tracked[path]
+        self.track(key, tracked)
+        if backup:
+            self.state["manual"].setdefault(key, {})[str(n)] = backup
+        else:
+            manual.pop(str(n), None)
+            if not manual:
+                self.state["manual"].pop(key, None)
+
     def _commit(self, preview, source, persist=True):
         if preview["config"] == self.cfg:
             return
         old = copy.deepcopy(self.state)
-        before = planning.policy_map(self.cfg, self.devices())
+        devices = self.devices()
+        before = planning.policy_map(self.cfg, devices)
         self.state["config"] = copy.deepcopy(preview["config"])
-        after = planning.policy_map(self.cfg, self.devices())
+        after = planning.policy_map(self.cfg, devices)
         for (key, n), policy in after.items():
-            for field in ("channel", "power"):
-                if policy.get(field) == "auto" and before.get((key, n), {}).get(field) != "auto":
-                    self.state["manual"].setdefault(key, {}).setdefault(str(n), {})[field] = self.c.radios.config(key)[n][field]
+            self._sync_policy_state(key, n, before.get((key, n), {}), policy)
         self.state["revision"] += 1
         self.due.clear()
         self.windows.clear()

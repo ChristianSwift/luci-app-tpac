@@ -569,6 +569,90 @@ class Fleet(unittest.TestCase):
         return dict(data, **params)
 
     @mock.patch("tpac.floorplans.installed", return_value=True)
+    def test_predicted_power_trial_returns_to_default_without_an_empty_override(self, _installed):
+        x = self.fixture
+        original = copy.deepcopy(self.c.radios.dump())
+
+        def apply_high(plan, power):
+            steps = plan["rows"][0]["steps"]
+            self.assertEqual([(s["number"], s["patch"]) for s in steps], [(2, {"power": power})])
+            job = self.start(plan, request_id="try-%s" % power)
+            x.answer()
+            x.s._answer_control(test_radio.report())
+            x.s._answer_control(test_radio.report(2, 9, 36, power))
+            self.c.radios.tick()
+            self.ops.tick()
+            self.call("confirm", job=job["id"], identity=self.key, index=0, checked=True)
+            x.answer()
+            self.ops.tick()
+            self.assertEqual(self.call("job", job=job["id"])["state"], "completed")
+
+        policy = {"2": dict(channel="auto", power="auto", interval=0)}
+        apply_high(self.preview(self.single(radios={"2": {"power": 17}}, policies=policy)), 17)
+        self.assertEqual(self.ops.state["manual"][self.key]["2"], {"power": 20, "channel": 36})
+        self.assertEqual(self.call("optimize", revision=self.ops.rev)["counts"], {"unchanged": 1})
+        value = self.wireless_map(matrix=[
+            dict(identity=self.key, number=2, power=17, channel=36, width=80,
+                 points=1400, priority=False, minimum=-77, edge=-79.1, neighbors=[])])
+        saved = self.call("floorplan_update", id="sample", revision=0, value=value)
+        ref = dict(id="sample", revision=saved["revision"])
+        plan = self.call("optimize", revision=self.ops.rev, floorplan=ref)
+        suggestion, = plan["rows"][0]["suggestions"]
+        self.assertEqual(suggestion["evidence"], "prediction")
+        self.assertIn("one_block", suggestion["reasons"])
+        self.assertIn("coverage_gap", suggestion["reasons"])
+        apply_high(plan, 20)
+        self.call("floorplan_update", **ref, remove=True)
+        self.save(dict(kind="overrides", id=self.key, remove=True))
+        self.assertEqual(self.c.radios.dump(), original)
+        self.assertFalse(self.ops.state["manual"])
+        self.assertFalse(self.ops.state["tracking"])
+        self.assertEqual(len(self.ops.state["attempts"][self.key]["2"]), 1)
+
+    def test_upgrade_does_not_obscure_the_first_trial_with_a_stale_auto_marker(self):
+        self.save(self.single(policies={"1": dict(channel="auto")}))
+        self.ops.state["manual"][self.key]["2"] = dict(power=20, channel=36)
+        self.ops.track(self.key, {
+            "radio/1/channel": dict(base=1, value=1, auto=True),
+            "radio/2/power": dict(base=20, value=20, auto=True),
+            "led": dict(base=True, value=False, auto=False)})
+        self.ops.attempt(self.key, 2)
+        self.ops.save()
+        restored = make_controller(self.fixture.state).operations
+        self.assertEqual(restored.state["manual"][self.key], {"1": {"channel": 1}})
+        self.assertEqual(set(restored.state["tracking"][self.key]), {"led", "radio/1/channel"})
+        self.assertEqual(restored.state["attempts"], self.ops.state["attempts"])
+        self.assertEqual(restored.rev, self.ops.rev)
+        self.ops.load(copy.deepcopy(restored.dump()))
+        self.assertFalse(self.fixture.s._push_queue)
+        plan = self.preview(self.single(radios={"2": {"power": 17}}, policies={"2": {"power": "auto"}}))
+        self.assertEqual(plan["rows"][0]["steps"][0]["diff"], {"power": [20, 17]})
+
+    def test_leaving_auto_only_discards_neutral_fields(self):
+        self.save(self.single(policies={"2": dict(channel="auto", power="auto", allow_width=True)}))
+        # Simulate an earlier, accepted AC change. Channel and width are
+        # already back at their baselines, power will need a restore step.
+        self.c.radios.good[self.key] = {2: {"power": 17}}
+        prior = {"radio/2/power": dict(base=20, value=17, auto=True),
+                 "radio/2/channel": dict(base=36, value=36, auto=True),
+                 "radio/2/width": dict(base=80, value=80, auto=True)}
+        self.ops.track(self.key, prior)
+        self.save(self.single(policies={"2": dict(channel="auto", power="manual")}))
+        self.assertEqual(self.ops.state["manual"][self.key]["2"], {"channel": 36})
+        self.assertEqual(set(self.ops.state["tracking"][self.key]), {"radio/2/power", "radio/2/channel"})
+        self.save(dict(kind="overrides", id=self.key, remove=True))
+        self.assertFalse(self.ops.state["manual"])
+        self.assertEqual(set(self.ops.state["tracking"][self.key]), {"radio/2/power"})
+        self.assertEqual(len(prior), 3)
+        self.assertEqual(self.preview()["rows"][0]["steps"][0]["patch"], {"power": 20})
+        # Starting a new auto period captures the current manual value.
+        self.save(self.group(policies={"2": dict(power="auto")}))
+        self.assertEqual(self.ops.state["manual"][self.key]["2"], {"power": 17})
+        self.c.radios.good[self.key] = {2: {"power": 18}}
+        self.save(self.group(policies={"2": dict(power="auto", interval=30)}))
+        self.assertEqual(self.ops.state["manual"][self.key]["2"], {"power": 17})
+
+    @mock.patch("tpac.floorplans.installed", return_value=True)
     def test_project_sync_permissions_and_invalidated_previews(self, installed):
         self.save(self.group(policies={"1": dict(channel="auto", power="auto", interval=30)}))
         inventory = self.api("GET", "floorplans")

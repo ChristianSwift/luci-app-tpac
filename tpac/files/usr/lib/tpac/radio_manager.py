@@ -608,14 +608,28 @@ class RadioManager:
     def finish(self, key, keep):
         t = self.active.pop(key)
         n = t["number"]
-        previous = self.good.get(key, {})
+        previous = self.good.get(key)
         if keep:
             base = radio.defaults(n)
-            self.good[key] = {**previous, n: {k: v for k, v in t["target"].items() if v != base[k]}}
+            diff = {k: v for k, v in t["target"].items() if v != base[k]}
+            # Match load(): only persist actual overrides, including when
+            # the last configured radio returns to its factory settings.
+            good = dict(previous or {})
+            if diff:
+                good[n] = diff
+            else:
+                good.pop(n, None)
+            if good:
+                self.good[key] = good
+            else:
+                self.good.pop(key, None)
         try:
             self.c._save_state()
         except OSError:
-            self.good[key] = previous
+            if previous is None:
+                self.good.pop(key, None)
+            else:
+                self.good[key] = previous
             self.active[key] = t
             if keep:
                 self._restore_snapshot()
