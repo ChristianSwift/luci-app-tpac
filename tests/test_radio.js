@@ -54,8 +54,17 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     const rf=signals.radio_status[0];
     Object.assign(rf.desired,{reject:0,kick:0});
     for (const key of ['reject','kick']) rf.allowed[key]={min:-95,max:-40,default:0};
+    rf.allowed.power=[20,12,17];
+    rf.desired.power=20;
     const panelRF=radio.panel(signals);
     const control=suffix=>nodes(panelRF).find(el=>el.id && el.id.endsWith('-'+suffix));
+    const tx=control('power');
+    assert.equal(tx.type,'range');
+    assert.equal(tx.value,'2');
+    tx.value='1'; tx.input();
+    assert.equal(tx['aria-valuetext'],'17 dBm');
+    tx.value='2'; tx.input();
+    assert.equal(tx['aria-valuetext'],'20 dBm');
     const reject=control('reject-range'), kick=control('kick-range');
     assert.ok(reject.disabled && kick.disabled);
     control('kick').click();

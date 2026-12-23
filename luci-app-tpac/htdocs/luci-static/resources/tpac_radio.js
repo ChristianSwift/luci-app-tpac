@@ -424,7 +424,7 @@ function panel(dev) {
 			if (field.signature !== sig) {
 				field.signature = sig;
 				field.cell.replaceChildren();
-				field.select = field.input = field.slider = null;
+				field.select = field.input = field.slider = field.tx = null;
 				if (edit && numeric && signal && desired != null) {
 					var title = name+' '+labels[k];
 					var toggle = E('button',{type:'button',id:uid+k,role:'switch','class':'tp-rf-toggle',
@@ -469,7 +469,20 @@ function panel(dev) {
 					field.input = number;
 					field.cell.replaceChildren(number);
 				}
-				if (desired != null && opts.length && (modeSwitch || (edit && (opts.length > 1 || !opts.includes(desired))))) {
+				if (k === 'power' && edit && Array.isArray(opts) && opts.includes(desired)) {
+					var levels = Array.from(new Set(opts)).sort(function (a,b) { return a-b; });
+					var tx = E('input',{id:uid+k,type:'range',min:0,max:levels.length-1,step:1,
+						'aria-label':name+' '+labels[k],input:function () {
+							if (tx.disabled || busy || review || !canChange) return;
+							delete automatic[k];
+							set(k,levels[Number(tx.value)]);
+							refresh();
+						}});
+					field.tx = tx;
+					field.values = levels;
+					field.output = E('output',{'for':tx.id});
+					field.cell.replaceChildren(box('rf-signal',[tx,field.output]));
+				} else if (desired != null && opts.length && (modeSwitch || (edit && (opts.length > 1 || !opts.includes(desired))))) {
 					var values = opts.slice();
 					if (!values.includes(desired)) values.unshift(desired);
 					var input = E('select',{id:uid+k,'aria-label':name+' '+labels[k],change:function () {
@@ -483,7 +496,12 @@ function panel(dev) {
 					field.cell.replaceChildren(input);
 				}
 			}
-			if (field.slider) {
+			if (field.tx) {
+				field.tx.disabled = field.values.length < 2 || !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
+				field.tx.value = String(field.values.indexOf(value));
+				field.tx.setAttribute('aria-valuetext',format(k,value));
+				field.output.textContent = format(k,value);
+			} else if (field.slider) {
 				field.toggle.disabled = !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
 				field.toggle.setAttribute('aria-checked',String(!!value));
 				field.slider.disabled = field.toggle.disabled || !value;
