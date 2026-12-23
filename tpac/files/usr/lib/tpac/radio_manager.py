@@ -177,7 +177,7 @@ class RadioManager:
         allowed = copy.deepcopy(radio.choices(n))
         device = self.c._devices[key]
         channels = device.get("channels")
-        # Only a matching verified profile may narrow an existing binding.
+        # Match the snapshot to the current AP before using per-band limits.
         # FAT-only values, whole-device totals and ambiguous variants are advisory.
         stored = self.capability_snapshot().get("caps", {}).get(key)
         spec, limits, hardware = {}, {}, {}
@@ -191,9 +191,12 @@ class RadioManager:
                 if row.get("id") == n and row.get("band") == radio.BANDS[n]:
                     limits = row.get("limits", {})
                     break
+            levels = radio.power_levels(n, cap)
+            if levels is not None:
+                # Older profiles list trial values (17/20), not the entire range.
+                allowed["power"] = levels
+                limits = {k: v for k, v in limits.items() if k != "power"}
         if hardware:
-            low, high = hardware.get("power_dbm", [0, 100])
-            allowed["power"] = [p for p in allowed["power"] if low <= p <= high]
             bounds = allowed["max_clients"]
             bounds["max"] = min(bounds["max"], hardware.get("clients", bounds["max"]))
             if hardware.get("clients"):

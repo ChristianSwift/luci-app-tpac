@@ -56,6 +56,13 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     for (const key of ['reject','kick']) rf.allowed[key]={min:-95,max:-40,default:0};
     rf.allowed.power=[20,12,17];
     rf.desired.power=20;
+    const full=JSON.parse(JSON.stringify(signals));
+    full.radio_status[0].allowed.power=Array.from({length:18},(_,i)=>5+i);
+    const fullTx=nodes(radio.panel(full)).find(el=>el.id && el.id.endsWith('-power'));
+    for(let i=0;i<18;i++) {
+        fullTx.value=String(i); fullTx.input();
+        assert.equal(fullTx['aria-valuetext'],(5+i)+' dBm');
+    }
     const panelRF=radio.panel(signals);
     const control=suffix=>nodes(panelRF).find(el=>el.id && el.id.endsWith('-'+suffix));
     const tx=control('power');

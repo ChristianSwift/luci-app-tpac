@@ -1,4 +1,4 @@
-"""Radio binding for the reviewed AP1308GI V2. Optional profiles may narrow, never grant, writes."""
+"""Radio binding for the reviewed AP1308GI V2. Power ranges are resolved per band."""
 from __future__ import annotations
 
 import struct
@@ -18,7 +18,10 @@ RESCAN_SECONDS = 60
 CHANNELS = {1: [1, 6, 11], 2: [36, 40, 44, 48]}
 MODES = {1: [6, 5], 2: [9, 7]}
 WIDTHS = {1: [20, 40], 2: [20, 40, 80]}
-RANGES = {"power": (10, 20), "beacon": (40, 1000), "dtim": (1, 255), "rts": (1, 2347),
+# Persistence/codec envelope for this binding, even before the catalog loads.
+# Live edits additionally require the current device's resolved options.
+POWER_BOUNDS = {1: (5, 22), 2: (5, 20)}
+RANGES = {"beacon": (40, 1000), "dtim": (1, 255), "rts": (1, 2347),
           "max_clients": (1, 100), "reject": (-95, -40), "kick": (-95, -40)}
 # Only populate an editable choice after testing both application and recovery.
 VERIFIED = {
@@ -62,6 +65,22 @@ def mode_rules(options):
         if widths:
             rules[str(mode)] = dict(width=widths, force={"wmm": True} if "n" in standards else {"short_gi": False})
     return rules
+
+
+def power_levels(number, cap):
+    """Use a declared range, never the current operating power or a default."""
+    band = BANDS[number].split()[0]
+    source = cap.get("sources", {}).get(band, {}).get("power_dbm")
+    resolved = cap.get("resolved", {}).get(band, {}).get("power_dbm")
+    hardware = cap.get("hardware_limits", {}).get(band, {}).get("power_dbm")
+    low, high = POWER_BOUNDS[number]
+    for bounds in (resolved if source == "join" else None, hardware,
+                   resolved if source in ("apdb", "FIT", "FAT") else None):
+        if (isinstance(bounds, (list, tuple)) and len(bounds) == 2
+                and all(type(v) is int for v in bounds)
+                and 0 <= bounds[0] <= bounds[1] <= 100):
+            return list(range(max(low, bounds[0]), min(high, bounds[1]) + 1))
+    return None
 
 
 def restrict(options, band, spec, limits):
@@ -132,6 +151,11 @@ def validate(number, values, *, writable=False):
     for key, value in values.items():
         if type(value) is not type(base[key]):
             raise ValueError("Invalid radio value")
+        if key == "power":
+            low, high = POWER_BOUNDS[number]
+            if not low <= value <= high:
+                raise ValueError("Radio value out of range")
+            continue
         if writable and key not in ADVANCED and value not in VERIFIED[number].get(key, ()):
             raise ValueError("Unsupported radio setting")
         if key in RANGES and value != base[key] and not RANGES[key][0] <= value <= RANGES[key][1]:

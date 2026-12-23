@@ -418,7 +418,16 @@ class IsapiApp:
     def _capabilities(device, snapshot):
         stored = snapshot.get("caps", {}).get(device.get("identity") or device.get("base_mac"))
         if stored and stored[0] == device_key(device):
-            device["capabilities"] = stored[1]
+            # Keep the API profile consistent with writable options without
+            # mutating the identification service's shared snapshot.
+            cap = stored[1]
+            powers = {r["radio_id"]: r["allowed"]["power"] for r in device.get("radio_status") or []
+                      if "power" in (r.get("allowed") or {})}
+            if powers and cap.get("radios"):
+                cap = dict(cap, radios=[
+                    dict(row, limits=dict(row.get("limits", {}), power=powers[row["id"]]))
+                    if row.get("id") in powers else row for row in cap["radios"]])
+            device["capabilities"] = cap
 
     @staticmethod
     def _distribution(devices, snapshot):

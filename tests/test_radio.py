@@ -1203,11 +1203,62 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(mgr._options(self.key,2)["mode"],[9,7])
         cap["hardware_limits"] = {"5": dict(power_dbm=[5,19], clients=32, ssids=4, mutex_channel=[36])}
         narrowed = mgr._options(self.key,2)
-        self.assertEqual(narrowed["power"],[17])
+        self.assertEqual(narrowed["power"],list(range(5,20)))
         self.assertEqual(narrowed["max_clients"]["max"],32)
         self.assertEqual(mgr._options(self.key,1)["max_clients"]["max"],100)
         cap.update(matched=False)
         self.assertEqual(mgr._options(self.key,2)["channel"],[36,44])
+
+    def test_power_clamp_rolls_back(self):
+        from tpac.identification import device_key
+        cap = dict(matched=True, hardware_limits={"2.4":dict(power_dbm=[5,22])})
+        snap = {"caps":{self.key:(device_key(self.c._devices[self.key]),cap)}}
+        self.c.radios.capability_snapshot = lambda:snap
+        self.apply(power=22)
+        self.answer()
+        self.readback()  # AP acknowledged, but still reports 20 dBm.
+        self.assertEqual(self.phase(), "rolling_back")
+        self.assertEqual(int.from_bytes(dict(cc.elements(self.answer()))[1041][2:], "big"),20)
+        self.readback()
+        self.answer()
+        self.assertEqual(self.phase(), "rolled_back")
+
+    def test_per_band_power(self):
+        radio.VERIFIED[1] = dict(radio.VERIFIED[1], power=[17,20])
+        from tpac.identification import device_key
+        mgr = self.c.radios
+        cap = dict(matched=True, hardware_limits={}, radios=[])
+        mgr.capability_snapshot = lambda: {"caps": {self.key: (device_key(self.c._devices[self.key]), cap)}}
+        for n, band, high in [(1, "2.4", 22), (2, "5", 20)]:
+            cap["radios"].append(dict(id=n, band=radio.BANDS[n], limits=dict(power=[17,20])))
+            self.assertEqual(mgr._options(self.key,n)["power"], [17,20])
+            cap["hardware_limits"][band] = dict(power_dbm=[5,high])
+            self.assertEqual(mgr._options(self.key,n)["power"], list(range(5,high+1)))
+            for value in range(5, high+1):
+                patch = dict(power=value)
+                expected = {} if value == 20 else {"power":[20,value]}
+                self.assertEqual(self.rpc("preview",number=n,patch=patch)["diff"], expected)
+                radio.template(n, patch)
+                cfg = radio.validate(n, patch, writable=True)
+                fields = dict(cc.elements(radio.request(n, cfg, 1)))
+                self.assertEqual(int.from_bytes(fields[1041][2:], "big"), value)
+            for value in (4,high+1,True,18.0):
+                with self.assertRaises(ApiError):
+                    self.rpc("preview",number=n,patch=dict(power=value))
+        dev = self.state_of_ap()
+        IsapiApp._capabilities(dev, mgr.capability_snapshot())
+        for row in dev["capabilities"]["radios"]:
+            self.assertEqual(row["limits"]["power"], mgr._options(self.key,row["id"])["power"])
+        self.assertEqual(cap["radios"][0]["limits"]["power"], [17,20])
+        prior = self.rpc("preview",number=1,patch=dict(power=22))
+        cap.update(resolved={"2.4": dict(power_dbm=[10,20])}, sources={"2.4": dict(power_dbm="join")})
+        self.assertEqual(mgr._options(self.key,1)["power"], list(range(10,21)))
+        with self.assertRaises(ApiError):
+            self.rpc("apply",number=1,patch=dict(power=22),diff=prior["diff"],ssids=prior["ssids"])
+        cap["sources"]["2.4"]["power_dbm"] = "FAT"
+        self.assertEqual(mgr._options(self.key,1)["power"], list(range(5,23)))
+        mgr.load({"good":{self.key:{"1":{"power":22},"2":{"power":5}}}})
+        self.assertEqual(mgr.good[self.key], {1:dict(power=22),2:dict(power=5)})
 
     def test_model_slots(self):
         from tpac.slot_limits import limits
