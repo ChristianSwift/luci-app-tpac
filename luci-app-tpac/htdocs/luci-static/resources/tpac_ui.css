@@ -473,6 +473,7 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 .tpac .tp-rf-control,.tpac .tp-rf-line { font-variant-numeric:tabular-nums; }
 .tpac .tp-rf-control:not(:has(select)) { color:var(--secondary); }
 .tpac .tp-rf-card :is(select,input[type=text]) { width:100%; max-width:100%; min-width:0!important; min-height:38px; margin:0; font-size:1em; }
+.tpac .tp-rf-card select:is([id$="-wmm"],[id$="-short_gi"]):disabled { color:var(--secondary); opacity:.65; cursor:not-allowed; }
 .tpac .tp-rf-card select:not(:disabled) { cursor:pointer; }
 .tpac .tp-rf-delta { font-size:.86em; color:var(--secondary); margin-inline-start:auto; font-variant-numeric:tabular-nums; }
 .tpac .tp-rf-changed :is(label,.tp-rf-delta),.tpac .tp-rf-line.tp-rf-changed { color:var(--rf-accent); }

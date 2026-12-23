@@ -417,6 +417,7 @@ function panel(dev) {
 			field.readback.hidden = desired == null && actual == null && !['mode','channel','power'].includes(k);
 			field.readback.classList.toggle('tp-rf-changed',actual != null && desired != null && desired !== actual);
 			if (k === 'enabled') return;
+			var modeSwitch = k === 'wmm' || k === 'short_gi';
 			var signal = k === 'reject' || k === 'kick';
 			var numeric = !Array.isArray(opts) && opts.min != null;
 			var sig = JSON.stringify([edit,opts,desired,name]);
@@ -468,7 +469,7 @@ function panel(dev) {
 					field.input = number;
 					field.cell.replaceChildren(number);
 				}
-				if (edit && opts.length && desired != null && (opts.length > 1 || !opts.includes(desired))) {
+				if (desired != null && opts.length && (modeSwitch || (edit && (opts.length > 1 || !opts.includes(desired))))) {
 					var values = opts.slice();
 					if (!values.includes(desired)) values.unshift(desired);
 					var input = E('select',{id:uid+k,'aria-label':name+' '+labels[k],change:function () {
@@ -495,7 +496,8 @@ function panel(dev) {
 				field.input.setAttribute('aria-invalid',String(!accepts(opts,value)));
 				if (Number.isInteger(value) && field.input.value !== inputValue) field.input.value = inputValue;
 			} else if (field.select) {
-				field.select.disabled = !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
+				var modeLocked = modeSwitch && opts.length === 1 && opts.includes(value);
+				field.select.disabled = modeLocked || !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
 				var idx = field.values.indexOf(value);
 				if (field.select.selectedIndex !== idx) field.select.selectedIndex = idx;
 			} else field.cell.textContent = format(k,desired == null ? actual : value);
