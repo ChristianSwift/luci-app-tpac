@@ -553,15 +553,15 @@ class RadioTrials(unittest.TestCase):
     def test_missing_ack_causes_bounded_rollback(self):
         self.apply()
         self.s.tick()
-        self.s._awaiting_at = 0
         self.s._awaiting_tries = tls.CONFIG_RETRIES
-        self.s.tick()
-        self.assertEqual(self.phase(),"rolling_back")
-        self.answer()
-        self.readback()
-        self.answer()
-        self.assertEqual(self.phase(),"rolled_back")
-        self.assertEqual(self.state_of_ap()["radio_transaction"]["reason"],"timeout")
+        with mock.patch("time.monotonic", return_value=self.s._awaiting_at + 10):
+            self.s.tick()
+            self.assertEqual(self.phase(), "rolling_back")
+            self.answer()
+            self.readback()
+            self.answer()
+            self.assertEqual(self.phase(), "rolled_back")
+            self.assertEqual(self.state_of_ap()["radio_transaction"]["reason"], "timeout")
 
     def test_disabling_requires_explicit_empty_slot_report(self):
         self.inventory(1,2,3)
@@ -812,9 +812,18 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(self.phase(), "recovery_failed")
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
 
+    def inventory_clock(self):
+        # A fresh CI runner may have booted less than a minute ago. Use a
+        # positive timeline for all historical reports and the PHY readback.
+        clock = mock.patch("time.monotonic", return_value=300.0)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.readback()
+        return time.monotonic()
+
     def test_stable_inventory_reports_gap_without_fabricating_client(self):
         from tpac.isapi import dashboard_tile
-        instant = time.monotonic()
+        instant = self.inventory_clock()
         self.station_counts(instant-29, (0, 1))
         self.assertNotIn("unlisted_clients", self.state_of_ap())
         self.station_counts(instant-28, (0, 1))  # a burst is not corroboration
@@ -840,7 +849,7 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(dashboard_tile([d])["items"][3]["value"], 1)
 
     def test_client_gap_invalidated_by_change_timeout_and_pending_delivery(self):
-        instant = time.monotonic()
+        instant = self.inventory_clock()
         self.station_counts(instant-200, (0, 1))
         self.station_counts(instant-60, (0, 1))
         self.assertNotIn("unlisted_clients", self.state_of_ap())
@@ -855,6 +864,15 @@ class RadioTrials(unittest.TestCase):
         self.assertNotIn("unlisted_clients", self.state_of_ap())
         with mock.patch("time.monotonic", return_value=instant+radio.MAX_AGE+1):
             self.assertFalse(self.s.radio.stable_counts(1))
+
+    def test_inventory_needs_ten_seconds_of_evidence_after_boot(self):
+        with mock.patch("time.monotonic", return_value=12.0):
+            self.readback()
+            self.station_counts(2.0, (0, 1))
+            self.station_counts(11.9, (0, 1))
+            self.assertNotIn("unlisted_clients", self.state_of_ap())
+            self.station_counts(12.0, (0, 1))
+            self.assertEqual(self.state_of_ap().get("unlisted_clients"), {"1": 1})
 
     def test_client_count_comes_from_complete_slot_report(self):
         self.assertIsNone(self.state_of_ap()["radio_status"][0]["reported_clients"])

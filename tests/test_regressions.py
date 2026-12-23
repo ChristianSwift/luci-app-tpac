@@ -1075,9 +1075,9 @@ class VlanTests(unittest.TestCase):
             s._answer_control(cc.build(8, tx-1, wp._tlv(33, bytes(4))))
             self.assertEqual(c._port_status[identity], "pending")
             if result == "timeout":
-                s._awaiting_at = 0
                 s._awaiting_tries = tls.CONFIG_RETRIES
-                s.tick()
+                with mock.patch("time.monotonic", return_value=s._awaiting_at + 10):
+                    s.tick()
                 self.assertEqual(c._port_status[identity], "timed_out")
             else:
                 data = b"" if result is None else wp._tlv(33, result.to_bytes(4, "big"))
