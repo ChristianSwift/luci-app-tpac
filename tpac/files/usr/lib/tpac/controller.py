@@ -20,7 +20,7 @@ from .radio_manager import RadioManager, BUSY
 from . import stations
 from . import upgrade
 from . import wifi_profile as wp
-from .client_address import ClientAddresses
+from .client_address import ClientAddresses, SwitchCheck
 from .identity import AcIdentity
 from .persist import atomic_write_json
 from .tls import DtlsSession
@@ -164,6 +164,7 @@ class Controller:
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._socket.bind(("0.0.0.0", port))
         self._client_addresses = ClientAddresses(interface)
+        self._switch_check = SwitchCheck()
         self._local_ip = interface_ipv4(interface)
 
 
@@ -1461,6 +1462,21 @@ class Controller:
             if bases and owners:
                 rows = stations.bridge_activity(self._client_addresses.native)
                 self._stations.refresh_activity(rows, bases, owners)
+            with self._lock:
+                private_rows = [(ap, s) for ap in set(owners.values()) & bases.keys()
+                                if self.radios.supported(ap) and ap not in self._links
+                                for s in self._stations_locked(ap)]
+            try:
+                for ap, mac, since, slot in self._switch_check.check(private_rows, self._client_addresses):
+                    with self._lock:
+                        if self._client_ap.get(mac) != ap:
+                            continue
+                        for s in self._stations_locked(ap):
+                            if (s["mac"], s["since"], s["slot"]) == (mac, since, slot):
+                                self._stations.apply(ap, [dict(s, op="disassoc")])
+                                LOG.info("Old private station %s lost neighbour resolution", mac)
+            except OSError:
+                LOG.debug("Neighbour check unavailable", exc_info=True)
         # Age silent clients even when nobody is polling /devices.
         for identity in identities:
             try:

@@ -259,6 +259,10 @@ class DtlsSession:
         if wlan is not None or control.is_config_update_response(message):
             literal = bool(self._live_update or self._radio_request
                            or (self._legacy_radio and self._firmware == radio.MODEL[2]))
+            if (self._radio_peer and self._awaiting == self._radio_request
+                    and control.matches_request(self._radio_peer, message, literal_wlan=True)):
+                self._radio_peer, self._radio_request = self._radio_request, self._radio_peer
+                self._awaiting = self._radio_request
             if not control.matches_request(self._awaiting, message, literal_wlan=literal):
                 return
         if wlan is not None:
@@ -274,7 +278,7 @@ class DtlsSession:
             if self._radio_request:
                 # A trial owns its WLAN ACKs. Leave the last applied profile's
                 # status intact even if one of the trial requests is rejected.
-                self._awaiting = self._radio_request = None
+                self._advance_radio()
                 self._on_event("radio_ack", "Radio WLAN result", {"transaction": message[12], "code": code})
                 return
             if code == 0:
@@ -293,7 +297,7 @@ class DtlsSession:
             code = next((int.from_bytes(v, "big") for k, v in capwap_control.elements(message)
                          if k == 33 and len(v) == 4), None)
             if self._radio_request and acknowledged == self._radio_request:
-                self._radio_request = None
+                self._advance_radio()
                 self._on_event("radio_ack", "Radio command result", {"transaction": message[12], "code": code})
                 return
             if self._legacy_radio and acknowledged[12] in (13, 14):
@@ -368,9 +372,19 @@ class DtlsSession:
     _expected = control.LEGACY_EXPECTED
     _radio_request: bytes | None = None
 
-    def queue_radio(self, message):
+    _radio_peer = None
+
+    def _advance_radio(self):
+        self._radio_request = self._awaiting = self._radio_peer
+        self._radio_peer = None
+        if self._awaiting:
+            self._awaiting_at = time.monotonic()
+            self._awaiting_tries = 1
+
+    def queue_radio(self, message, peer=None):
         if not self.can_update_pair() or self._push_queue:
             return False
+        self._radio_peer = peer
         self._radio_request = message
         return True
 
@@ -522,6 +536,8 @@ class DtlsSession:
         if self._radio_request:
             if self._awaiting is None:
                 self._send_config(self._radio_request)
+                if self._radio_peer:
+                    self._send_control(self._radio_peer)
             return
         if self._port_request:
             if self._awaiting is None:
@@ -580,7 +596,7 @@ class DtlsSession:
         if self._awaiting_tries >= CONFIG_RETRIES:
             if self._radio_request and self._awaiting == self._radio_request:
                 txid = self._awaiting[12]
-                self._radio_request = self._awaiting = None
+                self._advance_radio()
                 self._on_event("radio_ack", "Radio command timeout", {"transaction": txid, "code": None})
                 return
             if self._port_request and self._awaiting == self._port_request:

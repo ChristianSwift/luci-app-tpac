@@ -105,33 +105,31 @@ class RadioLink:
         self.pending = None
         self.phase = "applying"
         self.since = None
-        extra = []
-        for n in radio.expected(config):
-            # A fast reversal can arrive before the second band was stopped.
-            # Verify both bands, but avoid rebuilding an untouched one.
-            send = restore is None or n in restore
-            if send:
-                self.commands.append(radio.request(n, dict(config[n], enabled=on), next(ids)))
-            if on:
-                for index, slot in enumerate(control.radio_slots(networks, n)):
-                    self.networks[slot] = networks[slot]
-                    if not send:
-                        continue
-                    if index:
-                        extra.append(slot)
-                        continue
-                    self.commands.append(control.legacy_psk(
-                        wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
-
-        # Restore service on both bands before adding secondary WLANs.
-        for slot in extra:
-            self.commands.append(control.legacy_psk(
-                wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
+        radios = [n for n in radio.expected(config) if restore is None or n in restore]
+        if radios:
+            self.commands.append([radio.request(n, dict(config[n], enabled=on), next(ids))
+                                  for n in radios])
+        if on:
+            slots = {n: control.radio_slots(networks, n) for n in radio.expected(config)}
+            self.networks = {k: networks[k] for row in slots.values() for k in row}
+            # One request per radio in flight. Hold extra SSIDs until the
+            # primary BSS on each radio has been acknowledged.
+            while any(slots[n] for n in radios):
+                batch = []
+                for n in radios:
+                    if slots[n]:
+                        slot = slots[n].pop(0)
+                        batch.append(control.legacy_psk(
+                            wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
+                self.commands.append(batch)
 
     def ack(self, data):
-        if self.pending is None or data.get("transaction") != self.pending:
+        tx = data.get("transaction")
+        if not self.pending or tx not in self.pending:
             return False
-        self.pending = None
+        self.pending.remove(tx)
+        if not self.pending:
+            self.pending = None
         if data.get("code") != 0:
             self.phase = "failed"
         return True
@@ -140,11 +138,12 @@ class RadioLink:
         if self.pending is not None or self.phase in ("failed", "paused", "restored"):
             return
         if self.commands:
-            if self.session.queue_radio(self.commands[0]):
-                command = self.commands.pop(0)
+            batch = self.commands[0]
+            if self.session.queue_radio(*batch):
+                self.commands.pop(0)
                 if not self.on:
-                    self.stopped.add(cc.elements(command)[0][1][0])
-                self.pending = command[12]
+                    self.stopped.update(cc.elements(cmd)[0][1][0] for cmd in batch)
+                self.pending = {cmd[12] for cmd in batch}
                 self.since = now
             return
         self.phase = "checking"

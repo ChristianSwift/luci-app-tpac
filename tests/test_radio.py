@@ -258,7 +258,7 @@ class RadioTrials(unittest.TestCase):
                 self.assertIsNotNone(msg)
                 if not on:
                     self.assertEqual(cc.elements(msg), [(31,bytes([i+1,2]))])
-                s._radio_request = None
+                s._advance_radio()
                 c._session_event(key, "radio_ack", "", dict(transaction=msg[12],code=0))
             c._tick_link(key)
             self.assertEqual(c._links[key].phase, "checking")
@@ -279,12 +279,17 @@ class RadioTrials(unittest.TestCase):
         self.assertFalse(c._links[key].on)
         s._push_queue.clear()  # LED write acknowledged, no LED echo yet
         c._set_led(key, "on")  # delayed old sample
-        for n in (1, 2):
-            c._tick_link(key)
-            msg = s._radio_request
-            self.assertEqual(cc.elements(msg), [(31, bytes([n, 2]))])
-            s._radio_request = None
-            c._session_event(key, "radio_ack", "", dict(transaction=msg[12], code=0))
+        c._tick_link(key)
+        s._drain_push()
+        first, second = s._radio_request, s._radio_peer
+        self.assertEqual([call.args[0] for call in s._send_control.call_args_list[-2:]], [first, second])
+        self.assertEqual(cc.elements(first), [(31, bytes([1, 2]))])
+        self.assertEqual(cc.elements(second), [(31, bytes([2, 2]))])
+        s._answer_control(ack(second[12]))
+        s._answer_control(ack(second[12]))
+        self.assertEqual(c._links[key].pending, {first[12]})
+        s._answer_control(ack(first[12]))
+        self.assertIsNone(c._links[key].pending)
         s.radio.reporting_slots = True
         for n in (1, 2):
             s.radio.bsses[n] = (time.monotonic(), 0, {})

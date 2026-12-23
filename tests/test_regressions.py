@@ -75,6 +75,31 @@ class BridgeActivityTests(unittest.TestCase):
         self.assertFalse(t.departures(lambda mac:60))
         self.assertEqual(t.departures()[0]["mac"],"aa")
 
+    def test_private_switch_needs_repeated_neighbour_failure(self):
+        from tpac import client_address as ca
+        import time
+        now = int(time.time())
+        old = dict(mac="42:01:02:03:04:05", since=now-120, slot="a", ssid="lan",
+                   ip="192.168.1.2", vlan=0)
+        new = dict(old, mac="da:01:02:03:04:05", since=now, slot="b", ssid="guest")
+        rows = [("ap", old), ("ap", new)]
+        addresses = mock.Mock()
+        addresses._scopes = {0: [("br-lan", ca.ipaddress.IPv4Interface("192.168.1.1/24"))]}
+        check = ca.SwitchCheck()
+        check._failed = lambda: {("br-lan", "192.168.1.2")}
+        check._probe = mock.Mock()
+        check._probe.return_value.poll.return_value = 1
+        check._probe.return_value.returncode = 1
+        valid = ["192.168.1.2 0x1 0x2 42:01:02:03:04:05 * br-lan"]
+        failed = ["192.168.1.2 0x1 0x0 42:01:02:03:04:05 * br-lan"]
+        with mock.patch.object(ca, "_lines", side_effect=[valid, valid, valid, failed, failed]):
+            self.assertFalse(check.check(rows, addresses))
+            self.assertFalse(check.check(rows, addresses))
+            check.checked.clear()
+            self.assertFalse(check.check(rows, addresses))
+            self.assertFalse(check.check(rows, addresses))
+            self.assertEqual(check.check(rows, addresses), [("ap", old["mac"], old["since"], "a")])
+
     def test_inventory_activity(self):
         from tpac import stations
         now = 1

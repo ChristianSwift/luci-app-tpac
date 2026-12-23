@@ -125,3 +125,86 @@ class ClientAddresses:
             if len(candidates) == 1:
                 ip = next(iter(candidates))
                 station.update(ip=str(ip), ip_source="dhcp" if ip in dhcp else "arp")
+
+
+class SwitchCheck:
+    """Recheck an old private address after a different SSID gains a client.
+
+    A sleeping station may ignore ICMP. Only repeated failed neighbour
+    resolution on its original local interface is negative evidence.
+    """
+    def __init__(self):
+        self.pending = {}
+        self.checked = {}
+
+    @staticmethod
+    def _probe(dev, ip):
+        return subprocess.Popen(["/bin/ping", "-I", dev, "-c", "1", "-W", "1", ip],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    @staticmethod
+    def _failed():
+        try:
+            lines = subprocess.check_output(["/sbin/ip", "neigh", "show"], timeout=0.3,
+                                            stderr=subprocess.DEVNULL).splitlines()
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        return {(f[2].decode(errors="replace"), f[0].decode(errors="replace"))
+                for f in map(bytes.split, lines) if len(f) >= 4 and f[1] == b"dev" and f[-1] == b"FAILED"}
+
+    def check(self, rows, addresses):
+        now = time.time()
+        current = {(ap, s["mac"], s["since"], s["slot"]): s for ap, s in rows
+                   if s.get("since") and s.get("ssid") and len(s["mac"]) == 17
+                   and s["mac"][0:2].lower() in PRIVATE_PREFIXES}
+        self.checked = {k: v for k, v in self.checked.items() if k in current}
+        candidates = {}
+        for key, row in current.items():
+            ap, _, since, _ = key
+            for (peer, _, joined, _), other in current.items():
+                if (ap == peer and other["ssid"] != row["ssid"] and since < joined
+                        and 0 <= now - joined < 75 and joined > self.checked.get(key, 0)):
+                    candidates[key] = max(joined, candidates.get(key, 0))
+        if not candidates and not self.pending:
+            return []
+        addresses.enrich([current[k] for k in candidates])
+        arp = {}
+        for line in _lines("/proc/net/arp"):
+            fields = line.split()
+            if len(fields) == 6:
+                ip, _, flags, mac, _, dev = fields
+                arp[dev, ip] = (flags, mac.lower())
+        failed = self._failed() if self.pending else set()
+        lost = []
+        for key, (dev, ip, process, retry, start) in list(self.pending.items()):
+            if process.poll() is None:
+                continue
+            del self.pending[key]
+            if key not in current or now - start > 60 or process.returncode != 1:
+                continue
+            if ((dev, ip) not in failed or arp.get((dev, ip)) not in
+                    (("0x0", key[1]), ("0x0", "00:00:00:00:00:00"))):
+                continue
+            if retry:
+                lost.append(key)
+            else:
+                self.pending[key] = dev, ip, self._probe(dev, ip), True, start
+        for key, joined in candidates.items():
+            if len(self.pending) >= 4 or key in self.pending:
+                continue
+            row = current[key]
+            ip = _ipv4(row.get("ip"))
+            if not ip:
+                continue
+            scope = addresses._scopes.get(row.get("vlan"), [])
+            devices = [dev for dev, addr in scope if ip in addr.network
+                       and ip not in (addr.ip, addr.network.network_address, addr.network.broadcast_address)
+                       and arp.get((dev, str(ip))) == ("0x2", key[1])]
+            if len(devices) == 1:
+                dev = devices[0]
+                self.pending[key] = dev, str(ip), self._probe(dev, str(ip)), False, now
+                self.checked[key] = joined
+        return lost
+
+
+PRIVATE_PREFIXES = frozenset(f"{n:02x}" for n in range(2, 256, 4))
