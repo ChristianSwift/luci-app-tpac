@@ -781,6 +781,44 @@ class Fleet(unittest.TestCase):
         self.assertEqual(known["patch"], {})
         self.assertIn("survey_disagrees", known["reasons"])
 
+    def start_idle_trial(self):
+        opts = dict(automatic=True, revision=self.ops.rev, number=1, targets=[self.key])
+        self.call("ingest", source="survey", at=int(time.time())-1, identity=self.key, number=1,
+                  window=30, count=5, neighbors=[], busy={"1": 95, "6": 10})
+        self.assertFalse(self.call("optimize", **opts)["counts"].get("ready"))
+        devices = self.ops.devices()
+        row = devices[self.key]["radio_status"][0]
+        row.update(reported_clients=0, reported_wlans=1, counts_stable=True)
+        with mock.patch.object(self.ops, "devices", return_value=devices):
+            plan = self.call("optimize", **opts)
+            self.assertEqual(plan["counts"], {"ready": 1})
+            job = self.start(plan)
+        return job
+
+    def test_one_click_pause_restores(self):
+        job = self.start_idle_trial()
+        x = self.fixture
+        x.answer()
+        x.readback(ch=6)
+        self.call("pause", paused=True)
+        self.ops.tick()
+        x.answer()
+        x.readback()
+        x.answer()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["rows"][0]["state"], "rolled_back")
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
+
+    def test_one_click_idle_only(self):
+        job = self.start_idle_trial()
+        self.fixture.answer()
+        self.fixture.readback(ch=6)
+        self.ops.tick()
+        self.fixture.answer()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["state"], "completed")
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 6)
+
     def test_measurements_and_locked_fields(self):
         self.save(self.group(policies={"1": dict(channel="auto", power="manual", interval=30)}))
         self.ops._scheduled_preview(1)

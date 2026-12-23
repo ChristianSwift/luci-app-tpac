@@ -251,8 +251,8 @@ function review(plan, data, after, back) {
 		return action(start ? 'start' : 'save', {preview:plan.id,key:key,pilot:pilot.value}).then(function (res) {
 			ui.hideModal();
 			if (start) {
-				var url = route('jobs',res.id);
-				if (location.pathname === route('jobs')) { location.hash = res.id; location.reload(); }
+				var url = route('logs',res.id);
+				if (location.pathname === route('logs')) { location.hash = res.id; location.reload(); }
 				else location.href = url;
 			} else if (after) return after(res);
 			else location.reload();

@@ -28,6 +28,13 @@ PREVIEW_TTL = 300
 LED_TRIAL_SECONDS = 30
 
 
+def idle_band(device, number):
+    return (any(r["radio_id"] == number and r.get("reported_clients") == 0
+                and r.get("reported_wlans") and r.get("counts_stable")
+                for r in device.get("radio_status", ()))
+            and not any(s.get("radio") in (None, number) for s in device.get("stations", ())))
+
+
 def public(job, c):
     if not job:
         return None
@@ -171,6 +178,8 @@ class Queue:
                 and key not in self.c.radios.active and self.c._apply_status_locked(key) == "confirmed"
                 and self.c._upgrades.get(key, {}).get("phase") not in ("uploading", "installing"), BUSY)
         if job["mode"] == "optimize":
+            if job["private"].get("automatic"):
+                require(len(row["steps"]) == 1 and idle_band(self.ops.devices()[key], row["steps"][0]["number"]), STALE)
             if "floorplan" in job["private"]:
                 from .floorplans import installed, UNAVAILABLE
                 require(installed(), UNAVAILABLE)
@@ -361,7 +370,19 @@ class Queue:
                     except (ValueError, OSError):
                         c.radios.rollback(key, "operator")
                 elif phase == "confirming" and not restoring and job["state"] != "confirming":
-                    self._event(job, "confirming")
+                    if not job["private"].get("automatic"):
+                        self._event(job, "confirming")
+                    else:
+                        # radio_action rechecks both radio reports and WLAN inventories.
+                        try:
+                            require(not self.ops.state["paused"] and not job.get("cancel")
+                                    and c.radios._link(key) and c._apply_status_locked(key) == "confirmed", UNAVAILABLE)
+                            with self._writer(key):
+                                c.radio_action(key, dict(action="confirm", token=trial["token"]))
+                        except (ValueError, OSError):
+                            c.radios.rollback(key, "operator")
+                        else:
+                            self._event(job, "committing")
                 elif phase in ("rolling_back", "checking_restore", "rejoining", "cancelling") and not restoring:
                     self._event(job, "rolling_back")
                 return

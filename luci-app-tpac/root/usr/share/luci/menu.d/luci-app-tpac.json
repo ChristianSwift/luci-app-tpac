@@ -6,8 +6,12 @@
 			"type": "firstchild"
 		},
 		"depends": {
-			"acl": [ "luci-app-tpac" ],
-			"uci": { "tpac": true }
+			"acl": [
+				"luci-app-tpac"
+			],
+			"uci": {
+				"tpac": true
+			}
 		}
 	},
 	"admin/services/tpac/overview": {
@@ -41,7 +45,6 @@
 		}
 	},
 	"admin/services/tpac/groups": {
-		"title": "AP groups",
 		"order": 32,
 		"action": {
 			"type": "view",
@@ -49,19 +52,15 @@
 		}
 	},
 	"admin/services/tpac/tuning": {
-		"title": "Radio optimization",
-		"order": 34,
 		"action": {
-			"type": "view",
-			"path": "tpac/tuning"
+			"type": "alias",
+			"path": "admin/services/tpac/profiles"
 		}
 	},
 	"admin/services/tpac/jobs": {
-		"title": "Tasks",
-		"order": 36,
 		"action": {
-			"type": "view",
-			"path": "tpac/jobs"
+			"type": "alias",
+			"path": "admin/services/tpac/logs"
 		}
 	},
 	"admin/services/tpac/clients": {

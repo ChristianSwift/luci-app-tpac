@@ -5,7 +5,7 @@ const base = __dirname + '/../luci-app-tpac/';
 const source = fs.readFileSync(base + 'htdocs/luci-static/resources/tpac_fleet.js', 'utf8');
 const menu = JSON.parse(fs.readFileSync(base + 'root/usr/share/luci/menu.d/luci-app-tpac.json'));
 const acl = Object.values(JSON.parse(fs.readFileSync(base + 'root/usr/share/rpcd/acl.d/luci-app-tpac.json')))[0];
-for (const name of ['groups','tuning','jobs'])
+for (const name of ['groups'])
     assert.equal(menu['admin/services/tpac/'+name].action.path, 'tpac/'+name);
 assert.ok(acl.write.ubus.tpac.includes('fleet'));
 assert.ok(!acl.read.ubus.tpac.includes('fleet'));
@@ -87,3 +87,22 @@ maintenance.input.checked=false;
 maintenance.read(obj);
 assert.deepEqual(obj,{});
 console.log('Fleet menu, ACLs, proposed labels, scoped impact and maintenance windows OK');
+for (const name of ['groups','jobs']) assert.equal(menu['admin/services/tpac/'+name].title,undefined);
+for (const [from,to] of Object.entries({jobs:'logs',tuning:'profiles'}))
+    assert.deepEqual(menu['admin/services/tpac/'+from],{action:{type:'alias',path:'admin/services/tpac/'+to}});
+
+const taskModule = new Function('baseclass','cards','f','_',fs.readFileSync(
+    base+'htdocs/luci-static/resources/tpac_tasks.js','utf8'))(
+    {extend:o=>o},cards,{when:String,badge:state=>({textContent:state})},s=>s);
+const entries = taskModule.records({
+    devices:[{identity:'a1', name:'Hall'}],
+    jobs:['completed','confirming','recovery_failed'].map((state,i)=>({
+        id:'task'+i,created:100,updated:120,state,mode:'optimize',rows:[{identity:'a1'}]
+    })),
+    audit:[{action:'save',at:130,revision:4,source:'luci'}]
+},()=>{});
+assert.deepEqual(entries.map(e=>e.category),['tasks','tasks','tasks','config']);
+assert.equal(entries[0].active,false);
+assert.match(entries[0].search,/hall.*task0.*a1/);
+assert.equal(entries[1].active,true);
+assert.equal(entries[2].issue,true);

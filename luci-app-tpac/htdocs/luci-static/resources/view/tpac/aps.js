@@ -589,7 +589,7 @@ return view.extend({
 			tools.append(to);
 		}
 		var blocks = [box('row tp-between', [box('row',[box('title', [_('Access points')]),filter,tools]),
-			box('row',[cards.link('groups',_('AP groups')),cards.link('tuning',_('Radio optimization')),cards.link('profiles', _('Wi-Fi profiles'))])])];
+			box('row',[cards.link('groups',_('AP groups'))])])];
 
 		devices.filter(function (d) { return d.status === 'adopted'; }).forEach(function (dev) {
 			var id = idOf(dev);

@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require tpac_i18n as tr';
 'require rpc';
 'require ui';
@@ -177,11 +177,11 @@ function importSurvey() {
 		box('muted',[_('One AP and band per file. Include the measurement time, window and sample count. Surveys expire after five minutes.')]),
 		note,box('row tp-modal-actions',[btn(_('Cancel'),ui.hideModal,'',true),btn(_('Import'),submit,'cbi-button-action')])])]);
 }
-return view.extend({
+return baseclass.extend({
 	load:function () { return Promise.all([f.load(),measures().then(f.checked),past().then(f.checked)]); },
 	render:function (payload) {
 		var data = payload[0], sensors = payload[1].devices, history = payload[2].history;
-		var root = cards.root('tuning'), result = box('column'), devices = box('column'), group = data.config.groups;
+		var root = box('column tp-tuning'), result = box('column'), devices = box('column'), group = data.config.groups;
 		var scope = f.select([['',_('All APs')]].concat(Object.keys(group).map(function (gid) {
 			return ['g/'+gid,group[gid].name];
 		}),data.devices.map(function (d) { return ['a/'+d.identity,d.name+' · '+(d.source_ip || d.identity)]; })));
@@ -248,17 +248,85 @@ return view.extend({
 		scope.addEventListener('change',draw);
 		var run = btn(_('Calculate'),calculate,'cbi-button-action');
 		mapSelect.addEventListener('change',function () { stale = false; draw(); });
-		root.append(box('row tp-between',[box('title',[_('Radio optimization')]),box('row',[
-			f.link('groups',_('AP groups')),f.link('jobs',_('Tasks')),btn(_('Refresh'),function () { location.reload(); },'',true)])]),
+		var status = E('div',{'class':'tp-muted',role:'status'},[
+			data.paused ? _('Optimization paused') : _('Automatically select channel and power for idle radios')]);
+		async function automatic() {
+			var changed = 0, missing = false;
+			status.textContent = _('Analyzing wireless conditions…');
+			try {
+				var snapshot = await f.load();
+				if (!snapshot.devices.some(function (d) {
+					return d.connected && d.radios.some(function (r) { return r.can_apply; });
+				})) {
+					status.textContent = _('Waiting for current AP radio reports');
+					return;
+				}
+				for (var d of snapshot.devices.filter(function (dev) { return dev.connected; })) {
+					for (var radio of d.radios) {
+						if (!root.isConnected) return;
+						if (!radio.can_apply || ![1,2].includes(radio.radio_id)) continue;
+						var args = {automatic:true,revision:snapshot.revision,targets:[d.identity],number:radio.radio_id};
+						var project = (snapshot.floorplans || []).find(function (m) {
+							return m.scheduled && m.members.includes(d.identity);
+						});
+						if (project) args.floorplan = {id:project.id,revision:project.revision};
+						var plan = await f.action('optimize',args);
+						if (!plan.counts.ready) {
+							missing = missing || plan.rows.some(function (row) {
+								return (row.suggestions || []).some(function (item) {
+									return item.reasons.some(function (r) { return ['missing_measurement','expired','incomplete_window'].includes(r); });
+								});
+							});
+							continue;
+						}
+						if (!root.isConnected) return;
+						status.textContent = _('Applying and verifying changes…');
+						var job = await f.action('start',{preview:plan.id,key:f.id()});
+						while (!['completed','partial','paused','cancelled','interrupted','recovery_failed'].includes(job.state)) {
+							await new Promise(function (done) { setTimeout(done,2000); });
+							if (!root.isConnected) return;
+							job = (await f.load()).jobs.find(function (j) { return j.id === job.id; });
+							if (!job) throw Error(_('Request failed'));
+						}
+						if (job.state !== 'completed') {
+							status.textContent = _('Optimization stopped. Check tasks for details.');
+							return;
+						}
+						changed++;
+						data = await f.load();
+						sensors = (await measures().then(f.checked)).devices;
+						draw();
+					}
+				}
+				status.textContent = changed ? _('Optimized radios: %d').format(changed) :
+					missing ? _('Insufficient measurements. Settings unchanged.') : _('No eligible changes. Settings unchanged.');
+			} catch (err) {
+				status.textContent = _('Optimization stopped. Check tasks for details.');
+				throw err;
+			}
+		}
+		var go = btn(_('Start optimization'),automatic,'cbi-button-action');
+		go.disabled = !f.writable() || data.paused;
+		root.append(box('row tp-between',[box('title',[_('Radio optimization')]),f.link('logs',_('Task history'),'tasks')]),
+			box('card tp-quick',[box('row',[box('quick-icon tp-lime',[cards.icon('ap')]),
+				box('stack',[box('name',[_('Automatic optimization')]),status])]),
+				data.paused ? btn(_('Resume calculations'),function () {
+					return f.action('pause',{paused:false}).then(function () { location.reload(); });
+				}) : go]));
+		if (data.planning_available) root.append(box('card tp-quick',[
+			box('row',[cards.icon('edit'),box('name',[_('Wireless planning')])]),f.link('floorplan',_('Open floor plan'))]));
+		root.append(f.more(_('Advanced settings'),[
 			warning,box('row tp-between',[box('row',[scope,maps.length || stale ? mapSelect : '',run]),box('row',[
 				btn(_('Import survey'),importSurvey),btn(data.paused ? _('Resume calculations') : _('Pause calculations'),function () {
 					return f.action('pause',{paused:!data.paused}).then(function () { location.reload(); });
 				})])]),result,devices,
 			cards.section(_('Scheduled recommendations'),history.length ? history.slice().reverse().map(function (entry) {
 				return f.more(f.when(entry.at)+(entry.floorplan ? ' · '+_('Wireless planning')+' r'+entry.floorplan.revision : ''),recommendations(entry.rows,data.devices));
-			}) : [box('muted',[_('No scheduled calculations yet')])]));
+			}) : [box('muted',[_('No scheduled calculations yet')])])],!!requested));
 		draw();
+		root.id = 'tuning';
+		if (requested || location.hash === '#tuning')
+			requestAnimationFrame(function () { root.scrollIntoView({block:'start'}); });
 		return root;
-	},
-	handleSave:null,handleSaveApply:null,handleReset:null
+	}
 });

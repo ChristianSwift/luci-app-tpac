@@ -300,15 +300,18 @@ function eventInfo(ev) {
 function eventRows(items, compact) {
 	if (!items.length) return box('empty', [icon('pulse'), _('No events')]);
 	return box('events', items.map(function (item) {
+		if (item.active && item.card) return item.card();
 		var when = item.time ? E('time', { 'class':'tp-number', title:item.original && item.original !== item.time ?
 			item.time + ' · ' + _('Controller time') + ' ' + item.original : item.time,
 			datetime:item.time.replace(' ', 'T') }, [compact ? item.time.slice(5,16) : item.time]) :
 			box('number', [item.id == null ? '' : '#' + item.id]);
-		return box('event', [
+		var content = [
 			box('tile tp-' + item.tone, [icon(item.icon)]),
 			box('stack', [box('event-name', [item.title]), item.details ? box('muted', [item.details]) : '']),
 			when
-		]);
+		];
+		return item.open ? E('button',{type:'button','class':'tp-event tp-task-event',click:item.open},content) :
+			box('event',content);
 	}));
 }
 
@@ -350,7 +353,7 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=040a2' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=040a13' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, hint: hint, heading: heading, badge: badge, section: section,

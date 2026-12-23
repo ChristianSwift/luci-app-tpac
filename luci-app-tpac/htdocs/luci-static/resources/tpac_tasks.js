@@ -1,7 +1,6 @@
 'use strict';
-'require view';
+'require baseclass';
 'require ui';
-'require poll';
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
 'require tpac_fleet as f';
@@ -64,7 +63,9 @@ function timers(data, refresh) {
 	});
 	if (!data.clock_ready) list.unshift(box('problem',[_('Schedules paused until the controller clock is synchronized.')]));
 	if (!list.length) list.push(box('muted',[_('No schedules')]));
-	return cards.section(_('LED schedules'),list,btn(_('New schedule'),function () { schedule(data,null,refresh); },'cbi-button-action'));
+	return box('column',[box('row',[btn(_('New schedule'),function () {
+		schedule(data,null,refresh);
+	},'cbi-button-action')]),box('column',list)]);
 }
 
 
@@ -94,7 +95,14 @@ function jobCard(job,data,refresh) {
 			return f.action('rollback',{job:job.id,revision:data.revision,targets:[row.identity]}).then(function (plan) { f.review(plan,data); });
 		}));
 		if (d?.blocked === job.id) actions.push(btn(_('Acknowledge recovery'),function () { return act('acknowledge',true,row.identity); }));
-		actions.push(f.link('logs',_('Logs'),'ap='+encodeURIComponent(row.identity)));
+		var events = f.link('logs',_('Event log'),'ap='+encodeURIComponent(row.identity));
+		events.addEventListener('click',function (e) {
+			if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+			e.preventDefault();
+			location.hash = events.hash;
+			location.reload();
+		});
+		actions.push(events);
 		return box('op-entry',[box('row tp-between',[box('row',[E('strong',{},[d?.name || row.name]),
 			row.identity === job.pilot ? cards.badge(_('Pilot AP'),'blue') : '', f.badge(row.state)]),box('row',actions)]),
 			row.reason ? box('problem',[tr.message(row.reason)]) : '',
@@ -102,56 +110,55 @@ function jobCard(job,data,refresh) {
 	});
 	var status = box('row',[f.badge(job.state),job.remaining != null ? box('number',[_('%s s remaining').format(job.remaining)]) : '']);
 	var header = box('row',[mode[job.mode],box('number',[f.when(job.created)]),status]);
-	var el = current ? cards.section(header,rows) : f.more(header,rows,location.hash.slice(1) === job.id);
+	var el = cards.section(header,rows);
 	if (job.reason) el.append(box('muted',[tr.message(job.reason)]));
 	el.id = job.id;
 	return el;
 }
 
-return view.extend({
-	load:function () { return f.load(); },
-	render:function (data) {
-		var root = cards.root('jobs'), tasks = box('column'), plans = box('column'), history = box('column');
-		var busy = false, previous = '', last = 0;
-		function draw(next) {
-			data = next;
-			var current = data.jobs.filter(function (j) { return !ended.includes(j.state); });
-			var old = data.jobs.filter(function (j) { return ended.includes(j.state); });
-			var stamp = JSON.stringify([data.jobs,data.revision,data.clock_ready,data.devices.map(function (d) { return [d.timer,d.blocked]; })]);
-			if (previous === stamp) return;
-			previous = stamp;
-			var opened = new Set(Array.from(history.querySelectorAll('details[open]')).map(function (el) { return el.id; }));
-			tasks.replaceChildren.apply(tasks,current.map(function (j) { return jobCard(j,data,refresh); }));
-			tasks.hidden = !current.length;
-			plans.replaceChildren(timers(data,refresh));
-			var records = old.map(function (j) {
-				var el = jobCard(j,data,refresh);
-				if (opened.has(j.id)) el.open = true;
-				return el;
-			});
-			if (data.audit.length) records.push(f.more(_('Change log'),data.audit.slice().reverse().map(function (r) {
-				return box('row tp-between',f.parts([f.when(r.at),r.source === 'luci' ? 'LuCI' : 'ISAPI',
-					{pause:_('Radio optimization'),save:_('Save settings'),acknowledge:_('Acknowledge recovery')}[r.action] || '—',
-					'#'+r.revision]));
-			})));
-			history.replaceChildren(cards.section(_('Task history'),records.length ? records : [box('muted',[_('No tasks yet')])]));
-		}
-		function refresh() {
-			if (busy) return;
-			busy = true;
-			return f.load().then(draw).finally(function () { busy = false; });
-		}
-		root.append(box('row tp-between',[box('title',[_('Tasks')]),box('row',[f.link('groups',_('AP groups')),
-			f.link('tuning',_('Radio optimization')),btn(_('Refresh'),refresh,'',true)])]),tasks,plans,history);
-		draw(data);
-		function tick() {
-			if (!root.isConnected) { poll.remove(tick); return; }
-			if (document.hidden || performance.now() < last) return;
-			last = performance.now() + (tasks.hidden ? 9500 : 1400);
-			return refresh().catch(f.notify);
-		}
-		requestAnimationFrame(function () { if (root.isConnected) poll.add(tick,2); });
-		return root;
-	},
-	handleSave:null,handleSaveApply:null,handleReset:null
-});
+function records(data, refresh) {
+	var names = new Map(data.devices.map(function (d) { return [d.identity,d.name]; }));
+	var mode = {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED schedule'),rollback:_('Rollback')};
+	var rows = data.jobs.map(function (job) {
+		var at = job.updated || job.created, title = mode[job.mode] || _('Tasks');
+		var issue = ['partial','paused','interrupted','recovery_failed'].includes(job.state);
+		var details = job.rows.map(function (row) { return names.get(row.identity) || row.name || row.identity; }).join(' · ');
+		var status = f.badge(job.state).textContent;
+		var item = {category:'tasks', timestamp:at, time:f.when(at), issue:issue,
+			title:title+' · '+status, details:details, icon:'pulse', tone:issue ? 'bad' : 'blue',
+			task:job.id, active:!ended.includes(job.state),
+			search:[title,status,details,job.id,job.state,f.when(at),job.source,
+				job.rows.map(function (row) { return row.identity; }).join(' ')].join(' ').toLowerCase()};
+		item.card = function () { return jobCard(job,data,refresh); };
+		item.open = function () {
+			ui.showModal(_('Task history'),[box('column tpac',[item.card(),
+				box('row tp-modal-actions',[btn(_('Close'),ui.hideModal,'',true)])])]);
+		};
+		return item;
+	});
+	return rows.concat(data.audit.map(function (entry) {
+		var title = {pause:_('Radio optimization'),save:_('Save settings'),acknowledge:_('Acknowledge recovery')}[entry.action] || _('Change log');
+		var details = [entry.source === 'luci' ? 'LuCI' : 'ISAPI','#'+entry.revision].join(' · ');
+		return {category:'config',timestamp:entry.at,time:f.when(entry.at),icon:'edit',tone:'green',title:title,
+			details:details,search:[title,details,f.when(entry.at)].join(' ').toLowerCase()};
+	}));
+}
+
+function mount() {
+	var root = cards.root('schedules'), body = box('column'), busy;
+	var panel = f.more(_('LED schedules'),[body]);
+	panel.id = 'led-schedules';
+	root.append(panel);
+	function refresh() {
+		if (busy) return busy;
+		busy = f.load().then(function (data) {
+			body.replaceChildren(timers(data,refresh));
+		}).catch(function (err) {
+			body.replaceChildren(box('problem',[err.message]));
+		}).finally(function () { busy = null; });
+		return busy;
+	}
+	panel.addEventListener('toggle',function () { if (panel.open) refresh(); });
+	return root;
+}
+return baseclass.extend({mount:mount,load:f.load,records:records});

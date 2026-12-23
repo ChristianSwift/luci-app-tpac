@@ -6,7 +6,7 @@ const root = __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/';
 const read = file => fs.readFileSync(root + file,'utf8');
 const client = read('view/tpac/clients.js');
 const lang = fs.readFileSync(require('./components') + '/luci-i18n-tpac-zh-cn/po/zh_Hans/tpac.po','utf8');
-for (const file of ['tpac_fleet.js','tpac_diagnostics.js','view/tpac/groups.js','view/tpac/jobs.js','view/tpac/tuning.js','view/tpac/profiles.js','view/tpac/overview.js','tpac_ui.js','tpac_radio.js','tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
+for (const file of ['tpac_fleet.js','tpac_diagnostics.js','view/tpac/groups.js','tpac_tasks.js','tpac_tuning.js','view/tpac/profiles.js','view/tpac/overview.js','tpac_ui.js','tpac_radio.js','tpac_dhcp.js','view/tpac/clients.js','view/tpac/settings.js','view/tpac/aps.js','tpac_topology.js']) {
 	for (const [,label] of read(file).matchAll(/_\('([^']+)'\)/g))
 		assert.ok(lang.includes('msgid "'+label+'"\nmsgstr "'),file+' - '+label);
 }

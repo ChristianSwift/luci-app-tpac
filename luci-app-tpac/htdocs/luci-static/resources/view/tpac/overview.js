@@ -102,7 +102,7 @@ return view.extend({
 			var ok = devices && status.ok !== false;
 			dom.content(health, [ok ? cards.badge(_('Running'),'good') :
 				cards.badge(tr.error(devices ? status : aps, _('Unreachable')), 'bad')]);
-			if (aps.task_attention) health.appendChild(cards.link('jobs',_('Task needs attention')));
+			if (aps.task_attention) health.appendChild(cards.link('logs',_('Task needs attention')));
 			data = payload;
 			count.textContent = status.profiles ?? '—';
 			var now = new Date();

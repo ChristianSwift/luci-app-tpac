@@ -272,7 +272,7 @@ return view.extend({
 						box('column',[box('row',[cards.badge(d.connected ? _('Online') : _('Offline'),d.connected ? 'good' : 'neutral'),
 							d.enrollment === 'review' ? cards.badge(_('Review membership'),'warn') : '',
 							d.enrollment === 'preview' ? cards.badge(_('Settings pending review'),'warn') : '',
-							d.blocked ? f.link('jobs',_('Check recovery'),d.blocked) : '']),
+							d.blocked ? f.link('logs',_('Check recovery'),d.blocked) : '']),
 							box('muted',[d.profiles.map(function (p) { return p === 'default' ? _('Default profile') : p; }).join(' · ')]),
 							f.inheritance(d,cfg)]),
 						box('row',[d.radios.some(function (r) { return r.desired; }) ?
@@ -294,13 +294,13 @@ return view.extend({
 				btn(_('Edit'),function () { edit(data,'templates',key); })]);
 		});
 		root.append(box('row tp-between',[box('title',[_('AP groups')]),box('row',[
-			f.link('tuning',_('Radio optimization')),f.link('jobs',_('Tasks')),btn(_('New group'),function () {
+			f.link('aps',_('Access points')),btn(_('New group'),function () {
 				edit(data,'groups',null,Array.from(picked));
 			},'cbi-button-action')])]),
 			box('row tp-between',[box('row',[search,groupFilter]),selection]),result,
-			cards.section(_('Model templates'),templates,box('row',[
+			f.more(_('Advanced settings'),[cards.section(_('Model templates'),templates,box('row',[
 				btn(_('Global defaults'),function () { edit(data,'defaults','global'); }),
-				btn(_('New template'),function () { edit(data,'templates'); })])));
+				btn(_('New template'),function () { edit(data,'templates'); })]))]));
 		draw(); update();
 		if (hash.get('edit') && cfg.groups[hash.get('edit')]) edit(data,'groups',hash.get('edit'));
 		if (hash.get('new') === '1') edit(data,'groups',null,Array.from(picked));

@@ -256,7 +256,7 @@ function attach(tile) {
 			toggle.title = toggle.textContent;
 			if (!summary) refresh();
 		},_('Summary'));
-		attention = go('jobs',_('Task needs attention'));
+		attention = go('logs',_('Task needs attention'));
 		attention.hidden = true;
 		tools.append(picker,switcher,toggle,attention,go('overview',_('Expand')));
 		root.append(tools);
@@ -333,7 +333,7 @@ function attach(tile) {
 			update(res.devices,res.distribution);
 			attention.hidden = !res.task_attention;
 			if (res.task_attention)
-				attention.href = L.url('admin','services','tpac','jobs')+'#'+encodeURIComponent(res.task_attention.id);
+				attention.href = L.url('admin','services','tpac','logs')+'#'+encodeURIComponent(res.task_attention.id);
 			root.hidden = false;
 			if (!summary) tile.classList.add('td-rich');
 		}).catch(function () {

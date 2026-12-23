@@ -678,3 +678,22 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 	.tpac .tp-op-diff > :first-child { grid-column:1/-1; }
 	.tpac.tp-op-modal { width:100%; }
 }
+
+.tpac .tp-quick { display:flex; flex-flow:row wrap; align-items:center; justify-content:space-between; gap:16px; }
+.tpac .tp-quick .tp-stack { min-width:0; flex:1; }
+.tpac .tp-quick-icon { display:grid; place-items:center; width:46px; height:46px; border-radius:14px; color:var(--ink); background:var(--tint); }
+.tpac .tp-quick-icon .tp-icon { width:26px; height:26px; }
+@media(max-width:580px) { .tpac .tp-quick > button { width:100%; } }
+
+.tpac .tp-tuning { border-top:1px solid var(--edge); margin-top:6px; padding-top:22px; scroll-margin-top:84px; }
+#view-tpac-schedules > details {
+	background:var(--surface); border:1px solid var(--edge); border-radius:var(--radius,10px); padding:14px 16px;
+}
+#view-tpac-schedules { margin-block:16px; }
+#view-tpac-logs button.tp-task-event {
+	width:100%; background:none; color:inherit; text-align:start; font:inherit; border:0;
+	border-radius:0; cursor:pointer; white-space:normal; height:auto; box-shadow:none;
+}
+#view-tpac-logs .tp-event + button.tp-task-event { border-top:1px solid var(--edge); }
+#view-tpac-logs button.tp-task-event:hover { background:var(--inset); }
+#view-tpac-logs button.tp-task-event .tp-event-name::after { content:' ›'; color:var(--secondary); }

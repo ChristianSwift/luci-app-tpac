@@ -266,6 +266,7 @@ class Operations:
                     profiles=sorted(self.names()), auto_bind=sorted(self.c._auto_bind),
                     paused=self.state["paused"], audit=self.state["audit"][-20:],
                     manual=self.state["manual"], jobs=[jobs.public(x, self.c) for x in self.state["jobs"]],
+                    planning_available=floorplans.installed(),
                     floorplans=floorplans.listing(self) if floorplans.installed() else [],
                     migrated=self.rev > 0, storage_error=self._error)
 
@@ -366,7 +367,25 @@ class Operations:
             private["inventory"] = self.inventory_stamp()
             if predictions is not None:
                 public["floorplan"] = private["floorplan"] = copy.deepcopy(ref)
-            solutions = tuning.solve(devices, planning.policy_map(cfg, devices), self.samples, targets, now,
+            policies = planning.policy_map(cfg, devices)
+            if data.get("automatic") is True:
+                # One fresh trial per preview. Never change saved policy or
+                # combine changes based on an outdated neighbor inventory.
+                n = data.get("number")
+                require(len(targets) == 1 and type(n) is int and n in (1, 2))
+                key = targets[0]
+                due = {(key, n)}
+                private["automatic"] = True
+                policy = policies.get((key, n))
+                if policy is not None:
+                    effective, _ = fleet.resolved(cfg, key, devices[key])
+                    for field in ("channel", "power"):
+                        if "radio/%d/%s" % (n, field) not in effective:
+                            policy.setdefault(field, "auto")
+                    policy["allow_width"] = False
+                    if not jobs.idle_band(devices[key], n):
+                        policy["frozen"] = True
+            solutions = tuning.solve(devices, policies, self.samples, targets, now,
                                      predictions, due)
         if mode == "timer":
             require(self._clock_ready(), "Waiting for clock synchronization")

@@ -38,9 +38,10 @@ for (const name of fs.readdirSync(path.join(ui, 'tpac_floorplan')).filter(f=>f.e
     assert.doesNotMatch(code, /\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\s*\(/, name);
 }
 for (const name of ['groups','jobs','tuning']) {
-    const src = read(base, 'htdocs/luci-static/resources/view/tpac', name+'.js');
+    const src = read(base, 'htdocs/luci-static/resources', {groups:'view/tpac/groups.js',jobs:'tpac_tasks.js',tuning:'tpac_tuning.js'}[name]);
     for (const m of src.matchAll(/_\('([^']+)'\)/g)) texts.add(m[1]);
 }
 const missing = [...texts].filter(text=>!translations.get(text));
 assert.deepEqual(missing, []);
 console.log(calls.length+' floor plan calls, ACL isolation and '+texts.size+' translated labels OK');
+assert.equal(menu['admin/services/tpac/floorplan'].title,undefined);

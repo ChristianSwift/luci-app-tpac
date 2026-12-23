@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require tpac_tasks as taskPanels';
 'require form';
 'require rpc';
 'require ui';
@@ -232,11 +233,11 @@ return view.extend({
 
 		return m.render().then(function (node) {
 			var sections = node.querySelectorAll('.cbi-section');
-			if (sections.length < 3) return E([], [node, dhcpInfo, identification]);
+			if (sections.length < 3) return E([], [node, dhcpInfo, taskPanels.mount(), identification]);
 			sections[1].appendChild(dhcpInfo);
 			var api = sections[2], title = api.querySelector('h3');
 			var panel = E('details', { 'class': 'tp-api' }, [E('summary', {}, [_('ISAPI')])]);
-			api.before(identification,panel);
+			api.before(taskPanels.mount(),identification,panel);
 			if (title) title.remove();
 			panel.appendChild(api);
 			return node;

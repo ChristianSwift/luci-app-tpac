@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require tpac_tuning as optimization';
 'require tpac_fleet as fleet';
 'require rpc';
 'require ui';
@@ -364,9 +365,13 @@ function manageAPs(view, profile, devices, refresh) {
 	]);
 }
 
+// LuCI aliases retain the old address and omit the active tab.
+if (typeof location !== 'undefined' && /\/tuning\/?$/.test(location.pathname))
+	location.replace(L.url('admin','services','tpac','profiles') + location.search + (location.hash || '#tuning'));
+
 return view.extend({
 	load: function () {
-		return Promise.all([callProfiles(), callAps()]);
+		return Promise.all([callProfiles(), callAps(), optimization.load().catch(function (err) { return {error:err.message}; })]);
 	},
 
 	render: function (data) {
@@ -505,6 +510,7 @@ return view.extend({
 				importArea
 			])
 		]);
+		if (data[2]) root.append(data[2].error ? box('problem',[data[2].error]) : optimization.render(data[2]));
 		// A slot can be reused by other profiles. Never open an ambiguous match.
 		if (typeof location !== 'undefined' && location.hash && L.hasViewPermission() === true) {
 			var params = new URLSearchParams(location.hash.slice(1));
