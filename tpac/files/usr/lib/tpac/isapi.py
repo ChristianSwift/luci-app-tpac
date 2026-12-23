@@ -110,6 +110,8 @@ class IsapiApp:
         self.firmware_dir = self.state_dir / "firmware"
         self.client_names = ClientNameStore(self.state_dir / "tpac_client_names.json")
         self.identification = Identification(controller, self.state_dir, "br-lan")
+        if hasattr(controller, "radios"):
+            controller.radios.capability_snapshot = self.identification.read
         self._latest_cache: dict[tuple[str, str], tuple[Any, float]] = {}
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()

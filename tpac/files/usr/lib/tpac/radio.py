@@ -29,6 +29,23 @@ VERIFIED = {
 }
 
 
+# This firmware accepts these wire fields but does not report their
+# effective values. Keep them separate from verified operating choices.
+EXPERIMENTAL = ("max_clients", "wmm", "short_gi", "dtim", "rts")
+
+
+def choices(number):
+    options = dict(VERIFIED[number])
+    for key in EXPERIMENTAL:
+        if key in RANGES:
+            low, high = RANGES[key]
+            options[key] = dict(min=low, max=high)
+        else:
+            options[key] = [True, False]
+    options["max_clients"]["default"] = defaults(number)["max_clients"]
+    return options
+
+
 def supported(device, country):
     return (tuple(device.get(k) for k in ("model", "hardware", "firmware")) == MODEL
             and country in (None, "", "CN") and device.get("max_radios") == 2)
@@ -50,7 +67,7 @@ def validate(number, values, *, writable=False):
     for key, value in values.items():
         if type(value) is not type(base[key]):
             raise ValueError("Invalid radio value")
-        if writable and (key not in VERIFIED[number] or value not in VERIFIED[number][key]):
+        if writable and key not in EXPERIMENTAL and value not in VERIFIED[number].get(key, ()):
             raise ValueError("Unsupported radio setting")
         if key in RANGES and value != base[key] and not RANGES[key][0] <= value <= RANGES[key][1]:
             raise ValueError("Radio value out of range")

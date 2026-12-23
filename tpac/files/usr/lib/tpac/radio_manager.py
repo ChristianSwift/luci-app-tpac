@@ -7,6 +7,7 @@ import time
 import uuid
 
 from . import control, radio
+from .identification import device_key
 from . import wifi_profile as wp
 
 LOG = logging.getLogger("tpac.radio")
@@ -44,6 +45,7 @@ class RadioManager:
 
     def __init__(self, controller):
         self.c = controller
+        self.capability_snapshot = lambda: {}
         self.good = {}
         self.templates = {}
         self.active = {}
@@ -165,11 +167,35 @@ class RadioManager:
         return True
 
     def _options(self, key, n):
-        allowed = copy.deepcopy(radio.VERIFIED[n])
-        channels = self.c._devices[key].get("channels")
+        allowed = copy.deepcopy(radio.choices(n))
+        device = self.c._devices[key]
+        channels = device.get("channels")
+        # Only a matching verified profile may narrow an existing binding.
+        # FAT-only values, whole-device totals and ambiguous variants are advisory.
+        stored = self.capability_snapshot().get("caps", {}).get(key)
+        if stored and stored[0] == device_key(device) and stored[1].get("matched"):
+            specs = stored[1].get("specifications", [])
+            if len(specs) == 1 and specs[0].get("scope") == "FIT":
+                band = radio.BANDS[n].split()[0]
+                limit = specs[0].get("clients", {}).get(band)
+                if type(limit) is int and limit > 0:
+                    bounds = allowed["max_clients"]
+                    bounds["max"] = min(bounds["max"], limit)
         if channels and "channel" in allowed:
             allowed["channel"] = [v for v in allowed["channel"] if v in channels]
         return allowed
+
+    def _check_options(self, key, n, patch):
+        radio.validate(n, patch, writable=True)
+        allowed = self._options(key, n)
+        for field, value in patch.items():
+            spec = allowed[field]
+            if isinstance(spec, dict):
+                if value == spec.get("default") or spec["min"] <= value <= spec["max"]:
+                    continue
+            elif value in spec:
+                continue
+            raise ValueError("Unsupported radio setting")
 
     def describe(self, key, device, networks):
         session = self._link(key)
@@ -255,6 +281,7 @@ class RadioManager:
                               desired=cfg, ack=readings.acks.get(n) if readings else None,
                               observed=observed, observed_at=sample[1] if sample else None,
                               source="ap_resource" if observed else None, condition=reason,
+                              defaults=radio.defaults(n) if ready and cfg else {},
                               allowed=self._options(key, n) if ready and cfg else {}, ssids=ssids,
                               can_apply=bool(idle and delivered and cfg and self._healthy(
                                   readings, current, networks, n if not cfg["enabled"] else None)),
@@ -280,6 +307,7 @@ class RadioManager:
             if not patch or name in items or len(items) >= MAX_TEMPLATES:
                 raise ValueError("Invalid or duplicate radio template")
             radio.template(n, patch)
+            self._check_options(key, n, patch)
             new[name] = dict(number=n, patch=dict(patch))
         self.templates[key] = new
         try:
@@ -301,12 +329,12 @@ class RadioManager:
             patch = item["patch"]
         if not patch:
             raise ValueError("Invalid radio fields")
-        radio.validate(n, patch, writable=True)
-        allowed = self._options(key, n)
-        if any(v not in allowed[k] for k, v in patch.items()):
-            raise ValueError("Unsupported radio setting")
+        self._check_options(key, n, patch)
         old = config[n]
         target = dict(old, **patch)
+        # A full radio bundle also resends the inherited channel.
+        if target["enabled"] and target["channel"] not in self._options(key, n)["channel"]:
+            raise ValueError("Unsupported radio setting")
         radio.combination(target)
         diff = {k: [old[k], v] for k, v in patch.items() if v != old[k]}
         if (not target["enabled"] and not config[3-n]["enabled"]

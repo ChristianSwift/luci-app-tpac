@@ -13,6 +13,7 @@ var paths = {
 	clients: 'M4 4h12a1 1 0 0 1 1 1v3M11 16H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M7 20h4m-2-4v4M15 10h5a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1m2.5 8h.1',
 	scan: 'M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4m0 6v4q0 2-2 2h-4m-6 0H5q-2 0-2-2v-4M8 12h8m-4-4v8',
 	pulse: 'M2 12h5l3-8 4 16 3-8h5',
+	reset: 'M3 4v6h6M3 10a9 9 0 1 1 2 8',
 	refresh: 'M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-14-4M4 14a8 8 0 0 0 14 4',
 	info: 'M12 2.75a9.25 9.25 0 1 0 0 18.5a9.25 9.25 0 1 0 0-18.5M12 11v5.25M12 7.8v.25',
 	down: 'M6.5 9.25 12 14.75l5.5-5.5',
@@ -346,7 +347,7 @@ return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=030.2' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=030.4' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, hint: hint, heading: heading, badge: badge, section: section,

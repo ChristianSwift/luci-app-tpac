@@ -78,17 +78,23 @@ echo "$backup"
 
 ## AP 能力档案
 
-第一份档案对应 TL-AP1308GI-PoE，硬件 2.0，固件 `1.0.2 Build 20180831 Rel.15`。2026-12-21 在 OpenWrt 24.10.8 和 TPAC 0.1.0-18 上记录了 VLAN 208 的无线与 LAN 1 连通验证。档案中的 LAN 1–4 整体能力和两个射频的信道、带宽与模式仍属实验记录。每频段 7 个 SSID 是控制器上限。频段导航和漫游能力尚未确认。
+**接入点 → 能力档案 → 厂商规格** 展示 [TP-LINK 中国商用 AP 目录](https://smb.tp-link.com.cn/product.html?classid=126&typeid=1) 的公开资料。2026-12-23 快照覆盖 281 个产品页、277 个名称（含颜色和外观版本）。点击编号打开原始规格页。同名不同页分开展示。设备型号只忽略大小写和首尾空格，避免把类似名称或不同后缀合并。厂商未注明的参数不作推断。
+
+最大关联数、推荐带机量和最大无线带机量分别显示。FAT 规格适用于独立模式。以 TL-AP1308GI-PoE 为例，厂家在 FAT 模式列出每频段 100 个客户端和 8 个 SSID，TPAC 仍限制每频段 7 个 SSID。功率调节步长不能推导出发射功率范围。
+
+首次使用需安装含此功能的开发包，旧引擎无法展示新增字段。之后在设备识别设置中选开发渠道并保存，点击更新，或启用每周自动更新。厂商规格随识别库一起切换及回退。识别库不能授予射频写权限。仅在硬件及固件精确匹配、单一来源明确标注 FIT 和分频段关联上限时，控制器才会进一步收紧客户端数。
+
+第一份实测档案对应 TL-AP1308GI-PoE，硬件 2.0，固件 `1.0.2 Build 20180831 Rel.15`。2026-12-21 在 OpenWrt 24.10.8 和 TPAC 0.1.0-18 上记录了 VLAN 208 的无线与 LAN 1 连通验证。档案中的 LAN 1–4 整体能力和两个射频的信道、带宽与模式仍属实验记录。每频段 7 个 SSID 是控制器上限。频段导航和漫游能力尚未确认。
 
 **有线 VLAN 的验证范围仅限连接稳定后。** 样机重新加入控制器时，LAN 1 的流量曾短暂出现在默认网络，约 4 秒后重新经过 VLAN 208。不能依靠该端口在重新入网期间维持持续隔离。
 
-匹配依据为控制器记录的型号、硬件、完整固件字符串和射频编号。JOIN 声明、控制器默认值和历史实测分开展示。固件变更、射频数量冲突、AP 上报的终端射频编号与档案不符或型号未知时，不沿用原有验证结论。没有连接终端的射频仍可匹配档案。0.2.0 的能力档案始终只读。客户端名称、分类和手动指定的型号都不会影响 AP 收养、网口或无线配置的兼容检查。射频写入留待后续版本。
+匹配依据为控制器记录的型号、硬件、完整固件字符串和射频编号。JOIN 声明、控制器默认值和历史实测分开展示。固件变更、射频数量冲突、AP 上报的终端射频编号与档案不符或型号未知时，不沿用原有验证结论。没有连接终端的射频仍可匹配档案。0.2.0 的能力档案始终只读。客户端名称、分类和手动指定的型号都不会影响 AP 收养、网口或无线配置的兼容检查。射频写入由[射频管理](radio.md)单独校验。
 
 [![合成 AP 上报与能力档案的验证范围](screenshots/identification-ap.png)](screenshots/identification-ap.png)
 
 ## 更新和回退
 
-在 **服务 → TPAC → 设置 → 设备识别** 中选择渠道并保存。从识别包 0.2.0-2 起，下载地址迁至独立仓库。旧包需先升级。稳定版读 GitHub 的 main，开发版读 codex/0.2.0。两种渠道均已启用，日常使用建议选择稳定版。每周自动更新默认关闭。启用后会记录上次在线尝试时间，重启后最早等 5 分钟再尝试。在线更新只从固定的 GitHub 原始文件地址通过 HTTPS 获取数据库，不附带客户端或 AP 数据。
+在 **服务 → TPAC → 设置 → 设备识别** 中选择渠道并保存。从识别包 0.2.0-2 起，下载地址迁至独立仓库。旧包需先升级。稳定版读 GitHub 的 main，新版识别包的开发渠道读 codex/0.3.0。两种渠道均已启用，日常使用建议选择稳定版。每周自动更新默认关闭。启用后会记录上次在线尝试时间，重启后最早等 5 分钟再尝试。在线更新只从固定的 GitHub 原始文件地址通过 HTTPS 获取数据库，不附带客户端或 AP 数据。
 
 断网时将可信的 `devices.db` 复制到 `/etc/tpac/identification/incoming.db`，选择「应用本地数据库」。操作前校验文件来源，成功后可移走导入文件。数据库内的 SHA-256 用于检出损坏，不提供独立的发布者签名。
 
@@ -96,7 +102,7 @@ echo "$backup"
 
 ## 构建离线库
 
-日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.22.3`，包含 131 条设备规则、6 条主机名精确匹配规则、4 种 DHCP 指纹和 40,194 个可用的 24 位前缀，文件为 777,783 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/main/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
+日常 CI 直接使用已提交的 `devices.db`，构建时无需下载 IEEE 列表。库版本为 `2026.12.23.1`，包含 131 条设备规则、6 条主机名精确匹配规则、4 种 DHCP 指纹和 40,194 个可用的 24 位前缀，文件为 837,096 字节。原始 [IEEE MA-L CSV](https://standards-oui.ieee.org/oui/oui.csv) 的 SHA-256 为 `1b65f6ac86316ccf7901830c105231785071218ea45c6a7cf2ccc45aebe7d29f`。仅编入前缀和注册机构名称，过滤本地管理、组播、保留及有歧义的条目。来源和再分发说明见 [NOTICE](https://github.com/ChristianSwift/tpac-device-identification/blob/main/tpac-device-identification/files/usr/lib/tpac_identification/NOTICE) 与 [ieee-data 版权记录](https://metadata.ftp-master.debian.org/changelogs/main/i/ieee-data/unstable_copyright)。
 
 更新时保存 CSV 快照及校验值，修改 [规则及版本号](https://github.com/ChristianSwift/tpac-device-identification/blob/main/tpac-device-identification/data/rules.json)，然后在识别包独立仓库根目录执行以下命令。直接使用最新 CSV 可能得到不同的索引和摘要。
 

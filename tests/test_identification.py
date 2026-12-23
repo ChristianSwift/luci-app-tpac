@@ -61,6 +61,7 @@ class Rules(unittest.TestCase):
 
     def test_db_reproducible_metadata_and_limits(self):
         source = json.loads((ID_ROOT / "tpac-device-identification/data/rules.json").read_text())
+        source["ap_catalog"] = json.loads((ID_ROOT / "tpac-device-identification/data/ap-catalog.json").read_text())
         self.assertEqual(self.db.meta, dict(source, oui_sha256=self.db.meta["oui_sha256"]))
         self.assertGreater(self.db.count, 30000)
         self.assertLess(self.db.path.stat().st_size, 2_000_000)
@@ -101,7 +102,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(out["evidence"]["brand"][0]["source"],"manual")
 
     def test_fixed_download_endpoints(self):
-        for channel, branch in (("stable", "main"), ("preview", "codex/0.2.0")):
+        for channel, branch in (("stable", "main"), ("preview", "codex/0.3.0")):
             with patch("http.client.HTTPSConnection") as https:
                 response = https.return_value.getresponse.return_value
                 response.status = 200

@@ -38,6 +38,11 @@ function format(key,value) {
 	return String(value) + ({power:' dBm',width:' MHz',beacon:' TU',rts:' B'}[key] || '');
 }
 
+function accepts(spec,value) {
+	if (Array.isArray(spec)) return spec.includes(value);
+	return !!spec && Number.isInteger(value) && (value === spec.default || value >= spec.min && value <= spec.max);
+}
+
 function panel(dev) {
 	var box = cards.box, id = dev.identity || dev.base_mac, edit = L.hasViewPermission() === true;
 	var pane = box('column tp-rf-pane'), note = E('div',{role:'status'}), banner = box('rf-banner'), grid = box('rf-grid');
@@ -137,7 +142,15 @@ function panel(dev) {
 		var power = E('button', {type:'button',role:'switch','class':'tp-power',click:function () {
 			if (!power.disabled) { set('enabled',!selected('enabled')); refresh(); }
 		}}, [E('span',{'class':'tp-track','aria-hidden':'true'})]);
-		var heading = box('rf-heading',[box('rf-band',[cards.icon('wifi'),title]),count,readonly,power]);
+		var restore = E('button',{type:'button','class':'tp-rf-tool tp-rf-reset',title:_('Restore defaults'),
+			'aria-label':_('Restore defaults'),click:function () {
+				if (busy || restore.disabled || restore.hidden) return;
+				Object.keys(row.defaults).forEach(function (k) {
+					if (k !== 'enabled' && row.desired[k] != null && accepts(row.allowed[k],row.defaults[k])) set(k,row.defaults[k]);
+				});
+				refresh();
+			}},[cards.icon('reset')]);
+		var heading = box('rf-heading',[box('rf-band',[cards.icon('wifi'),title]),count,readonly,restore,power]);
 		var ssids = box('rf-networks'), rescan = box('rf-rescan'), alert = E('div',{'class':'tp-rf-alert',role:'status'});
 		var basic = box('rf-fields'), advanced = box('rf-fields'), report = box('rf-report');
 		var extra = box('rf-extra',[advanced]);
@@ -223,6 +236,8 @@ function panel(dev) {
 				});
 			} else label = _('Rebuild SSIDs on this radio');
 			if (action !== 'save') {
+				if (action === 'apply' && data.diff.wmm && !data.diff.wmm[1])
+					body.append(box('rf-caution',[cards.icon('alert'),help.wmm]));
 				affected = box('rf-affected');
 				body.append(box('rf-change',[_('Affected SSIDs'),affected]));
 				body.append(box('rf-caution',[cards.icon('alert'),E('span',{},[action === 'apply' ?
@@ -283,8 +298,18 @@ function panel(dev) {
 		var help = {
 			reject:_('Block new connections below this signal level.'),
 			kick:_('Disconnect clients below this level. Test at the edge of coverage.'),
-			beacon:_('Time between beacons. One TU is 1.024 ms.')
+			beacon:_('Time between beacons. One TU is 1.024 ms.'),
+			max_clients:_('Per radio. Leave blank for AP default.'),
+			wmm:_('Disabling WMM may force legacy rates and 20 MHz.'),
+			short_gi:_('Shorter guard interval for higher data rates.'),
+			dtim:_('Beacon intervals between multicast delivery notifications.'),
+			rts:_('Frame size threshold for RTS/CTS, in bytes.')
 		};
+		var experimental = ['max_clients','wmm','short_gi','dtim','rts'];
+		var optional = box('rf-fields');
+		var optionalGroup = box('rf-experimental',[box('rf-caption',[_('Experimental'),cards.hint(_('Experimental'),
+			_('These settings have no independent AP readback. Test before keeping them.'))]),optional]);
+		extra.append(optionalGroup);
 		var columns = box('rf-line tp-rf-columns',[_('Parameter'),_('Desired'),_('AP readback')].map(function (c) {
 			return E('span',{},[c]);
 		}));
@@ -296,6 +321,7 @@ function panel(dev) {
 			fields[k] = {cell:cell,actual:actual,desired:desired,line:line,delta:delta,label:label,readback:readback};
 			if (k === 'enabled') return;
 			if (['channel','width','mode','power'].includes(k)) basic.append(line);
+			else if (experimental.includes(k)) optional.append(line);
 			else if (help[k]) advanced.append(line);
 		});
 		function arrangeReport(r) {
@@ -378,11 +404,27 @@ function panel(dev) {
 			field.readback.hidden = desired == null && actual == null && !['mode','channel','power'].includes(k);
 			field.readback.classList.toggle('tp-rf-changed',actual != null && desired != null && desired !== actual);
 			if (k === 'enabled') return;
+			var numeric = !Array.isArray(opts) && opts.min != null;
 			var sig = JSON.stringify([edit,opts,desired,name]);
 			if (field.signature !== sig) {
 				field.signature = sig;
-				field.select = null;
-				if (edit && opts.length > 1 && desired != null) {
+				field.select = field.input = null;
+				if (edit && numeric && desired != null) {
+					var range = opts.min+'–'+opts.max;
+					var number = E('input',{id:uid+k,type:'text',inputmode:'numeric',
+						'aria-label':name+' '+labels[k]+' '+range,placeholder:opts.default != null ? _('AP default') : range,
+						title:range,input:function () {
+							if (number.disabled || busy) return;
+							var raw = number.value.trim();
+							var next = /^\d+$/.test(raw) && Number(raw) !== opts.default ? Number(raw) : NaN;
+							if (!raw && opts.default != null) next = opts.default;
+							set(k,next);
+							refresh();
+						}});
+					field.input = number;
+					field.cell.replaceChildren(number);
+				}
+				if (edit && opts.length && desired != null && (opts.length > 1 || !opts.includes(desired))) {
 					var values = opts.slice();
 					if (!values.includes(desired)) values.unshift(desired);
 					var input = E('select',{id:uid+k,'aria-label':name+' '+labels[k],change:function () {
@@ -393,7 +435,12 @@ function panel(dev) {
 					field.cell.replaceChildren(input);
 				}
 			}
-			if (field.select) {
+			if (field.input) {
+				var inputValue = value === opts.default ? '' : String(value);
+				field.input.disabled = !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
+				field.input.setAttribute('aria-invalid',String(!accepts(opts,value)));
+				if (Number.isInteger(value) && field.input.value !== inputValue) field.input.value = inputValue;
+			} else if (field.select) {
 				field.select.disabled = !canChange || !r.desired.enabled || dirty.enabled === false || busy || !!review;
 				var idx = field.values.indexOf(value);
 				if (field.select.selectedIndex !== idx) field.select.selectedIndex = idx;
@@ -414,10 +461,16 @@ function panel(dev) {
 			names = (r.ssids || []).map(function (w) { return w.ssid; });
 			canChange = edit && hasOptions && dev.apply_status === 'confirmed' && !locked && dev.connected;
 			var pending = Object.assign({},desired,dirty), conflict = '', changed = !!Object.keys(dirty).length;
-			var stale = Object.keys(dirty).some(function (k) {
-				return desired[k] !== original[k] || !(allowed[k] || []).includes(dirty[k]);
+			var invalid = Object.keys(dirty).find(function (k) {
+				return allowed[k] && allowed[k].min != null && !accepts(allowed[k],dirty[k]);
 			});
-			if (stale) conflict = _('Radio settings changed, preview again');
+			var stale = Object.keys(dirty).some(function (k) {
+				return desired[k] !== original[k] || !accepts(allowed[k],dirty[k]);
+			});
+			if (invalid) conflict = labels[invalid]+' · '+allowed[invalid].min+'–'+allowed[invalid].max;
+			else if (stale) conflict = _('Radio settings changed, preview again');
+			else if (changed && pending.enabled && allowed.channel && !allowed.channel.includes(pending.channel))
+				conflict = _('Channel unavailable on this AP');
 			else if (pending.mode === 7 && pending.width === 80)
 				conflict = _('For 802.11a/n choose a width below 80 MHz.');
 			else if (pending.mode === 5 && pending.width !== 20)
@@ -442,6 +495,12 @@ function panel(dev) {
 			}
 			count.hidden = !dev.connected || disabled;
 			readonly.hidden = edit && hasOptions || !dev.connected || locked;
+			var resetKeys = Object.keys(r.defaults || {}).filter(function (k) {
+				return k !== 'enabled' && desired[k] != null && accepts(allowed[k],r.defaults[k]);
+			});
+			restore.hidden = !edit || !resetKeys.length;
+			restore.disabled = !canChange || !desired.enabled || 'enabled' in dirty || busy || !!review ||
+				!resetKeys.some(function (k) { return selected(k) !== r.defaults[k]; });
 			power.hidden = !edit || !allowed.enabled || allowed.enabled.length < 2 || desired.enabled == null;
 			power.disabled = !canChange || busy || !!review || Object.keys(dirty).some(function (k) { return k !== 'enabled'; });
 			power.setAttribute('aria-label',name+' '+labels.enabled);
@@ -479,6 +538,7 @@ function panel(dev) {
 			Object.keys(fields).forEach(function (k) { syncField(k,r,allowed[k] || [],name); });
 			basic.hidden = ['channel','width','mode','power'].every(function (k) { return fields[k].line.hidden; });
 			arrangeReport(r);
+			optionalGroup.hidden = experimental.every(function (k) { return fields[k].line.hidden; });
 			more.hidden = Object.keys(help).every(function (k) { return fields[k].line.hidden; });
 			extra.hidden = current !== 'advanced' || more.hidden;
 			statusDetails.hidden = current !== 'report';

@@ -96,6 +96,37 @@ function apHeader(viewSelf, dev) {
 	return header;
 }
 
+function productSpec(spec) {
+	var box = cards.box;
+	var names = {clients:_('Maximum associations'),ssids:_('SSIDs'),mbps:_('Rated speed'),
+		width_mhz:_('Channel widths'),capacity:_('Maximum wireless load'),recommended:_('Recommended wireless load'),
+		load:_('Wireless load')};
+	var features = {reject:_('Weak signal rejection'),kick:_('Weak signal disconnection'),
+		steering:_('Band steering'),limit:_('Client limit'),vlan:'VLAN',tuning:_('Automatic radio tuning'),roaming:_('Roaming')};
+	var fields = [];
+	Object.keys(names).forEach(function(key) {
+		if (!spec[key]) return;
+		var unit = key === 'mbps' ? ' Mbps' : key === 'width_mhz' ? ' MHz' : '';
+		var values = Object.keys(spec[key]).sort().map(function(band) {
+			var n = spec[key][band], parts = band.split('-');
+			var label = band === 'total' ? _('Total') : parts[0] + ' GHz' + (parts[1] ? ' #' + parts[1] : '');
+			return box('row tp-between',[box('muted',[label]),E('strong',{},[(Array.isArray(n) ? n.join('/') : n) + unit])]);
+		});
+		fields.push(cards.fact(names[key],box('stack',values)));
+	});
+	if (spec.step_dbm) fields.push(cards.fact(_('Power adjustment step'),spec.step_dbm + ' dBm'));
+	var standards = [spec.wifi ? 'Wi-Fi ' + spec.wifi : '',spec.standards ? '802.11' + spec.standards.join('/') : ''].filter(Boolean);
+	if (standards.length) fields.push(cards.fact(_('Wireless standards'),standards.join(' · ')));
+	return box('stack tp-spec',[
+		box('row tp-between',[box('inline',[E('strong',{},[_('Manufacturer specifications') + (spec.scope ? ' · ' + spec.scope : '')]),
+			cards.hint(_('Model profile'),_('Model specifications only. FAT applies to standalone mode. Check hardware and firmware versions.'))]),
+			E('a',{href:'https://www.tp-link.com.cn/product_' + Number(spec.id) + '.html?v=specification',target:'_blank',
+				rel:'noopener noreferrer'},['TP-LINK #' + spec.id + ' ↗'])]),
+		box('cap-facts',fields),
+		spec.features ? box('muted',[spec.features.map(function(key) { return features[key]; }).join(' · ')]) : ''
+	]);
+}
+
 function capabilityPanel(cap) {
 	var box = cards.box, join = cap.join || {};
 	var status = {verified:_('Verified on hardware'),declared:_('Reported by AP'),experimental:_('Experimental'),
@@ -128,6 +159,7 @@ function capabilityPanel(cap) {
 			cards.fact(_('Reported by AP') + ' · JOIN', (join.radios_in_use || '—') + ' / ' + (join.max_radios || '—') + ' ' + _('Radios')),
 			cards.fact(_('Reported channels'),(join.channels || []).join(', ') || '—')
 		]) : '',
+		box('column',(cap.specifications || []).map(productSpec)),
 		box('cap-features',radios.concat(rows))
 	]);
 }

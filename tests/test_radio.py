@@ -1066,6 +1066,35 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(seq.sync.action,control.LegacySync.REBUILD)
         self.assertFalse(make_controller(self.state).radios.for_join(self.key,self.s)[1])
 
+    def test_advanced_limits_and_template_guards(self):
+        for n in (1, 2):
+            row = self.state_of_ap()["radio_status"][n - 1]
+            self.assertEqual(row["defaults"], radio.defaults(n))
+            for field, lo, hi in (("max_clients", 1, 100), ("dtim", 1, 255), ("rts", 1, 2347)):
+                spec = row["allowed"][field]
+                self.assertEqual((spec["min"], spec["max"]), (lo, hi))
+                for value in (lo, hi):
+                    self.rpc("preview", number=n, patch={field:value})
+                for value in (lo - 1, hi + 1, True, str(lo), 1.5):
+                    with self.assertRaises(ApiError):
+                        self.rpc("preview", number=n, patch={field:value})
+                    with self.assertRaises(ApiError):
+                        self.rpc("save", number=n, name="Bad", patch={field:value})
+            for field in ("wmm", "short_gi"):
+                self.assertEqual(row["allowed"][field], [True, False])
+                self.assertEqual(self.rpc("preview", number=n, patch={field:False})["diff"][field], [True, False])
+                with self.assertRaises(ApiError):
+                    self.rpc("preview", number=n, patch={field:0})
+            self.assertEqual(row["allowed"]["max_clients"]["default"], 256)
+            self.assertEqual(self.rpc("preview", number=n, patch={"max_clients":256})["phase"], "unchanged")
+        self.c._devices[self.key]["channels"] = [6,36]
+        with self.assertRaises(ApiError):
+            self.rpc("save", number=1, name="Bad", patch={"channel":1})
+        with self.assertRaises(ApiError):
+            self.rpc("preview", number=1, patch={"dtim":2})
+        self.rpc("preview", number=1, patch={"channel":6, "dtim":2})
+        self.assertIsNone(self.s._radio_request)
+
     def test_template_persists_without_commands(self):
         self.rpc("save", number=1, patch=dict(channel=6), name="Office")
         opts = dict(number=1,template="Office")
@@ -1097,6 +1126,26 @@ class RadioTrials(unittest.TestCase):
         self.assertEqual(self.phase(),"cancelling")
         self.answer()
         self.assertEqual(self.phase(),"rolling_back")
+
+    def test_catalog_only_narrows_matching_fit_limit(self):
+        from tpac.identification import device_key
+        manager = self.c.radios
+        spec = dict(scope="FAT", clients={"2.4":32, "5":512})
+        cap = dict(matched=True, specifications=[spec])
+        device = self.c._devices[self.key]
+        manager.capability_snapshot = lambda: snapshot
+        snapshot = {"caps":{self.key:(device_key(device),cap)}}
+        self.assertEqual(manager._options(self.key,1)["max_clients"]["max"],100)
+        spec["scope"] = "FIT"
+        self.assertEqual(manager._options(self.key,1)["max_clients"]["max"],32)
+        self.assertEqual(manager._options(self.key,2)["max_clients"]["max"],100)
+        with self.assertRaises(ValueError):
+            manager._check_options(self.key,1,{"max_clients":33})
+        cap["specifications"].append(spec)
+        self.assertEqual(manager._options(self.key,1)["max_clients"]["max"],100)
+        cap["specifications"].pop()
+        device["firmware"] = "changed"
+        self.assertEqual(manager._options(self.key,1)["max_clients"]["max"],100)
 
     def test_last_band(self):
         self.c.radios.good[self.key] = {1:dict(enabled=False)}

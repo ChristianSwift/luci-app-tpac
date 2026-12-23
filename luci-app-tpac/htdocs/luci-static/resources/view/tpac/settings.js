@@ -79,7 +79,7 @@ function idSection(owner, current) {
 			return b;
 		}
 		var channel = E('select',{},[E('option',{value:'stable'},[_('Stable (main)')]),
-			E('option',{value:'preview'},[_('Development (codex/0.2.0)')])]);
+			E('option',{value:'preview'},[_('Development (codex/0.3.0)')])]);
 		channel.value = values.channel || 'stable';
 		channel.disabled = !writable;
 		var save = button(_('Save identification settings'),function () {
@@ -90,7 +90,7 @@ function idSection(owner, current) {
 				throw Error(_('Check interface name and retention days (1–365)'));
 			return setId(patch).then(function (res) { if (res.ok !== false) dirty = false; return res; });
 		},false,'cbi-button-save');
-		var db = info.version ? info.version + ' · ' + info.prefixes + ' OUI' : '—';
+		var db = info.version ? info.version + ' · ' + info.prefixes + ' OUI' + (info.ap_models ? ' · ' + info.ap_models + ' ' + _('AP models') : '') : '—';
 		root.replaceChildren(cards.section(_('Device identification'),[
 			box('cap-facts tp-id-sources',switches),
 			box('cap-facts',[E('label',{},[_('Collection interface'),iface]), E('label',{},[_('Offline retention (days)'),retention]),

@@ -50,6 +50,28 @@ const radio = new Function('baseclass','rpc','tr','cards','L','_','document','E'
     assert.equal(radio.format('mode',9),'802.11a/n/ac');
     assert.equal(radio.format('enabled',false),'Disabled');
     assert.equal(radio.format('channel',null),'Not reported');
+    const config = JSON.parse(JSON.stringify(device));
+    const row = config.radio_status[0];
+    Object.assign(row.desired,{channel:6,max_clients:32,dtim:2,wmm:false});
+    Object.assign(row.allowed,{max_clients:{min:1,max:100,default:256},dtim:{min:1,max:255},wmm:[true,false]});
+    row.defaults={channel:1,enabled:true,max_clients:256,dtim:1,wmm:true};
+    const draft=radio.panel(config);
+    const reset=find(draft,'button','Restore defaults');
+    const cap=nodes(draft).find(n=>n.tag==='input' && n.id.endsWith('-max_clients'));
+    for (const value of ['101','256','0','1.5','-1']) {
+        cap.value=value; cap.input();
+        assert.equal(cap['aria-invalid'],'true');
+        assert.equal(find(draft,'button','Preview changes').disabled,true);
+    }
+    reset.click();
+    assert.equal(cap.value,'');
+    assert.equal(find(draft,'select','2.4 GHz Channel').selectedIndex,0);
+    assert.equal(reset.disabled,true);
+    assert.equal(find(draft,'button','Preview changes').disabled,false);
+    assert.equal(calls.length,0);
+    find(draft,'button','Discard changes').click();
+    assert.equal(cap.value,'32');
+    assert.equal(reset.disabled,false);
     const panel = radio.panel(device);
     device.radio_status[0].reported_clients = 1;
     panel.refresh();

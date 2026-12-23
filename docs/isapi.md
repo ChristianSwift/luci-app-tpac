@@ -204,6 +204,10 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 
 配置下发过程中，AP 可能先上报主网络、再上报其他槽位。整机下发时，或单频重建的命令尚未全部应答时，对应的 `condition` 为 `waiting`，运行清单与数量暂为空。核对完整清单前不能确认试用。开始确认后若再次收到缺少槽位的清单，立即撤销。
 
+可写射频的 `allowed` 用数组表示离散选项，用 `{min,max}` 表示整数闭区间。`max_clients.default=256` 表示使用 AP 默认上限。恢复默认时，界面从 `defaults` 读取当前允许的值，跳过启停字段，按普通变更预览和试用。
+
+识别状态的 `ap_models` 为已收录的不同型号名称数。匹配型号后，`capabilities.specifications` 按厂商产品页面提供数组，字段见[数据说明](https://github.com/ChristianSwift/tpac-device-identification/tree/codex/0.3.0)。`matched` 仍表示实测档案的精确匹配。型号规格独立展示，不使用 MAC 前缀猜测。
+
 JOIN 的 `channels` 是候选列表。识别包的 `capabilities` 是只读档案，数据库在线更新不会扩大写入权限。无线终端扫描、关联、获取地址和连通性需在终端侧核实。槽位存在仍可能是隐藏网络，AP 发射功率回报无法代替射频仪器测量。
 
 ### 预览、试用与恢复

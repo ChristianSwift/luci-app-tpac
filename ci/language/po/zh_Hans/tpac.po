@@ -1966,8 +1966,8 @@ msgstr "天"
 msgid "Database channel"
 msgstr "数据库更新渠道"
 
-msgid "Development (codex/0.2.0)"
-msgstr "开发版（codex/0.2.0）"
+msgid "Development (codex/0.3.0)"
+msgstr "开发版（codex/0.3.0）"
 
 msgid "Stable (main)"
 msgstr "稳定版（main）"
@@ -2433,3 +2433,75 @@ msgstr "原值 %s"
 
 msgid "If missing, scan again in %s s."
 msgstr "若搜不到，请在 %s 秒后复扫。"
+
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+msgid "Per radio. Leave blank for AP default."
+msgstr "本频段的终端上限。留空使用 AP 默认值。"
+
+msgid "Disabling WMM may force legacy rates and 20 MHz."
+msgstr "关闭 WMM 可能降至旧无线模式和 20 MHz 带宽。"
+
+msgid "Shorter guard interval for higher data rates."
+msgstr "缩短保护间隔，可提高传输速率。"
+
+msgid "Beacon intervals between multicast delivery notifications."
+msgstr "组播通知之间的信标间隔数。"
+
+msgid "Frame size threshold for RTS/CTS, in bytes."
+msgstr "触发 RTS/CTS 的帧长度门槛，单位为字节。"
+
+msgid "These settings have no independent AP readback. Test before keeping them."
+msgstr "AP 不单独回报这些参数的运行值。请实测后再保留。"
+
+msgid "Channel unavailable on this AP"
+msgstr "当前 AP 不支持该信道"
+
+msgid "Maximum associations"
+msgstr "最大关联数"
+
+msgid "Rated speed"
+msgstr "标称速率"
+
+msgid "Channel widths"
+msgstr "信道带宽"
+
+msgid "Maximum wireless load"
+msgstr "最大无线带机量"
+
+msgid "Recommended wireless load"
+msgstr "推荐无线带机量"
+
+msgid "Wireless load"
+msgstr "无线带机量"
+
+msgid "Weak signal rejection"
+msgstr "弱信号拒绝"
+
+msgid "Weak signal disconnection"
+msgstr "弱信号剔除"
+
+msgid "Client limit"
+msgstr "客户端限制"
+
+msgid "Automatic radio tuning"
+msgstr "自动射频调优"
+
+msgid "Total"
+msgstr "整机"
+
+msgid "Power adjustment step"
+msgstr "功率调节步长"
+
+msgid "Wireless standards"
+msgstr "无线标准"
+
+msgid "Manufacturer specifications"
+msgstr "厂商规格"
+
+msgid "Model specifications only. FAT applies to standalone mode. Check hardware and firmware versions."
+msgstr "型号资料仅供参考。FAT指独立模式，请核对硬件及固件版本。"
+
+msgid "AP models"
+msgstr "款AP"
