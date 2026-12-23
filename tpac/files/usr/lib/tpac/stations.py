@@ -222,6 +222,27 @@ class StationTable:
             entry["heard"] = now
         return changes
 
+    def refresh_inventory(self, identity, number, counts, owners, stamp, changed):
+        """Keep a known station on a continuously occupied singleton VLAN slot."""
+        with self._lock:
+            table = self._by_ap.get(identity, {})
+            for slot, count in counts.items():
+                if count != 1:
+                    continue
+                candidates = [e for e in table.values()
+                              if e.get("radio") == number and e.get("wlan") == slot]
+                if len(candidates) != 1:
+                    continue
+                entry = candidates[0]
+                if owners.get(entry["mac"]) != identity or not entry.get("since"):
+                    continue
+                if entry.get("left") and not entry["left"].get("silent"):
+                    continue
+                # Allow the first inventory after association. Later changes
+                # cannot revive an old session using anonymous counts alone.
+                if entry["heard"] < stamp <= self._clock() and changed <= entry["heard"] + 60:
+                    entry.update(heard=stamp, left=None)
+
     def refresh_activity(self, rows, ap_macs, owners):
         """Extend known Wi-Fi sessions only. Explicit disassociation wins."""
         now = self._clock()

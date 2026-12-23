@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=0.3.4
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 
 LUCI_TITLE:=LuCI support for TPAC (TP-LINK AP controller)
 LUCI_DEPENDS:=+luci-base +tpac +rpcd +curl

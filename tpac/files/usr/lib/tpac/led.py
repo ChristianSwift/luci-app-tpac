@@ -105,6 +105,7 @@ class RadioLink:
         self.pending = None
         self.phase = "applying"
         self.since = None
+        extra = []
         for n in radio.expected(config):
             # A fast reversal can arrive before the second band was stopped.
             # Verify both bands, but avoid rebuilding an untouched one.
@@ -112,12 +113,20 @@ class RadioLink:
             if send:
                 self.commands.append(radio.request(n, dict(config[n], enabled=on), next(ids)))
             if on:
-                for slot in control.radio_slots(networks, n):
+                for index, slot in enumerate(control.radio_slots(networks, n)):
                     self.networks[slot] = networks[slot]
                     if not send:
                         continue
+                    if index:
+                        extra.append(slot)
+                        continue
                     self.commands.append(control.legacy_psk(
                         wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
+
+        # Restore service on both bands before adding secondary WLANs.
+        for slot in extra:
+            self.commands.append(control.legacy_psk(
+                wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
 
     def ack(self, data):
         if self.pending is None or data.get("transaction") != self.pending:

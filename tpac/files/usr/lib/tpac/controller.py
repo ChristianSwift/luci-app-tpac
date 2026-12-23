@@ -1444,6 +1444,20 @@ class Controller:
                 bases = {key: d["base_mac"] for key, d in self._devices.items()
                          if d.get("source_ip") in connected and d.get("base_mac")}
                 owners = dict(self._client_ap)
+                for identity in set(owners.values()) & bases.keys():
+                    if identity in self.radios.active or not self.radios.supported(identity):
+                        continue
+                    session = self.radios._link(identity)
+                    if not session or self._apply_status_locked(identity) != "confirmed":
+                        continue
+                    readings = session.radio
+                    networks = self._networks_for_identity(identity)
+                    for number in (1, 2):
+                        counts = readings.slots(number)
+                        if counts and readings.complete(number, networks):
+                            self._stations.refresh_inventory(
+                                identity, number, counts, owners, readings.bsses[number][0],
+                                readings.slots_changed_at[number])
             if bases and owners:
                 rows = stations.bridge_activity(self._client_addresses.native)
                 self._stations.refresh_activity(rows, bases, owners)

@@ -75,6 +75,27 @@ class BridgeActivityTests(unittest.TestCase):
         self.assertFalse(t.departures(lambda mac:60))
         self.assertEqual(t.departures()[0]["mac"],"aa")
 
+    def test_inventory_activity(self):
+        from tpac import stations
+        now = 1
+        table = stations.StationTable(clock=lambda: now)
+        table._wall = lambda: now
+        event = dict(op="assoc", mac="aa", radio=1, wlan=3, rssi=-60)
+        table.apply("ap", [event])
+        for now in range(31, 272, 30):
+            table.refresh_inventory("ap", 1, {3: 1}, {"aa": "ap"}, now, 31)
+            table.snapshot("ap")
+            self.assertFalse(table.departures())
+        now = 401
+        table.snapshot("ap")
+        for count, owner, changed in ((0,"ap",31), (2,"ap",31), (1,"other",31), (1,"ap",400)):
+            table.refresh_inventory("ap", 1, {3: count}, {"aa": owner}, now, changed)
+            self.assertFalse(table.export()["ap"])
+        table.apply("ap", [dict(event, op="disassoc")])
+        now += 15
+        table.refresh_inventory("ap", 1, {3: 1}, {"aa": "ap"}, now, 31)
+        self.assertTrue(table.departures())
+
     def test_silence_vs_disassociation(self):
         from tpac import stations
         now = 0
