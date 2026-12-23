@@ -22,6 +22,8 @@ return view.extend({
 			input:function () { page = 0; paint(); }});
 		var target = new URLSearchParams(location.hash.slice(1)).get('client');
 		if (target) { search.value = target.slice(0,128); category = 'client'; }
+		var ap = new URLSearchParams(location.hash.slice(1)).get('ap');
+		if (ap) search.value = ap.slice(0,128);
 		function button(label, fn, cls, contents) {
 			return E('button', {type:'button', 'class':cls || 'btn cbi-button', click:fn,
 				'aria-label':label, title:label}, contents || [label]);

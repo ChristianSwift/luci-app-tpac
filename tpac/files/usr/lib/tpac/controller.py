@@ -17,6 +17,7 @@ from . import event_history
 from . import capwap_control as cc
 from . import control, radio, led
 from .radio_manager import RadioManager, BUSY
+from .operations import Operations
 from . import stations
 from . import upgrade
 from . import wifi_profile as wp
@@ -159,6 +160,7 @@ class Controller:
             (state_dir / "tpac-profiles.json") if state_dir else Path("tpac-profiles.json")
         )
         self.radios = RadioManager(self)
+        self.operations = Operations(self)
         self._load_state()
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -263,6 +265,7 @@ class Controller:
                 }
 
         self.radios.load(raw.get("radios", {}))
+        self.operations.load(raw.get("operations_v1"))
 
     def _save_state(self) -> None:
         if self._state_path is None:
@@ -280,6 +283,7 @@ class Controller:
                 "device_country": self._device_country,
                 "port_vlans": self._port_vlans,
                 "radios": self.radios.dump(),
+                "operations_v1": self.operations.dump(),
                 "led_policies": self._policies,
                 "led_events": self._led_events,
                 "led_desired": self._led_desired,
@@ -292,16 +296,12 @@ class Controller:
             # Keep snapshots ordered with concurrent discovery and UI changes.
             atomic_write_json(self._state_path, raw)
 
-    def adopt(self, identity: str) -> bool:
+    def adopt(self, identity: str, group=None, preview=None) -> bool:
         with self._lock:
             if identity not in self._devices:
                 return False
             if identity not in self._adopted:
-                names = [wp.DEFAULT_PROFILE, *sorted(self._auto_bind)]
-                planned = self._merge_profiles(names, identity=identity)
-                keys = {(wp.SLOT_BY_NAME[k].radio_id, w.ssid) for k, w in planned.items()}
-                if len(keys) != len(planned):
-                    raise ValueError("Duplicate SSID on the same band")
+                names, planned = self.operations.enroll(identity, group, preview)
                 self._device_profile[identity] = names
                 self._device_networks[identity] = planned
                 self._devices[identity]["profiles"] = names
@@ -325,12 +325,12 @@ class Controller:
             return
         self._device_info[identity] = {key: device.get(key, "") for key in self._INFO_FIELDS}
 
-    def adopt_or_raise(self, identity: str) -> None:
+    def adopt_or_raise(self, identity: str, group=None, preview=None) -> None:
         with self._lock:
             discovered = identity in self._devices
         if not discovered:
             raise ValueError(f"no discovered access point {identity}")
-        if not self.adopt(identity):
+        if not self.adopt(identity, group, preview):
             raise ValueError(f"could not adopt {identity}")
 
     def set_ap_alias(self, identity: str, alias: str) -> str:
@@ -375,6 +375,9 @@ class Controller:
                 return False
             if identity in self.radios.active:
                 raise ValueError(BUSY)
+            if self.operations.queue.locked(identity):
+                raise ValueError(BUSY)
+            self.operations.forget(identity)
             self.radios.forget(identity)
             self._adopted.discard(identity)
             self._ap_aliases.pop(identity, None)
@@ -520,7 +523,8 @@ class Controller:
 
     def radio_action(self, identity, options):
         with self._lock:
-            if identity in self._links:
+            if identity in self._links or (self.operations.queue.locked(identity) and
+                    not (isinstance(options, dict) and options.get("action") in ("recover", "rollback"))):
                 raise ValueError(BUSY)
             return self.radios.action(identity, options)
 
@@ -653,6 +657,8 @@ class Controller:
 
     def delete_profile(self, name: str) -> bool:
         with self._lock:
+            if self.operations.profile_used(name):
+                raise ValueError("Remove fleet bindings before deleting this profile")
             if name != wp.DEFAULT_PROFILE and self.profiles.get(name) is not None:
                 auto = name in self._auto_bind
                 self._auto_bind.discard(name)
@@ -691,7 +697,7 @@ class Controller:
         enabled = {slot: n for slot, n in networks.items() if n.enabled}
         with self._lock:
             old = self._networks_for_identity(identity)
-            if identity in self.radios.active or identity in self._links:
+            if identity in self.radios.active or identity in self._links or self.operations.queue.locked(identity):
                 raise ValueError(BUSY)
             if old != enabled and any(not r["enabled"] for r in self.radios.config(identity).values()):
                 raise ValueError("Enable both radios before editing SSIDs")
@@ -818,6 +824,8 @@ class Controller:
 
     def reboot_refusal(self, identity: str) -> str | None:
         with self._lock:
+            if self.operations.queue.locked(identity):
+                return BUSY
             if identity not in self._adopted:
                 return "AP not adopted"
             remote = self._remote_for(identity)
@@ -828,7 +836,7 @@ class Controller:
 
     def reboot(self, identity: str) -> bool:
         with self._lock:
-            if identity not in self._adopted or identity in self.radios.active:
+            if identity not in self._adopted or identity in self.radios.active or self.operations.queue.locked(identity):
                 return False
             remote = self._remote_for(identity)
             session = self._sessions.get(remote) if remote else None
@@ -1011,6 +1019,8 @@ class Controller:
 
     def set_led_policy(self, identity, changes):
         with self._lock:
+            if self.operations.queue.locked(identity):
+                raise ValueError(BUSY)
             session = self._sessions.get(self._remote_for(identity))
             if (identity not in self._adopted or not session or not session.established
                     or identity in self.radios.active or identity in self._joining):
@@ -1043,7 +1053,7 @@ class Controller:
 
     def set_led(self, identity: str, on: bool) -> bool:
         with self._lock:
-            if identity not in self._adopted or identity in self.radios.active:
+            if identity not in self._adopted or identity in self.radios.active or self.operations.queue.locked(identity):
                 return False
             self._led_desired[identity] = on
             self._led_written[identity] = time.monotonic()
@@ -1152,7 +1162,7 @@ class Controller:
             self._joining.discard(identity)
             if identity in self._policies:
                 self._push_policy(identity, self._policies[identity])
-            desired = self._led_desired.get(identity)
+            desired = self.operations.led_target(identity)
         if desired is not None:
             LOG.info("restoring the LED of %s to %s after the join", identity, "on" if desired else "off")
             self._send_led(identity, desired)
@@ -1171,7 +1181,7 @@ class Controller:
 
     def factory_reset(self, identity: str) -> bool:
         with self._lock:
-            if identity not in self._adopted or identity in self.radios.active:
+            if identity not in self._adopted or identity in self.radios.active or self.operations.queue.locked(identity):
                 return False
             remote = self._remote_for(identity)
             session = self._sessions.get(remote) if remote else None
@@ -1184,7 +1194,7 @@ class Controller:
     def upgrade(self, identity: str, image: bytes, record: bytes, identifier: bytes) -> bool:
         txids = itertools.cycle(range(1, 256))
         with self._lock:
-            if identity not in self._adopted or identity in self.radios.active:
+            if identity not in self._adopted or identity in self.radios.active or self.operations.queue.locked(identity):
                 return False
             remote = self._remote_for(identity)
             session = self._sessions.get(remote) if remote else None
@@ -1433,6 +1443,7 @@ class Controller:
             try:
                 self.radios.tick()
                 self._tick_led()
+                self.operations.tick()
             except (ValueError, OSError):
                 LOG.exception("Radio transaction maintenance failed")
         # Legacy APs may stop sending station statistics. Recent source
@@ -1495,7 +1506,16 @@ class Controller:
             owners = dict(self._client_ap)
         listed = self._stations.listed(owners)
         for mac, (identity, entry) in listed.items():
-            self._presence_slot[mac] = (entry.get("radio"), entry.get("wlan"))
+            slot = (entry.get("radio"), entry.get("wlan"))
+            previous = self._presence_slot.get(mac)
+            self._presence_slot[mac] = slot
+            if (self._presence.get(mac) == identity and previous and all(previous) and all(slot) and previous != slot):
+                networks = self._networks_for_identity(identity)
+                old = networks.get("radio%d_wlan%d" % previous)
+                new = networks.get("radio%d_wlan%d" % slot)
+                self.record(mac, "client_transition", "Client changed radio or WLAN",
+                            dict(ap=identity, previous_radio=previous[0], radio=slot[0],
+                                 previous_ssid=old.ssid if old else None, ssid=new.ssid if new else None))
             if mac in self._presence:
                 self._presence[mac] = identity
                 continue
@@ -1824,7 +1844,7 @@ class Controller:
         with self._lock:
             previous = self._led.get(identity)
             self._led[identity] = state
-            desired = self._led_desired.get(identity)
+            desired = self.operations.led_target(identity)
         if previous is not None and previous != state:
             self.record(identity, "led_changed", f"LED turned {state}", {"from": previous, "to": state})
         with self._lock:

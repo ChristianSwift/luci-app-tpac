@@ -1,6 +1,6 @@
 # TPAC ISAPI V1 开发指南
 
-在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。V1 共有 45 个方法与路径组合。
+在 OpenWrt 上通过 HTTP JSON 读取 AP 和客户端状态、维护无线配置、管理 VLAN 与 DHCP。本文对应本仓库的 [HTTP 路由](../tpac/files/usr/lib/tpac/isapi.py) 和 [控制器](../tpac/files/usr/lib/tpac/controller.py)。0.4 版新增[分组、计划、调优、诊断和恢复接口](operations.md#isapi-v1)。
 
 [快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [本地设备识别](#本地设备识别) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
 
@@ -169,7 +169,7 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 
 | 方法 | 路径 | 其余输入与结果 |
 | --- | --- | --- |
-| POST | `/adopt` | 仅已发现的 AP。返回 `ok, identity`。可能应用默认配置及自动绑定配置 |
+| POST | `/adopt` | 仅已发现的 AP。返回 `ok, identity`。可能应用默认配置及自动绑定配置。指定分组或首次绑定前先调用 [`POST /adopt/preview`](operations.md#isapi-v1) |
 | POST | `/forget` | 解除收养，移除控制器保存的别名、分配及网口状态。返回 `ok, identity` |
 | POST | `/ap_alias` | `alias` 必填，去除首尾空格后最多 32 个可显示字符，空串清除。已收养 AP 可用。返回 `ok, alias`，不触发无线下发 |
 | POST | `/led` | `on` 为布尔值，省略时为 `true`。返回 `ok, on`。离线时即使返回 409 也可能已保存目标值 |

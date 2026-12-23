@@ -11,7 +11,8 @@
 var callStatus = rpc.declare({ object: 'tpac', method: 'status', expect: {} });
 var callAps = rpc.declare({ object: 'tpac', method: 'aps', expect: {} });
 var callEvents = rpc.declare({ object: 'tpac', method: 'events', params: ['history'], expect: {} });
-var callAdopt = rpc.declare({ object: 'tpac', method: 'adopt', params: ['identity'], expect: {} });
+var callAdopt = rpc.declare({ object: 'tpac', method: 'adopt', params: ['identity','group','preview'], expect: {} });
+var callPreview = rpc.declare({object:'tpac',method:'fleet',params:['action','payload'],expect:{}});
 
 function unavailable() { return {ok:false}; }
 
@@ -48,20 +49,50 @@ return view.extend({
 
 		function candidate(dev) {
 			var id = dev.identity || dev.base_mac || '';
+			var options = Object.entries(data[1].groups || {});
+			var group = options.length ? E('select',{'aria-label':_('AP group')},
+				[E('option',{value:''},[_('Automatic or ungrouped')])].concat(options.map(function (g) {
+					return E('option',{value:g[0]},[g[1]]);
+				}))) : null;
+			function submit(selected, token) {
+				return (token ? callAdopt(id, selected || '', token) : callAdopt(id)).then(function (res) {
+					if (res.ok === false || res.error) throw new Error(tr.error(res, _('Adopt failed')));
+					if (token) ui.hideModal();
+					// A poll started before adoption may still contain the old candidate.
+					return Promise.resolve(loading).then(refresh);
+				});
+			}
+			function inspect(selected) {
+				if (!group) return submit('');
+				return callPreview('enrollment',{identity:id,group:selected}).then(function (res) {
+					if (res.ok === false || res.error || !res.preview) throw new Error(tr.error(res, _('Adopt failed')));
+					var error = box('problem');
+					ui.showModal(_('Review adoption'),[box('op-modal tpac',[
+						cards.heading(dev.model || id,cards.badge(data[1].groups[res.group] || _('Ungrouped'),'blue')),
+						box('meta',[id]),box('row',res.profiles.map(function (name) { return cards.badge(name,'neutral'); })),
+						box('stack',res.ssids.map(function (wlan) { return box('row tp-between',[
+							box('name',[wlan.ssid]),box('meta',[wlan.number === 1 ? '2.4 GHz' : '5 GHz',
+								wlan.vlan ? 'VLAN '+wlan.vlan : _('Untagged')])]); })),
+						res.review ? box('muted',[_('Review membership')]) : '',
+						Object.keys(res.deferred).length ? box('muted',[_('Review remaining settings in AP groups after adoption.')]) : '',
+						error,box('row tp-modal-actions',[
+							E('button',{type:'button','class':'btn cbi-button',click:ui.hideModal},[_('Cancel')]),
+							E('button',{type:'button','class':'btn cbi-button cbi-button-action',click:ui.createHandlerFn(self,function () {
+								return submit(selected,res.preview).catch(function (err) { error.textContent = err.message; });
+							})},[_('Adopt')])])
+					])]);
+				});
+			}
 			var adopt = E('button', {
 				'class':'btn cbi-button cbi-button-action', type:'button', disabled:id ? null : 'disabled',
 				click:ui.createHandlerFn(self, function () {
-					return callAdopt(id).then(function (res) {
-						if (res.ok === false) throw new Error(tr.error(res, _('Adopt failed')));
-						// A poll started before adoption may still contain the old candidate.
-						return Promise.resolve(loading).then(refresh);
-					}).catch(function (err) { ui.addNotification(null, E('p', {}, [err.message])); });
+					return inspect(group?.value || '').catch(function (err) { ui.addNotification(null, E('p', {}, [err.message])); });
 				})
 			}, [_('Adopt')]);
 			return box('card tp-row tp-between', [
 				box('row', [cards.productImage(dev), box('stack', [box('name', [dev.model || id]),
 					box('meta', [[dev.source_ip, dev.model && id].filter(Boolean).join(' · ')])])]),
-				box('row', [adopt])
+				box('row', group ? [group,adopt] : [adopt])
 			]);
 		}
 
@@ -71,13 +102,15 @@ return view.extend({
 			var ok = devices && status.ok !== false;
 			dom.content(health, [ok ? cards.badge(_('Running'),'good') :
 				cards.badge(tr.error(devices ? status : aps, _('Unreachable')), 'bad')]);
+			if (aps.task_attention) health.appendChild(cards.link('jobs',_('Task needs attention')));
+			data = payload;
 			count.textContent = status.profiles ?? '—';
 			var now = new Date();
 			updated.dateTime = now.toISOString();
 			updated.textContent = devices ? now.toTimeString().slice(0,8) : '';
 			chart.update(devices);
 			var found = (devices || []).filter(function (d) { return d.status !== 'adopted'; });
-			var key = JSON.stringify(found.map(function (d) { return [d.identity,d.base_mac,d.model,d.source_ip]; }));
+			var key = JSON.stringify(aps.groups) + JSON.stringify(found.map(function (d) { return [d.identity,d.base_mac,d.model,d.source_ip]; }));
 			if (key !== lastPending) {
 				dom.content(pending, found.length ? [cards.heading(_('Pending adoption'))].concat(found.map(candidate)) : []);
 				lastPending = key;

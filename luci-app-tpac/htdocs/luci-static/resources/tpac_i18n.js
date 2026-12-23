@@ -132,6 +132,12 @@ return baseclass.extend({
 		switch (ev.event) {
 		case 'client_connect': return _('Client connected');
 		case 'sta_disassoc': return _('Client disconnected');
+		case 'client_transition': return d.previous_ssid !== d.ssid ? _('Client changed wireless network') : _('Client changed band');
+		case 'fleet_timer': return d.to === 'off' ? _('Scheduled LED off') : _('Scheduled LED on');
+		case 'fleet_job': return ({sent:_('Task sent to AP'),sending:_('Sending task'),confirming:_('Confirm trial'),
+			committing:_('Saving on AP'),completed:_('Task completed'),verify:_('Check connectivity'),
+			rolling_back:_('Rolling back'),recovery_failed:_('Recovery failed'),cancelled:_('Cancelled'),
+			paused:_('Task paused'),pilot_check:_('Review pilot AP'),partial:_('Partially completed')})[d.state] || _('Fleet task');
 		case 'client_roam': return _('Client roamed to another AP');
 		case 'client_ip': return _('Client IP address reported');
 		case 'adopted': return _('AP adopted');

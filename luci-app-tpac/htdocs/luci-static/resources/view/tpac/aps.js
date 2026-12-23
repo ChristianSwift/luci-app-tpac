@@ -571,19 +571,38 @@ return view.extend({
 		var devices = (data && data.devices) || [];
 		var viewSelf = this, byId = new Map();
 		var box = cards.box;
-		var blocks = [box('row tp-between', [box('title', [_('Access points')]), cards.link('profiles', _('Wi-Fi profiles'))])];
+		var groups = data.groups || {}, chosen = new Set(), tools = box('row');
+		var filter = E('select',{'aria-label':_('AP group'),change:function () {
+			byId.forEach(function (card) { card.hidden = !!filter.value && filter.value !== card.dataset.group; });
+		}},[E('option',{value:''},[_('All APs')]),E('option',{value:'-'},[_('Ungrouped')])].concat(
+			Object.entries(groups).map(function (g) { return E('option',{value:g[0]},[g[1]]); })));
+		function selected() {
+			tools.replaceChildren();
+			if (!chosen.size) return;
+			var to = cards.link('groups',_('Manage %s selected APs').format(chosen.size));
+			to.href += '#' + Array.from(chosen).map(function (k) { return 'ap='+encodeURIComponent(k); }).join('&');
+			tools.append(to);
+		}
+		var blocks = [box('row tp-between', [box('row',[box('title', [_('Access points')]),filter,tools]),
+			box('row',[cards.link('groups',_('AP groups')),cards.link('tuning',_('Radio optimization')),cards.link('profiles', _('Wi-Fi profiles'))])])];
 
 		devices.filter(function (d) { return d.status === 'adopted'; }).forEach(function (dev) {
 			var id = idOf(dev);
 			var deviceCard = apCard(viewSelf, dev, [
 				portPanel(viewSelf, dev, data.vlan_devices),
 				maintenancePanel(viewSelf,dev,function () {
-					byId.delete(id);
+					byId.delete(id); chosen.delete(id); selected();
 					deviceCard.remove();
 					if (!byId.size) root.append(box('card tp-empty', [cards.icon('ap'), _('No adopted access points')]));
 				})
 			]);
 			deviceCard.id = 'ap-' + encodeURIComponent(id);
+			deviceCard.dataset.group = dev.group || '-';
+			var pick = E('input',{type:'checkbox','aria-label':_('Select %s').format(dev.alias || dev.model || id),
+				change:function () { if (pick.checked) chosen.add(id); else chosen.delete(id); selected(); }});
+			var line = deviceCard.querySelector('.tp-ap-heading');
+			line.prepend(pick);
+			if (groups[dev.group]) line.append(cards.badge(groups[dev.group],'blue'));
 			deviceCard.style.scrollMarginTop = '6rem';
 			byId.set(id,deviceCard);
 			blocks.push(deviceCard);

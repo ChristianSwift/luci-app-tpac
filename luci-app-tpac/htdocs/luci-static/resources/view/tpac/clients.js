@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require tpac_diagnostics as diagnostics';
 'require rpc';
 'require ui';
 'require tpac_i18n as tr';
@@ -197,11 +198,13 @@ function detail(c, result, owner, done, close, live) {
 	live.warning = E('small',{role:'status'});
 	live.warning.hidden = true;
 	live.heading = box('column',[identity(c,true)]);
+	live.session = box('column',result.diagnostics ? diagnostics.session(result.diagnostics,result.timeline) : []);
 	live.activity = box('column',[cards.eventRows((result.history || []).map(cards.eventInfo))]);
 	return [
 		box('row tp-between',[live.presence,
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
 		live.warning, live.heading, editor(c,owner,done), live.facts,
+		result.diagnostics ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Session diagnostics')]),live.session]) : '',
 		reservations.panel(c,live), profilePanel(c,result,live), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
 			live.activity]) : '',
@@ -257,6 +260,7 @@ return view.extend({
 						if (fact !== view.macFact) view.facts.children[i].replaceWith(fact);
 					});
 				} else dom.content(view.facts,facts);
+				if (result.diagnostics) dom.content(view.session,diagnostics.session(result.diagnostics,result.timeline));
 				if (view.syncProfile) view.syncProfile(result);
 				var history = JSON.stringify(result.history || []);
 				if (view.history !== history) {
@@ -355,7 +359,13 @@ return view.extend({
 			if (next.identification_active && !payload.identification_active) state.scope = 'online';
 			payload = next; populate(); paint();
 		}
-		root.append(box('row tp-between',[box('row',[box('title',[_('Wi-Fi clients')]),counter]),scopes]),
+		root.append(box('row tp-between',[box('row',[box('title',[_('Wi-Fi clients')]),counter]),box('row',[scopes,
+				E('button',{type:'button','class':'btn cbi-button',click:function () {
+					diagnostics.inspect(payload.clients || []).catch(error);
+				}},[_('Access diagnostics')]),
+				E('button',{type:'button','class':'btn cbi-button',click:function () {
+					diagnostics.exportDialog(payload.clients || [],state);
+				}},[_('Export')])])]),
 			box('card tp-client-card',[box('row tp-client-tools',[search,options]),grid,pager]),drawer);
 		update(payload || {});
 		function paused() {

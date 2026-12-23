@@ -10,6 +10,9 @@ LIMIT = 500
 TAIL_BYTES = 512 * 1024
 _FIELDS = {
     "ap_model": ("model",),
+    "client_transition": ("ap", "previous_radio", "radio", "previous_ssid", "ssid"),
+    "fleet_job": ("job", "state", "source"),
+    "fleet_timer": ("schedule", "to"),
     "client_connect": ("ap", "ssid", "radio"),
     "client_roam": ("ap", "previous_ap", "ssid", "radio"),
     "client_ip": ("ap", "ip"),

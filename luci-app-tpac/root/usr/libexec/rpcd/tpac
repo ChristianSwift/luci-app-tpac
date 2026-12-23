@@ -130,7 +130,20 @@ case "$1" in
 		json_add_object profiles_import
 			json_add_object data; json_close_object
 		json_close_object
+		json_add_object operations; json_close_object
+		json_add_object measurements; json_close_object
+		json_add_object tuning_history; json_close_object
+		json_add_object diagnostics
+			json_add_string action ""
+			json_add_object payload; json_close_object
+		json_close_object
+		json_add_object fleet
+			json_add_string action ""
+			json_add_object payload; json_close_object
+		json_close_object
 		json_add_object adopt
+			json_add_string group ""
+			json_add_string preview ""
 			json_add_string identity ""
 		json_close_object
 		json_add_object forget
@@ -218,6 +231,11 @@ case "$1" in
 				;;
 			status) emit_raw_or_error "$(http_call GET /status)" ;;
 			discovery) emit_raw_or_error "$(http_call GET /discovery)" ;;
+			operations) http_call GET /operations ;;
+			measurements) http_call GET /radio/measurements ;;
+			tuning_history) http_call GET /optimization/history ;;
+			diagnostics) http_call POST /diagnostics "$(read_input)" ;;
+			fleet) http_call POST /operations "$(read_input)" ;;
 			aps) emit_raw_or_error "$(http_call GET /aps)" ;;
 			ssids) emit_raw_or_error "$(http_call GET /ssids)" ;;
 			clients) emit_raw_or_error "$(http_call GET /clients)" ;;

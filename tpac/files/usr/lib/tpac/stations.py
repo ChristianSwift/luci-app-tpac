@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import threading
 import time
+import uuid
 from typing import Callable
 
 from . import capwap_control as cc
@@ -200,11 +201,16 @@ class StationTable:
                 continue
             if op == "signal":
                 if entry and entry.get("radio") == event["radio"]:
-                    entry.update(rssi=event["rssi"], heard=now, left=None)
+                    entry.update(rssi=event["rssi"], signal_at=int(self._wall()), heard=now, left=None)
                 continue
             if entry is None:
                 entry = table[mac] = {"mac": mac, "radio": None, "wlan": None, "rssi": None,
                                       "ip": None, "since": None, "first_seen": int(self._wall())}
+            if op in ("assoc", "seen") and event.get("radio"):
+                if (entry.get("radio"), entry.get("wlan")) != (event["radio"], event["wlan"]) or (
+                        entry.get("left") and not entry["left"].get("silent")) or not entry.get("session"):
+                    entry.update(session=uuid.uuid4().hex, associated_at=int(self._wall()))
+                entry["signal_at"] = int(self._wall()) if event.get("rssi") is not None else None
             if op == "assoc":
                 others = [other.pop(mac) for other_identity, other in self._by_ap.items()
                           if other_identity != identity and mac in other]
@@ -297,6 +303,7 @@ class StationTable:
                 entry["left"] = {"at": self._wall() - silent, "radio": entry["radio"], "wlan": entry["wlan"], "silent": True}
         return [
             {**{k: v for k, v in entry.items() if k not in ("heard", "left")},
+             "last_activity": int(self._wall() - max(0, now-entry["heard"])),
              "slot": f"radio{entry['radio']}_wlan{entry['wlan']}" if entry["radio"] is not None else None}
             for entry in sorted(table.values(), key=lambda e: e["mac"])
         ]
@@ -317,7 +324,7 @@ class StationTable:
     def export(self) -> dict[str, list[dict]]:
         with self._lock:
             return {
-                identity: [{k: e.get(k) for k in ("mac", "radio", "wlan", "rssi", "ip", "since", "first_seen")}
+                identity: [{k: e.get(k) for k in ("mac", "radio", "wlan", "rssi", "ip", "since", "first_seen", "signal_at", "associated_at", "session")}
                            for e in table.values() if e.get("left") is None]
                 for identity, table in self._by_ap.items() if table
             }

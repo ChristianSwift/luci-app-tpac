@@ -40,6 +40,30 @@
 			"path": "tpac/aps"
 		}
 	},
+	"admin/services/tpac/groups": {
+		"title": "AP groups",
+		"order": 32,
+		"action": {
+			"type": "view",
+			"path": "tpac/groups"
+		}
+	},
+	"admin/services/tpac/tuning": {
+		"title": "Radio optimization",
+		"order": 34,
+		"action": {
+			"type": "view",
+			"path": "tpac/tuning"
+		}
+	},
+	"admin/services/tpac/jobs": {
+		"title": "Tasks",
+		"order": 36,
+		"action": {
+			"type": "view",
+			"path": "tpac/jobs"
+		}
+	},
 	"admin/services/tpac/clients": {
 		"title": "Clients",
 		"order": 40,

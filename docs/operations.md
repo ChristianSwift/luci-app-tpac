@@ -1,0 +1,111 @@
+# TPAC 0.4 多 AP 管理与调优
+
+本页对应 `codex/0.4.0` 开发分支，覆盖 LuCI「AP 分组」「自动调优」「任务」和客户端诊断。安装时至少需要同版 `tpac`、`luci-app-tpac` 和匹配的中文包。设备识别、Vantage 仪表盘、无线规划均可选。
+
+## 先在一台 AP 上试用
+
+1. 打开「AP 分组」，勾选设备后新建分组。若只想整理成员，点「仅保存，不下发」。同一台 AP 同时只属于一个组。
+2. 打开「无线配置 → 管理 AP → 分组绑定」，选择需要广播该网络的组，用「单台例外」排除个别设备。原有的默认网络和全局自动绑定仍然受保护。
+3. 在预览中展开「生效值与来源」，核对成员、频段、SSID、VLAN 和客户端影响。单台设置优先，其次为分组、型号模板、全局默认。指定固件的模板优先于通用型号模板。删掉字段恢复继承，`false`、`0` 和射频字段的 `"default"` 分别表示显式关闭、零值、AP 默认值。
+4. 选一台在线 AP 开始试点。射频试用经 AP 回报核对后有 120 秒确认期。请实测两个频段关联、DHCP、网关及涉及的 VLAN，确认后再继续。控制器收到确认报文不能证明终端已能上网。老款 AP 重新连接时 LAN 1 可能短暂回到默认 VLAN。
+5. 「任务」显示逐台进度、恢复结果和日志入口。未确认的射频变更会回退。取消正在执行的任务时，只恢复当前 AP 上已改变的项目。此前完成的 AP 可逐台预览撤销。重试重新读取当前设置。变更回退不删除已保存的组策略。
+6. 若控制器在执行中重启，先核对设备状态。未决的射频事务由原有恢复流程接管。确认设备和业务已恢复后，在任务中解除该台的恢复锁。不要直接重发旧请求。
+
+收养时可选分组。唯一型号匹配和「首次收养时绑定无线配置」均需显式配置。后者只合并已经验证的无线绑定。未识别型号、多个匹配或曾被移除再收养的设备不会自动套用分组绑定。初次收养不会跳过射频试用。LED 计划按控制器本地星期和时刻执行，支持跨午夜。无同步时钟时暂停。先试用 30 秒可核对 LED 回报，结束后恢复原状态。
+
+## ISAPI V1
+
+以下路由相对于 [ISAPI 根路径](isapi.md#快速接入)。示例中的设备 ID 为虚构数据。所有配置写请求均使用从 `GET /operations` 取得的整数 `revision`。名称可用中文，分组、模板和计划 ID 使用 1 至 48 个 ASCII 字母、数字、下划线或短横线，以字母或数字开头。AP 以控制器返回的 `identity` 为准。
+
+| 方法和路径 | 请求与返回 |
+| --- | --- |
+| `GET /operations` | `schema=1`，含配置、版本、设备能力与来源、时钟、计划、审计摘要、暂停标志和最近 12 个任务 |
+| `GET /{kind}`、`GET /{kind}/{id}` | `kind` 取 `groups`、`templates`、`overrides`、`defaults` 或 `schedules`，返回 `revision` 和 `items` |
+| `POST /{kind}`、`PUT /{kind}/{id}`、`DELETE /{kind}/{id}` | 创建、替换或删除的**预览**。提交 `revision`、完整 `value`，新建可带 `id`。删除带成员的分组须显式传 `detach:true`，先移除关联计划 |
+| `POST /templates/copy` | 传 `identity,name,fields`，如 `"fields":{"2":["width","power"]}`。可带 `firmware:true`。只返回草稿，不复制口令或恢复信息 |
+| `POST /adopt/preview` | 传 `identity` 和可选 `group`，查看首次绑定及 `deferred`。使用相同参数和返回的 `preview` 调用 `POST /adopt` |
+| `POST /plans/preview` | 可含多项 `changes` 和 `targets`。仅预览，最多 64 台。无编辑且无目标时查看全体。编辑时自动纳入受影响成员 |
+| `POST /plans/save` | 传 `{"preview":"预览 ID"}`，仅保存意图。已启用计划会按新时间和成员关系运行 |
+| `POST /jobs` | 传 `preview,key,pilot`，保存并执行，`key` 为客户端生成的幂等键，`pilot` 为可执行 AP 的身份。重复请求在保留期内返回原任务 |
+| `GET /jobs`、`GET /jobs/{id}` | 查看队列或单个任务，`current` 为当前 AP，`index` 为当前步骤，`remaining` 为试用剩余秒数 |
+| `POST /jobs/{id}/confirm`、`/continue`、`/cancel` | 传当前 `identity,index`。确认与继续还要提供 `checked:true`。确认单步和准许继续执行其他 AP 分开处理 |
+| `POST /jobs/{id}/retry`、`/rollback` | 提交 `revision` 与可选 `targets`，返回新的预览。仅重试失败或跳过的设备，撤销只接受未被覆盖的成功项 |
+| `POST /jobs/{id}/acknowledge` | 仅在人工确认恢复后传 `identity,checked:true`，要求 AP 在线且没有未完成事务 |
+| `POST /schedules/preview` | 传 `revision,schedule,targets`，返回临时试用预览。正式计划用 `ap` 或 `group` 之一，星期一为 0，星期日为 6 |
+| `GET /radio/measurements`、`GET /radio/capabilities` | 逐台列出来源、方向、窗口、观测时间、有效期和各字段的本地、上传、解析、实测状态。缺值为未知 |
+| `POST /radio/measurements` | 导入单台、单频段的完整测量窗口。同一份样本重复导入无副作用，旧样本不能覆盖新样本 |
+| `GET /radio/policies/{identity}`、`PUT /radio/policies/{identity}` | 查询单台和合并后的自动策略，替换单台 `policies` 的预览 |
+| `POST /optimization/preview` | 传 `revision,targets`，仅读取已保存的策略并求解。通过相同的试点任务流程执行。每次试用后重新测量并计算剩余方案 |
+| `GET /optimization/history`、`POST /optimization/pause` | 查看最近 12 轮定时建议，或提交 `{"paused":true}` 暂停新增调优操作。回退仍会执行 |
+
+预览返回 `id,expires,counts,rows`。每行的 `state` 取 `ready`、`unchanged`、`offline`、`unsupported` 或 `conflict`。服务端最多保留 16 次预览，最长有效期 300 秒，测量到期时可能更短。配置、能力、成员或相关测量变化后需重新预览。确认任务前保留同一幂等键，遇到网络超时先查询状态。
+
+下例保存后仍需显式执行。组内 AP 绑定一项访客网络，夜间计划初始关闭，2.4 GHz 只自动计算信道。
+
+```json
+{
+  "revision": 0,
+  "changes": [
+    {"kind":"groups","id":"west","move":true,"value":{
+      "name":"西区","members":["02:00:00:00:00:01"],
+      "settings":{"profiles":{"Guest":true},"policies":{
+        "1":{"channel":"auto","channels":[1,6,11],"power":"manual","interval":30}
+      }}
+    }},
+    {"kind":"schedules","id":"night","value":{
+      "name":"夜间关灯","group":"west","days":[0,1,2,3,4],
+      "start":"22:00","stop":"07:00","on":false,"enabled":false
+    }}
+  ]
+}
+```
+
+组的 `settings`、模板的 `settings`、`defaults/global` 和单台 `overrides/{identity}` 都支持 `led,profiles,radios,policies`。例如 `"radios":{"2":{"width":40,"power":17}}`。模板另需 `name,model`，可指定 `firmware`。组的 `auto_model` 用于首次收养匹配，`bind_on_adopt` 默认关闭。
+
+## 无图调优与观测
+
+信道和功率各自取 `manual` 或 `auto`，可用 `channels`、`powers` 进一步限制候选。支持 `frozen`、`allow_width`、`interval` 和 `maintenance`。重算间隔可选 0、15、30、60、180、360、720 或 1440 分钟，0 表示手动计算。维护时段只用于观察，字段为 `days,start,stop`。当前兼容表没有允许无人值守写入的固件。
+
+实测样本请以观察窗口结束时的 Unix 秒替换示例的 `at`。窗口长度单位为秒，`busy`、`load`、`retry` 为百分比，`noise` 与 `rssi` 为 dBm。邻居中可选的 `identity` 只用于已纳管 AP。外部邻居无需上传名称或地址。
+
+```json
+{
+  "identity":"02:00:00:00:00:01","number":1,"source":"survey",
+  "at":1700000000,"window":30,"count":6,"scan_ms":600,
+  "neighbors":[{"channel":1,"width":20,"rssi":-63}],
+  "busy":{"1":67,"6":19,"11":42},"noise":{"1":-92,"6":-96,"11":-90},
+  "coverage":{"points":6,"edge":-62,"uplink":-65,"minimum":-67,"channel":1,"power":20}
+}
+```
+
+- `number` 为 1 或 2，对应 2.4 和 5 GHz。`source` 取 `survey` 或 `client_probe`。测量保留在内存，5 分钟到期。未提供邻居字段与明确测得空列表含义不同。
+- 可选信道取允许范围和已验证组合的交集。优先保留同等代价的原配置。仅有当前信道数据无法推断整个频段。缺少覆盖边缘与上行依据时保持功率不变。
+- 四个 5 GHz 主信道 36、40、44、48 位于同一个 80 MHz 频块内。只有显式允许降带宽时才比较较窄的频块。调整信道后先重新测量，再考虑功率。
+- 三个互不重叠且建议一致的窗口、6 小时冷却和 24 小时内两次尝试为观察条件。设备回报、独立探测和实测授权均不可由导入样本替代。
+- AP 驱动存在本地 ACS 的证据不等于控制器能读取扫描结果。详见[固件核对记录](rrm-firmware.md)。
+
+## 客户端诊断
+
+| 方法和路径 | 用法 |
+| --- | --- |
+| `GET /clients/{mac}/sessions` | `current` 是当前关联会话或空，`events` 按时间排序。SSID、AP 或频段变化分别标注，未知转移保留为未知 |
+| `GET /clients/export` | 查询参数 `format=csv/json`、`masked=1/0`、`mac,ap,ssid,from,to`。时间为 Unix 秒。CSV 文本在 `content` 字段，JSON 数组在 `rows`。默认匿名化设备、AP 和 SSID，移除 IP，防止 CSV 公式执行 |
+| `POST /clients/measurements` | 外部逐站监测器上传 `source:"station_monitor",ap,mac,session,at`，至少提供以下字段中的一项 `bssid,rx_rate_mbps,tx_rate_mbps,rx_bytes,tx_bytes`。方向以 AP 为准。120 秒失效，会话变更、计数重置或 BSSID 不同则重新计数 |
+| `POST /clients/{mac}/disconnect` | 必须确认当前 AP 和会话。当前型号未验证该命令，拒绝写入并返回 409 |
+| `POST /diagnostics` | `{"action":"capabilities","payload":{}}` 查看能力，以下三个动作只校验、模拟或计算，不发出 AP 或计费命令 |
+
+- `admission` 需要 `ssid`，编码 `encoding` 可选 `utf-8` 或 `gbk`。`mode` 取 `off`、`allow` 或 `deny`，名单使用同名 MAC 数组。可附加 `"accounting":{"address":"192.0.2.1","port":1813,"interval":600,"timeout":3,"retries":2}` 计算时间序列。不要提交共享密钥。
+- `mobility` 接受 `steering,balancing` 两个布尔值、可选 `mac` 与 `probes` 数组。每个探测点需提供 `ap,radio,mac,at,rssi,busy,retry,load,capacity,reachable`。相同 SSID 仍需校验安全配置、VLAN、余量与可达性。检测近期往返、正在执行的任务和冷却时间。评分只用于比较。
+- `calibrate` 的 `rows` 数组每行需提供 `point,device,bssid,band,at,rssi`，可加 `room,reference,holdout`。同地点、频段和 BSSID 的参考与待校终端必须在 30 秒内测得。按测点划分校准和验证集，返回每个终端和频段的 `correction,count,validation,median,p90`。缺少独立验证时误差为空。
+
+LuCI 读取使用 `ubus call tpac operations`、`measurements`、`tuning_history`、`diagnostics`。写动作通过 `ubus call tpac fleet` 提交 `action,payload`。只读 ACL 无权调用 `fleet`。导出和客户端诊断仅使用近期事件，保留上限为 500 条。不要将带可识别地址的导出文件提交到公开仓库。
+
+## 本轮验证边界
+
+| 场景 | 结果 |
+| --- | --- |
+| 单台 TL-AP1308GI-PoE V2，OpenWrt 24.10.8 | 0.3 系列升级后核对无线配置、AP、VLAN、DHCP 和网络摘要。实测 5 GHz 从 36 试用 44 后回退到 36。2.4 GHz 关联保留，已记录探测时段 57 个响应全部收到 |
+| 分组与 LED | 通过 LuCI 新建分组、仅保存、按组计算双频建议。临时指示灯关闭后自动恢复，试验结束清除分组和计划 |
+| 客户端 | 在 LuCI 中验证会话、导出、编码、计费事件模拟和独立校准样本。无逐站上报时不显示虚构数据 |
+| 多台 AP | 用三台模拟设备验证试点、第二台失败恢复、第三台跳过与有选择的重试。多台实体 AP 仍需联合验收 |
+| 当前保留的能力限制 | 尚无已验证的主动漫游、强制下线、原生占用率上传、无人值守写入、保活和离线策略写入。单机通过不能代替多机现场验收 |

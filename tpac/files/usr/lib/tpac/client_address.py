@@ -1,4 +1,4 @@
-"""Read-only IPv4 enrichment for APs which omit CAPWAP station addresses."""
+"""Read-only IPv4 and IPv6 enrichment for APs which omit CAPWAP station addresses."""
 from __future__ import annotations
 
 import ipaddress
@@ -61,6 +61,53 @@ def _scopes(native, interfaces):
     return scopes
 
 
+def _ipv6_neighbors():
+    try:
+        data = subprocess.check_output(["/sbin/ip", "-6", "neigh", "show"], timeout=1, stderr=subprocess.DEVNULL)
+        return data.decode(errors="replace").splitlines()[:4096]
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def _ipv6(native, interfaces, lines):
+    """Only same-LAN neighbors, with stale candidates kept separate."""
+    devs = {}
+    for item in interfaces:
+        dev, name = item.get("l3_device"), item.get("interface") or ""
+        if not item.get("up") or not dev or name.startswith("wan"):
+            continue
+        suffix = dev.rpartition(".")[2] if "." in dev else ""
+        if dev == native:
+            vid = 0
+        elif suffix.isdecimal():
+            vid = int(suffix)
+        elif name.startswith("lan") and name[3:].isdecimal():
+            vid = int(name[3:])
+        else:
+            continue
+        devs.setdefault(dev, set()).add(vid)
+    addresses = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 6 or parts[-1] not in ("REACHABLE", "PERMANENT", "STALE", "DELAY", "PROBE"):
+            continue
+        try:
+            ip = ipaddress.IPv6Address(parts[0])
+            mac = parts[parts.index("lladdr")+1].lower()
+            dev = parts[parts.index("dev")+1]
+        except (ValueError, IndexError):
+            continue
+        if (dev not in devs or len(devs[dev]) != 1 or ip.is_multicast or ip.is_unspecified or ip.is_loopback
+                or ip.ipv4_mapped is not None):
+            continue
+        pair = next(iter(devs[dev])), mac
+        values = addresses.setdefault(pair, {})
+        if len(values) < 16:
+            values[str(ip)] = dict(address=str(ip), source="ndp", state=parts[-1].lower(),
+                                   link_local=ip.is_link_local, stale=parts[-1] not in ("REACHABLE", "PERMANENT"))
+    return addresses
+
+
 class ClientAddresses:
     """Join only stations already reported by APs. Never persist inferred IPs."""
 
@@ -69,6 +116,7 @@ class ClientAddresses:
         self._lock = threading.Lock()
         self._refresh = 0
         self._scopes = {}
+        self._v6 = {}
 
     def enrich(self, stations):
         if not stations:
@@ -76,9 +124,11 @@ class ClientAddresses:
         # Read once per API snapshot, outside the CAPWAP controller lock.
         with self._lock:
             if time.monotonic() >= self._refresh:
-                self._scopes = _scopes(self.native, _interfaces())
+                interfaces = _interfaces()
+                self._scopes = _scopes(self.native, interfaces)
+                self._v6 = _ipv6(self.native, interfaces, _ipv6_neighbors())
                 self._refresh = time.monotonic() + 5
-            scopes = self._scopes
+            scopes, v6 = self._scopes, self._v6
         leases = {}
         neighbors = {}
         now = time.time()
@@ -108,6 +158,9 @@ class ClientAddresses:
         for station in stations:
             mac = station["mac"].lower()
             scope = scopes.get(station.get("vlan"), [])
+            entries = v6.get((station.get("vlan"), mac), {}).values()
+            station["ipv6"] = [dict(row) for row in entries if not row["stale"]]
+            station["ipv6_stale"] = [dict(row) for row in entries if row["stale"]]
 
             def matches(ip, device=None):
                 return any((device is None or device == dev) and ip in addr.network

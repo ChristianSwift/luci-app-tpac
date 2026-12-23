@@ -1,0 +1,642 @@
+"""TPAC fleet and radio planning, serialized by the existing controller lock."""
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+import logging
+from pathlib import Path
+import time
+import uuid
+
+from . import diagnostics, fleet, jobs, planning, radio, tuning, wifi_profile as wp
+from .fleet import require
+from .planning import STALE
+from .radio_manager import BUSY
+
+LOG = logging.getLogger("tpac.operations")
+SCHEMA = 1
+CLOCK_FILE = Path("/var/state/dnsmasqsec")
+
+
+def clock_ready():
+    # OpenWrt's ntp hotplug handler creates this tmpfs marker on stratum.
+    # An RTC alone or a plausible date is not evidence of synchronization.
+    return CLOCK_FILE.is_file() and time.time() > 1704067200
+
+
+def blank():
+    return dict(schema=SCHEMA, revision=0, config=fleet.blank(), jobs=[], tracking={}, blocked={},
+                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={})
+
+
+class Operations:
+    def __init__(self, controller):
+        self.c = controller
+        self.state = blank()
+        self.queue = jobs.Queue(self)
+        self.previews = {}
+        self.admissions = {}
+        self.samples = {}
+        self.stations = diagnostics.StationReadings()
+        self.windows = {}
+        self.generation = 0
+        self.due = {}
+        self.next_tick = 0
+        self._led_seen = {}
+        self._last_led = {}
+        self._clock_ready = clock_ready
+        self._error = False
+
+    @property
+    def rev(self):
+        return self.state["revision"]
+
+    @property
+    def cfg(self):
+        return self.state["config"]
+
+    def load(self, raw):
+        if raw is None:
+            return
+        try:
+            require(isinstance(raw, dict) and raw.get("schema") == SCHEMA)
+            for k, default in blank().items():
+                require(type(raw.get(k, default)) is type(default))
+            fleet.validate(raw["config"], self.c._adopted, self.names())
+            self.state = {**blank(), **raw}
+            for job in self.state["jobs"]:
+                if job["state"] not in jobs.CLOSED:
+                    job.update(state="interrupted", reason="Controller restarted, verify AP state")
+                    for row in job["rows"]:
+                        if row["state"] in ("sent", "sending"):
+                            row["state"] = "interrupted"
+                            self.state["blocked"][row["identity"]] = job["id"]
+                        elif row["state"] == "ready":
+                            row["state"] = "skipped"
+            # Only the pre-window baseline survives a restart. No command is
+            # replayed. Evaluate the current local window on the next tick.
+            for key, item in self.state["timers"].items():
+                require(key in self.c._adopted and isinstance(item, dict) and type(item.get("base")) is bool)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            LOG.error("Invalid extra fleet state, no operations will be scheduled")
+            self.state = blank()
+            self._error = True
+            self._unparsed = raw
+
+    def dump(self):
+        return self._unparsed if self._error else self.state
+
+    def save(self):
+        require(not self._error, "Fleet storage needs repair")
+        self.c._save_state()
+
+    def track(self, key, values):
+        if values:
+            self.state["tracking"][key] = values
+        else:
+            self.state["tracking"].pop(key, None)
+
+    def attention(self):
+        first = next(iter(self.state["jobs"]), None)
+        if first and first["state"] in ("confirming", "verify", "pilot_check"):
+            return dict(id=first["id"], state=first["state"])
+        if self.state["blocked"]:
+            return dict(id=next(iter(self.state["blocked"].values())), state="recovery_failed")
+        if first and first["state"] in ("paused", "interrupted", "partial"):
+            return dict(id=first["id"], state=first["state"])
+
+    def names(self):
+        return {p["name"] for p in self.c.profiles.list()}
+
+    def profile_used(self, name):
+        return any(name in item.get("settings", item).get("profiles", {})
+                   for bucket in ("defaults", "groups", "templates", "overrides")
+                   for item in self.cfg[bucket].values())
+
+    def forget(self, key):
+        for group in self.cfg["groups"].values():
+            if key in group["members"]:
+                group["members"].remove(key)
+        for sid, schedule in list(self.cfg["schedules"].items()):
+            if schedule.get("ap") == key:
+                del self.cfg["schedules"][sid]
+        self.cfg["overrides"].pop(key, None)
+        for k in ("tracking", "enroll", "timers", "blocked", "manual", "attempts"):
+            self.state[k].pop(key, None)
+        for n in (1, 2):
+            self.samples.pop((key, n), None)
+            self.windows.pop((key, n), None)
+        if key not in self.state["removed"]:
+            self.state["removed"] = (self.state["removed"] + [key])[-512:]
+        self.state["revision"] += 1
+
+    def initial(self, key, selected=None):
+        """Resolve the very first WLAN bundle. Never change a discovered AP."""
+        require(isinstance(key, str) and key in self.c._devices and key not in self.c._adopted, fleet.MISSING)
+        choices = self.cfg["groups"]
+        device = self.c._devices[key]
+        group, review = None, False
+        if selected is not None:
+            require(isinstance(selected, str) and selected in choices, fleet.MISSING)
+            group = selected
+        else:
+            matches = [gid for gid, g in choices.items() if g.get("auto_model") and g["auto_model"] == device.get("model")]
+            if matches:
+                if len(matches) == 1 and key not in self.state["removed"] and self.c.radios.supported(key):
+                    group = matches[0]
+                else:
+                    review = True
+        names = [wp.DEFAULT_PROFILE, *sorted(self.c._auto_bind)]
+        tracked, deferred = {}, {}
+        if group:
+            require(len(choices[group]["members"]) < 512, fleet.LIMIT)
+            proposal = copy.deepcopy(self.cfg)
+            proposal["groups"][group]["members"].append(key)
+            values, _ = fleet.resolved(proposal, key, device)
+            bind = choices[group].get("bind_on_adopt") and self.c.radios.supported(key)
+            for path, target in values.items():
+                if bind and path.startswith("profile/"):
+                    name = path[8:]
+                    require(target or name not in self.c._auto_bind, fleet.AUTO)
+                    if target and name not in names:
+                        names.append(name)
+                        tracked[path] = dict(base=False, value=True)
+                else:
+                    deferred[path] = target
+        networks = self.c._merge_profiles(names, identity=key)
+        require(networks is not None, "Unknown or protected wireless profile")
+        keys = {(wp.SLOT_BY_NAME[k].radio_id, w.ssid) for k, w in networks.items()}
+        require(len(keys) == len(networks), "Duplicate SSID on the same band")
+        summary = dict(ok=True, identity=key, group=group, review=review, revision=self.rev,
+                       profiles=names, ssids=planning.wlans(networks), deferred=deferred)
+        return summary, networks, tracked
+
+    def enrollment_preview(self, data):
+        key = data.get("identity")
+        summary, _, _ = self.initial(key, data.get("group") or None)
+        token = uuid.uuid4().hex
+        self.admissions = dict(list(self.admissions.items())[-15:])
+        self.admissions[token] = (time.monotonic()+jobs.PREVIEW_TTL, planning.profile_stamp(self.c),
+                                  self._device_traits(key), summary)
+        return dict(summary, preview=token)
+
+    def _device_traits(self, key):
+        return tuple(self.c._devices[key].get(field) for field in ("model", "hardware", "firmware", "max_radios"))
+
+    def enroll(self, key, selected=None, token=None):
+        summary, networks, tracked = self.initial(key, selected)
+        if token:
+            require(isinstance(token, str) and token in self.admissions, jobs.EXPIRED)
+            deadline, stamp, traits, approved = self.admissions.pop(token)
+            require(time.monotonic() < deadline, jobs.EXPIRED)
+            require(approved == summary and traits == self._device_traits(key) and
+                    stamp == planning.profile_stamp(self.c), STALE)
+        group = summary["group"]
+        if group:
+            self.cfg["groups"][group]["members"].append(key)
+            self.state["enroll"][key] = "preview" if summary["deferred"] else "assigned"
+            self.state["revision"] += 1
+            self.track(key, tracked)
+        elif summary["review"]:
+            self.state["enroll"][key] = "review"
+        return summary["profiles"], networks
+
+    def devices(self):
+        return {d["identity"]: d for d in self.c.devices(enrich=False) if d["identity"] in self.c._adopted}
+
+    def inventory_stamp(self):
+        return planning.digest({k: (planning.stamp(self.c, k), bool(self.c.radios._link(k)))
+                                for k in self.c._adopted})
+
+    def snapshot(self):
+        now = datetime.now()
+        devices = self.devices()
+        records = []
+        for key, device in devices.items():
+            row = planning.identify(self.c, key, self.cfg, self.cfg, device)
+            for field in ("model", "firmware", "hardware", "connected", "led", "apply_status", "source_ip"):
+                row[field] = device.get(field)
+            row["radios"] = [{k: r.get(k) for k in ("radio_id", "band", "desired", "observed", "observed_at",
+                                                     "allowed", "can_apply", "condition", "mode_rules")}
+                              for r in device.get("radio_status", [])]
+            row["options"] = ({str(n): self.c.radios._options(key, n) for n in radio.BASE}
+                              if self.c.radios.supported(key) else {})
+            try:
+                row["effective"], row["sources"] = fleet.resolved(self.cfg, key, device)
+            except ValueError as exc:
+                row["reason"] = str(exc)
+            row["blocked"] = self.state["blocked"].get(key)
+            row["enrollment"] = self.state["enroll"].get(key)
+            row["timer"] = self._last_led.get(key)
+            records.append(row)
+        return dict(ok=True, schema=SCHEMA, revision=self.rev, config=self.cfg, devices=records,
+                    clock_ready=self._clock_ready(), local_time=now.strftime("%Y-%m-%d %H:%M"),
+                    timers={key: dict(active=fleet.active(r, now), next=fleet.next_change(r, now))
+                            for key, r in self.cfg["schedules"].items()},
+                    profiles=sorted(self.names()), auto_bind=sorted(self.c._auto_bind),
+                    paused=self.state["paused"], audit=self.state["audit"][-20:],
+                    manual=self.state["manual"], jobs=[jobs.public(x, self.c) for x in self.state["jobs"]],
+                    migrated=self.rev > 0, storage_error=self._error)
+
+    def measurements(self):
+        now = time.time()
+        rows = []
+        devices = self.devices()
+        policies = planning.policy_map(self.cfg, devices)
+        for key, device in devices.items():
+            link = self.c.radios._link(key)
+            last = getattr(link, "last_seen", None)
+            elapsed = max(0, int(time.monotonic()-last)) if isinstance(last, (float, int)) else None
+            report = device.get("last_report")
+            last_contact = int(now-elapsed) if elapsed is not None else int(report) if report else None
+            row = dict(identity=key, connected=bool(link), capabilities=tuning.capabilities(self.c.radios.supported(key)),
+                       last_contact=last_contact, idle=int(now-last_contact) if last_contact else None,
+                       keepalive_writable=False, offline_management=None, radios=[])
+            for r in device.get("radio_status", ()):
+                n = r["radio_id"]
+                survey = self.samples.get((key, n))
+                maintenance = policies.get((key, n), {}).get("maintenance")
+                active = bool(maintenance and self._clock_ready() and
+                              fleet.active(dict(maintenance, enabled=True), datetime.now()))
+                windows = self.windows.get((key, n), [])
+                times = [ts for ts, _ in windows] if windows and 0 <= now-windows[-1][0] < tuning.MAX_AGE else []
+                guard = tuning.guard(now, self.state["attempts"].get(key, {}).get(str(n), []), times,
+                                     in_window=active)
+                guard.update(maintenance=maintenance, in_window=active, paused=self.state["paused"])
+                row["radios"].append(dict(number=n, metrics=tuning.metrics(r, survey, now), guard=guard))
+            rows.append(row)
+        return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
+
+    def ingest(self, data):
+        item = tuning.sample(data, time.time(), self.c._adopted)
+        pair = item["identity"], item["number"]
+        previous = self.samples.get(pair)
+        if item != previous:
+            require(not previous or item["at"] > previous["at"], tuning.STALE)
+            self.samples[pair] = item
+            self.generation += 1
+            devices = self.devices()
+            proposals = tuning.solve(devices, planning.policy_map(self.cfg, devices), self.samples,
+                                     [pair[0]], time.time())[pair[0]]
+            result = next((r for r in proposals if r["number"] == pair[1]), {})
+            self.windows[pair] = tuning.observe(self.windows.get(pair, []), item, result, self.rev)
+        return dict(ok=True, generation=self.generation, expires=item["at"]+tuning.MAX_AGE)
+
+    def attempt(self, key, band):
+        now = int(time.time())
+        attempts = self.state["attempts"].setdefault(key, {})
+        prior = attempts.get(str(band), [])
+        attempts[str(band)] = ([t for t in prior if t+86400 > now]+[now])[-64:]
+        self.windows.pop((key, band), None)
+
+
+    def _candidate(self, data):
+        require(type(data.get("revision")) is int and data["revision"] == self.rev, STALE)
+        return fleet.edit(self.cfg, data.get("changes", []), self.c._adopted, self.names())
+
+    def preview(self, data, mode="apply", undo=None, retain=True):
+        cfg = self._candidate(data)
+        require(mode in ("apply", "rollback", "optimize", "timer"))
+        require(mode == "apply" or cfg == self.cfg, "Save settings before optimization")
+        devices = self.devices()
+        # Editing a group must not deploy a staged change on another AP.
+        # A target-less, edit-less preview still means the whole inventory.
+        default = [] if data.get("changes") else sorted(devices)
+        targets = list(fleet.selection(data.get("targets", default), devices))
+        if cfg != self.cfg:
+            # Include all affected members even if the caller omitted some.
+            for key, device in devices.items():
+                def scope(config):
+                    try:
+                        return fleet.member_of(config, key), fleet.resolved(config, key, device)
+                    except ValueError as exc:
+                        return str(exc)
+                if scope(self.cfg) != scope(cfg) and key not in targets:
+                    targets.append(key)
+            require(len(targets) <= fleet.MAX_ITEMS, fleet.LIMIT)
+        now = time.time()
+        public = dict(ok=True, mode=mode, revision=self.rev, id=uuid.uuid4().hex, changed=cfg != self.cfg,
+                      expires=int(now)+jobs.PREVIEW_TTL, rows=[], counts={}, risk="legacy_vlan")
+        public["labels"] = {kind: {k: item["name"] for k, item in cfg[kind].items()}
+                            for kind in ("groups", "templates")}
+        private = dict(profiles=planning.profile_stamp(self.c), devices={}, survey=self.generation)
+        solutions = {}
+        if mode == "optimize":
+            private["inventory"] = self.inventory_stamp()
+            solutions = tuning.solve(devices, planning.policy_map(cfg, devices), self.samples, targets, now)
+        if mode == "timer":
+            require(self._clock_ready(), "Waiting for clock synchronization")
+            sid = fleet.identifier(data.get("schedule"))
+            timer = cfg["schedules"].get(sid)
+            require(timer)
+        for key in targets:
+            d = devices[key]
+            restore = undo.get(key) if undo else None
+            if restore:
+                require(planning.stamp(self.c, key) == restore["stamp"], STALE)
+            tracked = self.state["tracking"].get(key, {})
+            if mode == "timer":
+                require(key == timer.get("ap") or timer.get("group") == fleet.member_of(cfg, key)
+                        and timer.get("group"), fleet.MISSING)
+                candidate = fleet.blank()
+                candidate["overrides"][key] = {"led": timer["on"]}
+                row, snapshot = planning.row(self.c, key, self.cfg, candidate, d, {})
+                row["group"] = row["previous_group"]
+                snapshot["retained"] = tracked
+            else:
+                row, snapshot = planning.row(self.c, key, self.cfg, cfg, d, tracked, solutions.get(key), restore)
+            for suggestion in row.get("suggestions", []):
+                if suggestion.get("patch"):
+                    public["expires"] = min(public["expires"], suggestion["expires"])
+            if key in self.state["blocked"]:
+                row.update(state="conflict", reason=jobs.ROLLBACK, steps=[])
+            elif any(s["kind"] == "led" for s in row["steps"]) and self.timer_active(key):
+                row.update(state="conflict", reason=planning.PROTECTED, steps=[])
+            if mode == "optimize" and self.state["paused"] and row["steps"]:
+                row.update(state="conflict", reason="Optimization paused", steps=[])
+            public["rows"].append(row)
+            public["counts"][row["state"]] = public["counts"].get(row["state"], 0)+1
+            private["devices"][key] = snapshot
+        if retain:
+            self.previews = {k: v for k, v in list(self.previews.items())[-15:] if v["result"]["expires"] > now}
+            self.previews[public["id"]] = dict(result=public, private=private, config=cfg,
+                deadline=time.monotonic()+public["expires"]-now)
+        return copy.deepcopy(public)
+
+    def _verify(self, pid):
+        require(isinstance(pid, str) and pid in self.previews, jobs.EXPIRED)
+        preview = self.previews[pid]
+        plan, private = preview["result"], preview["private"]
+        require(time.time() < plan["expires"] and time.monotonic() < preview["deadline"], jobs.EXPIRED)
+        require(plan["revision"] == self.rev and private["profiles"] == planning.profile_stamp(self.c), STALE)
+        require(not self.queue.active(), BUSY)
+        if plan["mode"] == "optimize":
+            require(not self.state["paused"] and private["survey"] == self.generation and
+                    private["inventory"] == self.inventory_stamp(), STALE)
+        for row in plan["rows"]:
+            key = row["identity"]
+            require(key in self.c._adopted and planning.stamp(self.c, key) == private["devices"][key]["stamp"], STALE)
+            if row["state"] == "ready":
+                require(self.c.radios._link(key) and key not in self.c.radios.active and
+                        self.c._apply_status_locked(key) == "confirmed", STALE)
+        return preview
+
+    def _audit(self, action, source):
+        audit = self.state["audit"]
+        audit.append(dict(action=action, source=source, at=int(time.time()), revision=self.rev))
+        del audit[:-40]
+
+    def _commit(self, preview, source, persist=True):
+        if preview["config"] == self.cfg:
+            return
+        old = copy.deepcopy(self.state)
+        before = planning.policy_map(self.cfg, self.devices())
+        self.state["config"] = copy.deepcopy(preview["config"])
+        after = planning.policy_map(self.cfg, self.devices())
+        for (key, n), policy in after.items():
+            for field in ("channel", "power"):
+                if policy.get(field) == "auto" and before.get((key, n), {}).get(field) != "auto":
+                    self.state["manual"].setdefault(key, {}).setdefault(str(n), {})[field] = self.c.radios.config(key)[n][field]
+        self.state["revision"] += 1
+        self.due.clear()
+        self.windows.clear()
+        self._audit("save", source)
+        if not persist:
+            return
+        try:
+            self.save()
+        except OSError:
+            self.state = old
+            self.c.radios._restore_snapshot()
+            raise
+
+    def commit(self, data, source, execute):
+        pid = data.get("preview")
+        if execute:
+            replay = self.queue.replay(pid, data.get("key"))
+            if replay:
+                return replay
+        preview = self._verify(pid)
+        if execute:
+            ready = [r["identity"] for r in preview["result"]["rows"] if r["state"] == "ready"]
+            require(ready and (not data.get("pilot") or data["pilot"] in ready), "No applicable changes")
+        if execute:
+            original = copy.deepcopy(self.state)
+            self._commit(preview, source, persist=False)
+            try:
+                job = self.queue.start(preview, data["key"], data.get("pilot"), source)
+            except OSError:
+                # Only the initial journal write can propagate out of start.
+                # No AP command was issued if it failed.
+                self.state = original
+                self.c.radios._restore_snapshot()
+                raise
+            del self.previews[pid]
+            return self.queue.dispatch(job)
+        self._commit(preview, source)
+        del self.previews[pid]
+        return dict(ok=True, revision=self.rev)
+
+    def retry(self, data, undo):
+        job = self.queue.find(data.get("job"))
+        require(job["state"] in jobs.CLOSED, jobs.NOT_RUNNING)
+        rows = {r["identity"]: r for r in job["rows"] if r["state"] in
+                (("succeeded",) if undo else jobs.RETRY)}
+        keys = fleet.selection(data.get("targets", list(rows)), rows)
+        require(keys and not data.get("changes"), "No applicable changes")
+        if undo:
+            require(planning.profile_stamp(self.c) == job["private"]["profiles"], STALE)
+            restore = {k: dict(job["private"]["devices"][k], steps=rows[k]["steps"]) for k in keys}
+            return self.preview(dict(data, targets=keys), "rollback", restore)
+        require(job["mode"] in ("apply", "optimize"), jobs.NOT_RUNNING)
+        return self.preview(dict(data, targets=keys), job["mode"])
+
+    def copy_template(self, data):
+        key = data.get("identity")
+        require(isinstance(key, str) and key in self.c._adopted and self.c.radios.supported(key), fleet.MISSING)
+        device = self.c._devices[key]
+        settings = {}
+        selected = data.get("fields")
+        fleet.fields(selected, ("1", "2"))
+        for band, names in selected.items():
+            cfg = self.c.radios.config(key)[int(band)]
+            settings[band] = {name: cfg[name] for name in fleet.selection(names, cfg)}
+        require(any(settings.values()))
+        template = dict(name=fleet.label(data.get("name")), model=device["model"], settings={"radios": settings})
+        if data.get("firmware") is True:
+            template["firmware"] = device["firmware"]
+        return dict(ok=True, template=template)
+
+
+    def timer_active(self, key):
+        return (key in self.state["timers"] or
+                bool(self.cfg["schedules"] and self._clock_ready() and fleet.scheduled(self.cfg, key, datetime.now())))
+
+    def led_target(self, key):
+        # A one-shot schedule must never become the persistent manual LED value.
+        job = self.queue.active()
+        if job and job["mode"] == "timer" and job["current"] == key and job["state"] != "pilot_check":
+            step = self.queue._row(job)["steps"][0]
+            return step["before" if job["state"] == "rolling_back" else "after"]
+        if self.cfg["schedules"] and self._clock_ready() and self.c.radios.supported(key):
+            selected = fleet.scheduled(self.cfg, key, datetime.now())
+            policy = self.c._policies.get(key, {})
+            if selected and not policy.get("sync") and not policy.get("timer") and key in self.state["timers"]:
+                return selected[1]
+        timer = self.state["timers"].get(key)
+        if timer and not self._clock_ready():
+            return None
+        return self.c._led_desired.get(key, timer["base"] if timer else None)
+
+    def _baseline(self, key, record=None):
+        timers = self.state["timers"]
+        old = timers.pop(key, None)
+        if record is not None:
+            timers[key] = record
+        if old != record:
+            try:
+                self.save()
+            except OSError:
+                timers.pop(key, None)
+                if old is not None:
+                    timers[key] = old
+                raise
+
+    def _timers(self, now):
+        if not self.cfg["schedules"] and not self.state["timers"]:
+            return
+        c = self.c
+        clock = self._clock_ready()
+        for key in c._adopted:
+            match = fleet.scheduled(self.cfg, key, now)
+            existing = self.state["timers"].get(key)
+            if not match and not existing:
+                continue
+            link = c.radios._link(key)
+            policy = c._policies.get(key, {})
+            reason = None
+            if not clock:
+                reason = "clock"
+            elif not link:
+                reason = "offline"
+            elif policy.get("sync") or policy.get("timer"):
+                reason = "local_policy"
+                self._baseline(key)
+            elif not c.radios.supported(key):
+                reason = "unsupported"
+            elif (self.queue.locked(key) or key in c.radios.active or key in c._joining or key in c._links
+                    or key in c._port_pending or c._apply_status_locked(key) != "confirmed"
+                    or c._upgrades.get(key, {}).get("phase") in ("uploading", "installing")):
+                reason = "busy"
+            elif planning.led_state(c, key) is None:
+                reason = "missing_report"
+            if reason:
+                self._last_led[key] = dict(state=reason)
+                self._led_seen.pop(key, None)
+                continue
+            if match:
+                sid, on = match
+                if not existing:
+                    self._baseline(key, dict(base=c._led_desired.get(key, planning.led_state(c, key))))
+            else:
+                sid, on = None, c._led_desired.get(key, existing["base"])
+            mark = sid, on, id(link)
+            if planning.led_state(c, key) == on:
+                if not match:
+                    self._baseline(key)
+                if self._led_seen.get(key) != mark or self._last_led.get(key, {}).get("state") != "confirmed":
+                    self._last_led[key] = dict(state="confirmed", at=int(time.time()), schedule=sid, on=on)
+                    self._led_seen[key] = mark
+            elif self._led_seen.get(key) != mark and c._send_led(key, on):
+                self._last_led[key] = dict(state="sent", at=int(time.time()), schedule=sid, on=on)
+                self._led_seen[key] = mark
+                c.record(key, "fleet_timer", "LED schedule", {"schedule": sid or "", "to": "on" if on else "off"})
+
+    def _scheduled_preview(self, now):
+        if self.state["paused"] or not self._clock_ready() or self.queue.active():
+            return
+        policies = planning.policy_map(self.cfg, self.devices())
+        due = []
+        for pair, policy in policies.items():
+            interval = policy.get("interval")
+            if not interval or policy.get("frozen") or "auto" not in (policy.get("channel"), policy.get("power")):
+                continue
+            if now < self.due.get(pair, 0):
+                continue
+            if pair[0] not in due:
+                if len(due) >= fleet.MAX_ITEMS:
+                    break
+                due.append(pair[0])
+            self.due[pair] = now + interval*60
+        if due:
+            plan = self.preview(dict(revision=self.rev, targets=due), "optimize", retain=False)
+            history = self.state["history"]
+            history.append(dict(at=int(time.time()), revision=self.rev, rows=[
+                dict(identity=r["identity"], state=r["state"],
+                     suggestions=[{k: s[k] for k in ("number", "reasons", "proposal", "current")}
+                                  for s in r.get("suggestions", [])]) for r in plan["rows"]]))
+            del history[:-12]
+
+    def tick(self):
+        if self._error:
+            return
+        self.queue.tick()
+        now = time.monotonic()
+        if now >= self.next_tick:
+            self.next_tick = now + 10
+            self._timers(datetime.now())
+            if self.rev and any(item.get("settings", item).get("policies")
+                                for bucket in ("groups", "templates", "overrides", "defaults")
+                                for item in self.cfg[bucket].values()):
+                self._scheduled_preview(now)
+
+    def request(self, action, data=None, source="isapi"):
+        with self.c._lock:
+            return copy.deepcopy(self._request(action, data or {}, source))
+
+    def _request(self, action, data, source):
+        require(isinstance(data, dict) and isinstance(action, str))
+        if action == "status":
+            return self.snapshot()
+        if action == "measurements":
+            return self.measurements()
+        if action == "history":
+            return dict(ok=True, history=self.state["history"], paused=self.state["paused"])
+        if action == "job":
+            return jobs.public(self.queue.find(data.get("job")), self.c)
+        require(not self._error, "Fleet storage needs repair")
+        if action == "ingest":
+            return self.ingest(data)
+        if action == "station_reading":
+            return self.stations.add(data, self.devices(), time.time())
+        if action == "copy":
+            return self.copy_template(data)
+        if action == "enrollment":
+            return self.enrollment_preview(data)
+        if action in ("preview", "optimize", "timer"):
+            return self.preview(data, "apply" if action == "preview" else action)
+        if action in ("save", "start"):
+            return self.commit(data, source, action == "start")
+        if action in ("confirm", "continue", "cancel"):
+            return self.queue.action(data.get("job"), action, data)
+        if action in ("retry", "rollback"):
+            return self.retry(data, action == "rollback")
+        if action == "pause":
+            require(type(data.get("paused")) is bool)
+            self.state["paused"] = data["paused"]
+            self.windows.clear()
+            self.generation += 1
+            self._audit(action, source)
+            self.save()
+            return dict(ok=True, paused=self.state["paused"])
+        if action == "acknowledge":
+            key = data.get("identity")
+            require(isinstance(key, str) and key in self.state["blocked"]
+                    and self.state["blocked"][key] == data.get("job") and data.get("checked") is True, jobs.VERIFY)
+            require(self.c.radios._link(key) and key not in self.c.radios.active and key not in self.c._joining
+                    and self.c._apply_status_locked(key) == "confirmed", BUSY)
+            del self.state["blocked"][key]
+            self._audit(action, source)
+            self.save()
+            return dict(ok=True)
+        raise ValueError("Unknown fleet action")

@@ -34,8 +34,10 @@ const rpc = { declare: spec => async (...args) => {
     calls.push([spec.method, ...args]);
     return { ok: true, members: ['b', 'c'], results: {b:'next_join',c:'next_join'} };
 } };
-const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm', profileSource)(
-    extend, rpc, ui, tr, E, x => x, cards, () => true);
+const fleet = new Function('baseclass','rpc','ui','cards','tr','E','_','L',read('tpac_fleet.js'))(
+    extend,rpc,ui,cards,tr,E,x=>x,{hasViewPermission:()=>true});
+const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'cards', 'confirm', 'fleet', profileSource)(
+    extend, rpc, ui, tr, E, x => x, cards, () => true, fleet);
 
 (async () => {
     for (const [value, expected] of [['', 0], [' 0 ', 0], ['208', 208], ['4094', 4094]])

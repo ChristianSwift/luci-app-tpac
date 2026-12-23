@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require tpac_fleet as fleet';
 'require rpc';
 'require ui';
 'require tpac_i18n as tr';
@@ -254,6 +255,43 @@ function apLabel(dev) {
 	return dev.alias || dev.wtp_name || [dev.model, dev.source_ip || dev.identity].filter(Boolean).join(' · ');
 }
 
+function bindGroups(profile, devices, refresh) {
+	return fleet.load().then(function (data) {
+		var groups = data.config.groups, selectors = [], singles = [], box = cards.box;
+		function choice(key, text, settings, items) {
+			var bound = settings?.profiles?.[profile.name];
+			var input = fleet.select([['',_('Inherit')],['true',_('Bind')],['false',_('Exclude')]],bound ?? '');
+			items.push({id:key,input:input,initial:input.value});
+			return fleet.field(text,input);
+		}
+		var groupRows = Object.keys(groups).map(function (gid) {
+			return choice(gid,groups[gid].name+' · '+groups[gid].members.length,groups[gid].settings,selectors);
+		});
+		function submit() {
+			var changes = [];
+			function collect(items,kind) {
+				items.forEach(function (c) {
+					if (c.initial === c.input.value) return;
+					var value = JSON.parse(JSON.stringify(data.config[kind][c.id] || {}));
+					var layer = kind === 'groups' ? value.settings : value;
+					layer.profiles ||= Object.create(null);
+					if (c.input.value === '') delete layer.profiles[profile.name];
+					else layer.profiles[profile.name] = c.input.value === 'true';
+					changes.push({kind:kind,id:c.id,value:value});
+				});
+			}
+			collect(selectors,'groups'); collect(singles,'overrides');
+			return fleet.preview(data,changes,null,refresh,show);
+		}
+		function show() { ui.showModal(_('Group bindings'),[body]); }
+		var body = box('op-modal tpac',[cards.heading(tr.profile(profile),cards.link('groups',_('AP groups'))),
+			box('op-grid',groupRows),fleet.more(_('Individual exceptions'),[box('op-grid',data.devices.map(function (d) {
+				return choice(d.identity,d.name+' · '+(d.source_ip || d.identity),data.config.overrides[d.identity],singles);
+			}))],!groupRows.length),box('row tp-modal-actions',[
+				fleet.button(_('Cancel'),ui.hideModal,'',true),fleet.button(_('Preview changes'),submit,'cbi-button-action')])]);
+		show();
+	});
+}
 function manageAPs(view, profile, devices, refresh) {
 	var box = cards.box;
 	var choices = [];
@@ -317,6 +355,7 @@ function manageAPs(view, profile, devices, refresh) {
 	ui.showModal(_('Manage APs'), [
 		E('div', { 'class': 'tpac' }, [
 			cards.heading(tr.profile(profile), info),
+			box('row',[fleet.button(_('Group bindings'),function () { return bindGroups(profile,devices,refresh); })]),
 			box('muted', [_('Only this profile changes. Offline APs will apply it on their next join.')]),
 			demand[0] + demand[1] === 0 ? cards.badge(_('All WLANs in this profile are disabled'), 'warn') : '',
 			box('choices', rows.length ? rows : [box('empty', [_('No adopted access points')])]),

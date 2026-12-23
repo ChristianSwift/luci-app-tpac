@@ -235,6 +235,7 @@ function attach(tile) {
 	}
 	var tools = el('tools',[]), content = el('content',[]), notice = el('notice',[],'div',{'role':'status'});
 
+	var attention;
 	var picker = E('select',{'aria-label':_('Filter by AP'),'class':'td-select',change:function () { choose(this.value); }});
 	if (tile) {
 		switcher = btn('toggle',[_('Device distribution')],function () {
@@ -253,7 +254,9 @@ function attach(tile) {
 			toggle.title = toggle.textContent;
 			if (!summary) refresh();
 		},_('Summary'));
-		tools.append(picker,switcher,toggle,go('overview',_('Expand')));
+		attention = go('jobs',_('Task needs attention'));
+		attention.hidden = true;
+		tools.append(picker,switcher,toggle,attention,go('overview',_('Expand')));
 		root.append(tools);
 		root.hidden = true;
 		tile.append(root);
@@ -326,6 +329,9 @@ function attach(tile) {
 		fetching = query().then(function (res) {
 			if (res.ok === false || !Array.isArray(res.devices)) throw Error('unavailable');
 			update(res.devices,res.distribution);
+			attention.hidden = !res.task_attention;
+			if (res.task_attention)
+				attention.href = L.url('admin','services','tpac','jobs')+'#'+encodeURIComponent(res.task_attention.id);
 			root.hidden = false;
 			if (!summary) tile.classList.add('td-rich');
 		}).catch(function () {

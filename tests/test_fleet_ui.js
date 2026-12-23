@@ -1,0 +1,55 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const base = __dirname + '/../luci-app-tpac/';
+const source = fs.readFileSync(base + 'htdocs/luci-static/resources/tpac_fleet.js', 'utf8');
+const menu = JSON.parse(fs.readFileSync(base + 'root/usr/share/luci/menu.d/luci-app-tpac.json'));
+const acl = Object.values(JSON.parse(fs.readFileSync(base + 'root/usr/share/rpcd/acl.d/luci-app-tpac.json')))[0];
+for (const name of ['groups','tuning','jobs'])
+    assert.equal(menu['admin/services/tpac/'+name].action.path, 'tpac/'+name);
+assert.ok(acl.write.ubus.tpac.includes('fleet'));
+assert.ok(!acl.read.ubus.tpac.includes('fleet'));
+for (const name of ['operations','measurements','diagnostics','tuning_history'])
+    assert.ok(acl.read.ubus.tpac.includes(name));
+String.prototype.format = function (...args) { return this.replace(/%s/g, () => args.shift()); };
+function E(tag, attrs={}, children=[]) {
+    return {tag,...attrs,children,addEventListener(name,fn){this[name]=fn;},setAttribute(){},
+        value:attrs.value || '', append(x){this.children.push(x);}};
+}
+const calls = [];
+let writable = false, modal;
+const rpc = {declare: ({method})=> async(...args)=>{calls.push([method,...args]);return {ok:true};}};
+const cards = {box:(css, children)=>E('div',{css},children),icon:x=>x,badge:x=>x};
+const ui = {showModal(label, body) {modal = body;},hideModal(){}};
+const f = new Function('baseclass','rpc','ui','cards','tr','E','_','L','crypto',source)(
+    {extend:x=>x},rpc,ui,cards,{message:x=>x},E,x=>x,{hasViewPermission:()=>writable},
+    require('node:crypto').webcrypto);
+const cfg = {groups:{old:{name:'Floor 1'}},templates:{}};
+const row = {identity:'ap',name:'A',previous_group:'old',group:'new',clients:3,
+    state:'ready',effective:{'radio/2/power':17},sources:{'radio/2/power':'group/new'},
+    steps:[{kind:'radio',number:2,diff:{power:[20,17]}}],
+    ssids:[{ssid:'Main',number:2,vlan:208},{ssid:'Unaffected',number:1}]};
+const plan = {labels:{groups:{new:'Floor 2'},templates:{}},rows:[row],changed:true,id:'token',counts:{ready:1}};
+const dump = () => JSON.stringify(modal);
+f.review(plan,{config:cfg});
+assert.match(dump(),/Floor 1/);
+assert.match(dump(),/Floor 2/);
+assert.match(dump(),/VLAN 208/);
+assert.doesNotMatch(dump(),/Unaffected/);
+assert.match(dump(),/17 dBm/);
+assert.equal(calls.length,0);
+assert.ok(f.button('test',()=>{}).disabled);
+assert.ok(!f.button('read',()=>{},'',true).disabled);
+writable = true;
+assert.ok(!f.button('test',()=>{}).disabled);
+assert.equal(f.format('kick',0),'Disabled');
+assert.equal(f.format('enabled',false),'Disabled');
+assert.equal(f.format('power','default'),'AP default');
+const maintenance = f.maintenance({start:'22:00',stop:'06:00',days:[0,4]});
+let obj = {};
+maintenance.read(obj);
+assert.deepEqual(obj.maintenance,{start:'22:00',stop:'06:00',days:[0,4]});
+maintenance.input.checked=false;
+maintenance.read(obj);
+assert.deepEqual(obj,{});
+console.log('Fleet menu, ACLs, proposed labels, scoped impact and maintenance windows OK');

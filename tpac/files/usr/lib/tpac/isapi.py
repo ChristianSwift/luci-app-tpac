@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import event_history, firmware, product
+from . import event_history, firmware, product, fleet_api, diagnostics
 from . import firmware_http
 from . import wifi_profile as wp
 from .client_names import ClientNameStore
@@ -130,8 +130,34 @@ class IsapiApp:
         query = parse_qs(parsed.query)
         data = self._json_body(body) if body else {}
 
+        if route.startswith(PREFIX + "/"):
+            suffix = route[len(PREFIX)+1:]
+            if suffix == "diagnostics" or suffix.startswith("clients/"):
+                try:
+                    answer = diagnostics.rest(self, method, suffix, data, query)
+                except ValueError as exc:
+                    conflict = str(exc) in (diagnostics.STALE_CLIENT, diagnostics.UNAVAILABLE)
+                    raise ApiError(409 if conflict else 400, "conflict" if conflict else "bad_request", str(exc)) from exc
+                if answer is not None:
+                    return 200, answer
+            if (suffix.split("/")[0] in fleet_api.KINDS + ("operations", "plans", "jobs", "optimization")
+                    or suffix.startswith("radio/") or suffix == "adopt/preview"):
+                try:
+                    answer = fleet_api.dispatch(self.controller.operations, method, suffix, data, query)
+                except ValueError as exc:
+                    conflict = str(exc) in fleet_api.CONFLICTS
+                    raise ApiError(409 if conflict else 400, "conflict" if conflict else "bad_request", str(exc)) from exc
+                if answer is not None:
+                    return 200, answer
+
         if route == f"{PREFIX}/dashboard" and method == "GET":
-            return 200, dashboard_tile(self.controller.devices(enrich=False), self.controller.profiles.list())
+            tile = dashboard_tile(self.controller.devices(enrich=False), self.controller.profiles.list())
+            if hasattr(self.controller, "operations"):
+                with self.controller._lock:
+                    if self.controller.operations.attention():
+                        tile.update(note="Task needs attention", page="admin/services/tpac/jobs",
+                                    state="err" if tile["state"] == "err" else "warn")
+            return 200, tile
         if route == f"{PREFIX}/status" and method == "GET":
             return 200, self._status()
         if route == f"{PREFIX}/discovery" and method == "GET":
@@ -142,6 +168,17 @@ class IsapiApp:
             devices = self.controller.devices()
             snapshot = self.identification.read()
             payload = {"devices": devices, "vlan_devices": vlan_devices()}
+            if hasattr(self.controller, "operations"):
+                ops = self.controller.operations
+                with self.controller._lock:
+                    groups = ops.cfg["groups"]
+                    payload["groups"] = {gid: group["name"] for gid, group in groups.items()}
+                    membership = {key: gid for gid, group in groups.items() for key in group["members"]}
+                    for device in devices:
+                        device["group"] = membership.get(device.get("identity"))
+                    attention = ops.attention()
+                    if attention:
+                        payload["task_attention"] = attention
             if snapshot.get("status", {}).get("active"):
                 for device in devices:
                     self._capabilities(device, snapshot)
@@ -186,7 +223,9 @@ class IsapiApp:
                 if detail:
                     client["identification"] = detail
                 histories = snapshot.get("history", {})
-                result = {"client": client, "history": histories.get(mac, [])}
+                result = {"client": client, "history": histories.get(mac, []),
+                          "diagnostics": diagnostics.detail(client, int(time.time())),
+                          "timeline": diagnostics.timeline(self.controller.history(500)["events"], mac) if hasattr(self.controller, "history") else []}
                 if detail and detail.get("profile"):
                     members = sorted(key for key, row in snapshot["details"].items()
                                      if row.get("profile") == detail["profile"])
@@ -252,7 +291,7 @@ class IsapiApp:
             if not identity.strip():
                 raise ApiError(400, "bad_request", "AP identity is required")
             try:
-                self.controller.adopt_or_raise(identity)
+                self.controller.adopt_or_raise(identity, data.get("group") or None, data.get("preview"))
             except ValueError as exc:
                 raise ApiError(400, "bad_request", str(exc)) from exc
             return 200, {"ok": True, "identity": identity}
@@ -499,6 +538,8 @@ class IsapiApp:
             client = dict(row, name=names.get(mac))
             if scope != "legacy":
                 client["online"] = mac in online
+            if mac in online and hasattr(self.controller, "operations"):
+                self.controller.operations.stations.enrich(client, time.time())
             info = snapshot.get("summaries", {}).get(mac)
             if info:
                 client["identification"] = info
