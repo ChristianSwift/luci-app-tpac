@@ -9,10 +9,8 @@ import re
 import subprocess
 import tarfile
 import tempfile
-import zipfile
 
 LOCK = Path('components.lock.json')
-CACHE = Path('ci/sources')
 LANG = 'luci-i18n-tpac-zh-cn'
 ID = 'tpac-device-identification'
 DASH = 'luci-app-tpac-vantage-dashboard'
@@ -36,7 +34,7 @@ def files(repo, rev):
 
 
 def digest(entries):
-    # ZIP compression and git archive metadata vary between build hosts.
+    # Git archive metadata vary between build hosts.
     h = hashlib.sha256()
     for name, executable, data in sorted(entries):
         h.update(name.encode() + b'\0' + bytes([executable]) + hashlib.sha256(data).digest())
@@ -46,23 +44,38 @@ def digest(entries):
 def pin(name, repo, revision, version):
     rev = git(repo, 'rev-parse', '--verify', revision + '^{commit}').decode().strip()
     entries = list(files(repo, rev))
-    if not any(key == 'ci/build.sh' for key, _, _ in entries):
+    if name == MAP and version == 'source-only':
+        version = None
+    elif not any(key == 'ci/build.sh' for key, _, _ in entries):
         raise ValueError('Missing ci/build.sh for ' + name)
     lock = json.loads(LOCK.read_text()) if LOCK.exists() else {}
-    CACHE.mkdir(exist_ok=True)
-    with zipfile.ZipFile(CACHE / (name + '.zip'), 'w') as z:
-        z.comment = rev.encode()
-        for key, executable, data in entries:
-            info = zipfile.ZipInfo(key)
-            info.external_attr = (0o100755 if executable else 0o100644) << 16
-            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     lock[name] = dict(commit=rev, version=version, sha256=digest(entries))
     LOCK.write_text(json.dumps(lock, indent=2, sort_keys=True) + '\n')
 
 
+def failure_reason(error):
+    # Never print raw Git diagnostics: remote URLs or headers may contain credentials.
+    if isinstance(error, subprocess.TimeoutExpired):
+        return 'timeout'
+    message = (error.stderr or b'').lower()
+    for pattern, reason in (
+        (b'job token', 'job token access denied'),
+        (b'certificate', 'TLS certificate verification failed'),
+        (b'could not resolve', 'DNS lookup failed'),
+        (b'failed to connect', 'connection failed'),
+        (b'not our ref', 'pinned revision not available'),
+        (b'authentication failed', 'authentication failed'),
+        (b'403', 'HTTP 403'),
+        (b'404', 'HTTP 404'),
+        (b'not found', 'project or access not found'),
+        (b'could not read password', 'credential helper unavailable'),
+    ):
+        if pattern in message:
+            return reason
+    return f'git exit {error.returncode}'
+
+
 def download(name, rev):
-    if os.environ.get('TPAC_OFFLINE') == '1':
-        return None
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     with tempfile.TemporaryDirectory() as temp:
         if os.environ.get('GITLAB_CI') == 'true':
@@ -79,15 +92,19 @@ def download(name, rev):
         elif os.environ.get('GITHUB_ACTIONS') == 'true':
             url = 'https://github.com'
         else:
-            return None
+            # Local builds fetch from the same host and namespace as the origin.
+            origin = git('.', 'remote', 'get-url', 'origin').decode().strip()
+            match = re.fullmatch(r'(https://[^/]+/|git@[^:]+:)ChristianSwift/luci-app-tpac(?:\.git)?/?', origin)
+            if not match:
+                raise SystemExit('Expected a ChristianSwift/luci-app-tpac HTTPS or SSH origin')
+            url = match[1]
         git(temp, 'init', '-q')
         try:
             git(temp, '-c', 'http.followRedirects=false', 'fetch', '-q', '--no-tags',
-                '--depth=1', url + '/ChristianSwift/' + name + '.git', rev,
+                '--depth=1', (url if url.endswith(('/', ':')) else url + '/') + 'ChristianSwift/' + name + '.git', rev,
                 timeout=60, env=env, stderr=subprocess.PIPE)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            print(name, 'remote unavailable, checking pinned source archive')
-            return None
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise SystemExit(f'{name}: direct fetch failed ({failure_reason(error)})') from None
         if git(temp, 'rev-parse', 'FETCH_HEAD').decode().strip() != rev:
             raise ValueError('Unexpected revision')
         return list(files(temp, rev))
@@ -99,15 +116,14 @@ def extract(name, dest):
     if not re.fullmatch('[0-9a-f]{40}', rev):
         raise ValueError(name)
     entries = download(name, rev)
-    source = 'remote' if entries is not None else 'snapshot'
-    if entries is None:
-        with zipfile.ZipFile(CACHE / (name + '.zip')) as z:
-            if z.comment.decode() != rev:
-                raise ValueError('Wrong snapshot revision ' + name)
-            entries = [(m.filename, bool((m.external_attr >> 16) & 0o111), z.read(m)) for m in z.infolist()]
     if digest(entries) != record['sha256']:
         raise ValueError('Component digest mismatch ' + name)
-    print(name, source, rev, record['version'], flush=True)
+    if record['version'] is None:
+        if name != MAP or not any(key == 'prototype/index.html' for key, _, _ in entries):
+            raise ValueError('Invalid source-only component ' + name)
+        print(name, 'remote', rev, 'source-only', flush=True)
+        return
+    print(name, 'remote', rev, record['version'], flush=True)
     dest.mkdir(parents=True, exist_ok=False)
     for key, executable, data in entries:
         if Path(key).is_absolute() or '..' in Path(key).parts:
@@ -134,7 +150,7 @@ if __name__ == '__main__':
         pin(args.name, args.repo, args.revision, args.version)
     else:
         keys = set(json.loads(LOCK.read_text()))
-        if keys not in (set(NAMES), set(NAMES) - {MAP}):
+        if keys != set(NAMES):
             raise SystemExit('Missing or unexpected component')
         for key in sorted(keys):
             extract(key, args.dest / key)

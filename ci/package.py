@@ -22,7 +22,7 @@ VERSION = field('PKG_VERSION') + '-' + field('PKG_RELEASE')
 luci = Path('luci-app-tpac/Makefile').read_text()
 LUCI_VERSION = field('PKG_VERSION', luci) + '-' + field('PKG_RELEASE', luci)
 pins = json.loads(LOCK.read_text())
-expected = {name: item['version'] for name, item in pins.items()}
+expected = {name: item['version'] for name, item in pins.items() if item['version'] is not None}
 expected.update({'tpac': VERSION, 'luci-app-tpac': LUCI_VERSION})
 HOOK = """#!/bin/sh
 [ "$IPKG_NO_SCRIPT" = 1 ] && exit 0

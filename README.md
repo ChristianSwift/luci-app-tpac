@@ -185,7 +185,7 @@ curl -s http://127.0.0.1:8746/ISAPI/TPAC/V1/status
 
 ## 测试和发布
 
-[0.4.0 开发计划](docs/0.4.0-plan.md) 第 7 节说明组件升级及发布门槛。需要 Git、Python 3 及 cryptography、Node.js、GCC、gettext 和 sha256sum。运行 `sh ci/build.sh` 进行联合构建，使用 `TPAC_OFFLINE=1` 可强制从已锁定的快照重建。
+[0.4.0 开发计划](docs/0.4.0-plan.md) 第 7 节说明组件升级及发布门槛。需要 Git、Python 3 及 cryptography、Node.js、GCC、gettext 和 sha256sum。运行 `sh ci/build.sh` 进行联合构建。构建仅从同平台拉取锁定提交，失败或校验不符立即停止。本地构建需使用本项目的 SSH 或 HTTPS origin，并具备组件读取权限。
 
 | 整合包 | 组件 |
 | --- | --- |

@@ -1,4 +1,9 @@
 {
+  "luci-app-tpac-floorplan": {
+    "commit": "6ca6fa260f117a05be7c5ed4fe160e0b88d0d457",
+    "sha256": "6efa79bba18c4ac4fc2cac3aadca31023c2a9142c9001adc1d1a53a0d0c0753d",
+    "version": null
+  },
   "luci-app-tpac-vantage-dashboard": {
     "commit": "18a86459f8b786fc748aa89419e232701f9fd777",
     "sha256": "ab303fbf7d7fe944dfbc5061fc319200627085e724065c3cc761fa6b47732eac",

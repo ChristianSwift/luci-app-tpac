@@ -21,6 +21,7 @@ for component in "$tmp"/*; do
         *) echo "Component produced unexpected package" >&2; exit 1 ;;
     esac
 done
+python3 -B tests/test_components.py
 python3 -B tests/test_bundles.py
 python3 -B tests/test_identification.py
 sh tests/test_dhcp_sync_unit.sh
