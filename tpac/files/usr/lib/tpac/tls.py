@@ -85,6 +85,7 @@ class DtlsSession:
         self._on_country_confirmed = on_country_confirmed or (lambda: None)
         self._on_event = on_event or (lambda event, title, data=None: None)
         self._on_stations = on_stations or (lambda events: None)
+        self.led_reports = {}
         self._on_led = on_led or (lambda state: None)
         self._on_report = on_report or (lambda: None)
         self._on_wlan_sent = on_wlan_sent or (lambda slot: None)
@@ -156,6 +157,11 @@ class DtlsSession:
 
     def _answer_control(self, message: bytes) -> None:
         mtype = capwap_control.message_type(message)
+        if mtype in (capwap_control.JOIN_REQUEST, capwap_control.CONFIG_STATUS_REQUEST, capwap_control.ECHO_REQUEST,
+                     capwap_control.WTP_EVENT_REQUEST):
+            if mtype == capwap_control.JOIN_REQUEST:
+                self.led_reports = {}
+            self.led_reports.update(led.reports(message))
         if mtype == capwap_control.JOIN_REQUEST:
             model = re.search(rb"TL-[A-Za-z0-9.-]{3,48}", message)
             if model:

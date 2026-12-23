@@ -38,6 +38,7 @@
 					"reboot",
 					"factory_reset",
 					"set_country",
+					"led_policy",
 					"led",
 					"check_ap_update",
 					"upgrade_ap",

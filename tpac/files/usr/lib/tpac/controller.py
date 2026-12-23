@@ -15,7 +15,7 @@ from pathlib import Path
 from . import capwap
 from . import event_history
 from . import capwap_control as cc
-from . import control, radio
+from . import control, radio, led
 from .radio_manager import RadioManager, BUSY
 from . import stations
 from . import upgrade
@@ -144,6 +144,8 @@ class Controller:
         self._apply_status: dict[str, dict] = {}
         self._live_txid: dict[str, int] = {}
         self._stations = stations.StationTable()
+        self._policies = {}
+        self._led_events = {}
         self._led: dict[str, str] = {}
         self._led_desired: dict[str, bool] = {}
         self._led_written: dict[str, float] = {}
@@ -191,6 +193,8 @@ class Controller:
             ("device_networks", device_networks),
             ("device_country", device_country),
             ("led_desired", led_desired),
+            ("led_policies", raw.get("led_policies", {})),
+            ("led_events", raw.get("led_events", {})),
             ("device_info", device_info),
             ("stations", stations_saved),
             ("presence", presence),
@@ -221,6 +225,15 @@ class Controller:
             cc.port_vlan_element(vlans)  # Validate persisted vectors before reuse.
             self._port_vlans[identity] = vlans
         self._device_country = dict(device_country)
+        for key, policy in raw.get("led_policies", {}).items():
+            try:
+                if key not in self._adopted:
+                    continue
+                led.validate(policy)
+                self._policies[key] = policy
+            except ValueError:
+                LOG.warning("Ignoring invalid LED schedule")
+        self._led_events = raw.get("led_events", {})
         self._led_desired = {identity: bool(on) for identity, on in led_desired.items()}
         self._device_info = dict(device_info)
         self._sync_version = int(raw.get("sync_version", self._sync_version))
@@ -265,6 +278,8 @@ class Controller:
                 "device_country": self._device_country,
                 "port_vlans": self._port_vlans,
                 "radios": self.radios.dump(),
+                "led_policies": self._policies,
+                "led_events": self._led_events,
                 "led_desired": self._led_desired,
                 "device_info": self._device_info,
                 "sync_version": self._sync_version,
@@ -369,6 +384,8 @@ class Controller:
             self._port_status.pop(identity, None)
             self._apply_status.pop(identity, None)
             self._stations.forget(identity)
+            self._policies.pop(identity, None)
+            self._led_events.pop(identity, None)
             self._led.pop(identity, None)
             self._led_desired.pop(identity, None)
             self._joining.discard(identity)
@@ -922,6 +939,58 @@ class Controller:
         LOG.info("imported %d profile(s): %s", len(written), ", ".join(written))
         return {"imported": written}
 
+    def _led_status(self, identity):
+        session = self._sessions.get(self._remote_for(identity))
+        reported = getattr(session, "led_reports", {})
+        return {"settings": {**led.DEFAULTS, **{k:v for k,v in reported.items() if v is not None},
+                             **self._policies.get(identity, {})},
+                "reported": dict(reported)}
+
+    def _push_policy(self, identity, options):
+        session = self._sessions.get(self._remote_for(identity))
+        if not session:
+            return
+        ids = self._txid_stream(identity)
+        messages = []
+        if "sync" in options:
+            messages.append(led.command(next(ids), led.SYNC, 3 if options["sync"] else 1))
+        if "locked" in options and getattr(session, "led_reports", {}).get("locked") is not None:
+            messages.append(led.command(next(ids), led.BUTTON, int(options["locked"])))
+        if messages:
+            session.queue_push(messages)
+
+    def set_led_policy(self, identity, changes):
+        with self._lock:
+            session = self._sessions.get(self._remote_for(identity))
+            if (identity not in self._adopted or not session or not session.established
+                    or identity in self.radios.active or identity in self._joining):
+                return None
+            if not isinstance(changes, dict) or not changes:
+                raise ValueError("Invalid LED policy")
+            if "locked" in changes and getattr(session, "led_reports", {}).get("locked") is None:
+                raise ValueError("Button status unavailable")
+            options = {**self._policies.get(identity, {}), **changes}
+            p = led.validate(options)
+            self._policies[identity] = options
+            if changes.keys() - {"locked", "sync"}:
+                self._led_events.pop(identity, None)
+            self._save_state()
+            self._push_policy(identity, changes)
+            self._tick_led()
+            return self._led_status(identity)
+
+    def _tick_led(self):
+        if not self._policies:
+            return
+        now = datetime.now()
+        for identity, options in self._policies.items():
+            if not options.get("timer") or identity in self.radios.active or identity in self._joining:
+                continue
+            event, on = led.latest({**led.DEFAULTS, **options}, now)
+            if self._led_events.get(identity) != event and identity in self._adopted:
+                self._led_events[identity] = event
+                self.set_led(identity, on)
+
     def set_led(self, identity: str, on: bool) -> bool:
         with self._lock:
             if identity not in self._adopted or identity in self.radios.active:
@@ -1024,6 +1093,8 @@ class Controller:
             if self.radios.active.get(identity, {}).get("phase") == "rejoining":
                 self.radios.finish(identity, False)
             self._joining.discard(identity)
+            if identity in self._policies:
+                self._push_policy(identity, self._policies[identity])
             desired = self._led_desired.get(identity)
         if desired is not None:
             LOG.info("restoring the LED of %s to %s after the join", identity, "on" if desired else "off")
@@ -1297,6 +1368,7 @@ class Controller:
         with self._lock:
             try:
                 self.radios.tick()
+                self._tick_led()
             except (ValueError, OSError):
                 LOG.exception("Radio transaction maintenance failed")
         # Legacy APs may stop sending station statistics. Recent source
@@ -1663,9 +1735,17 @@ class Controller:
         if previous is not None and previous != state:
             self.record(identity, "led_changed", f"LED turned {state}", {"from": previous, "to": state})
         with self._lock:
+            if desired == (state == "on"):
+                self._led_written.pop(identity, None)
             written = self._led_written.get(identity)
         settling = written is not None and time.monotonic() - written < LED_SETTLE_SECONDS
         if desired is not None and desired != (state == "on") and not settling:
+            with self._lock:
+                if self._policies.get(identity, {}).get("sync") and previous is not None and written is None:
+                    # Do not countermand a physical LED switch while linked.
+                    self._led_desired[identity] = state == "on"
+                    self._save_state()
+                    return
             LOG.info("LED of %s reports %s, restoring %s", identity, state, "on" if desired else "off")
             self._send_led(identity, desired)
 
@@ -1701,6 +1781,7 @@ class Controller:
                     "apply_status": self._apply_status_locked(device.get("identity", "")),
                     "apply_slots": self._apply_slots_locked(device.get("identity", "")),
                     "stations": self._stations_locked(device.get("identity", "")),
+                    "led_policy": self._led_status(device.get("identity", "")),
                     "led": self._led.get(device.get("identity", "")),
                     "country": self._device_country.get(device.get("identity", "")),
                 }

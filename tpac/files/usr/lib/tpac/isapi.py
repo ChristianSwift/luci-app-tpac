@@ -338,6 +338,14 @@ class IsapiApp:
             if not ok:
                 raise ApiError(409, "not_ready", f"{identity} is not adopted or not connected")
             return 200, {"ok": True}
+        if route == f"{PREFIX}/led_policy" and method == "POST":
+            try:
+                state = self.controller.set_led_policy(str(data.get("identity", "")).lower(), data.get("options"))
+            except ValueError as exc:
+                raise ApiError(400, "invalid_policy", str(exc)) from exc
+            if state is None:
+                raise ApiError(409, "not_ready", "AP not ready")
+            return 200, {"ok": True, "led_policy": state}
         if route == f"{PREFIX}/led" and method == "POST":
             identity = str(data.get("identity", "")).lower()
             on = bool(data.get("on", True))

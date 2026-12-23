@@ -134,8 +134,9 @@ function vlanButton(viewSelf, profile, devices) {
 			});
 			ui.showModal(_('Bind VLAN') + ' · ' + tr.profile(profile), [
 				E('div', { 'class': 'tpac' }, [
-					cards.box('fields', fields), cards.vlanHelp(devices),
-					cards.box('muted', [_('Applies to all APs using this profile. Clients may need to renew DHCP.')]),
+					cards.box('fields', fields),
+					cards.box('row tp-vlan-note', [cards.vlanHelp(devices),
+						cards.box('muted', [_('Applies to all APs using this profile. Clients may need to renew DHCP.')])]),
 					cards.box('row', [
 						E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')),
 						E('button', { 'class': 'btn cbi-button cbi-button-save',

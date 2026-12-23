@@ -2526,3 +2526,66 @@ msgstr "无线管理"
 
 msgid "Add wireless network"
 msgstr "添加无线网络"
+
+msgid "Daily"
+msgstr "每天"
+
+msgid "Monday"
+msgstr "星期一"
+
+msgid "Tuesday"
+msgstr "星期二"
+
+msgid "Wednesday"
+msgstr "星期三"
+
+msgid "Thursday"
+msgstr "星期四"
+
+msgid "Friday"
+msgstr "星期五"
+
+msgid "Saturday"
+msgstr "星期六"
+
+msgid "Sunday"
+msgstr "星期日"
+
+msgid "Day"
+msgstr "日期"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Sync LED and Wi-Fi"
+msgstr "指示灯与无线联动"
+
+msgid "Switching the LED also switches Wi-Fi on supported APs."
+msgstr "在支持联动的设备上，开关指示灯会同步开关无线网络。"
+
+msgid "LED schedule"
+msgstr "指示灯定时开关"
+
+msgid "Uses router time. Manual changes last until the next scheduled switch."
+msgstr "按路由器本地时间执行。手动操作保持到下一个定时点。"
+
+msgid "Lock FIT/FAT button"
+msgstr "锁定 FIT/FAT 按钮"
+
+msgid "Prevents physical mode changes. Requires AP button status."
+msgstr "锁定后无法用实体按钮切换工作模式。AP 未上报按钮状态时不可用。"
+
+msgid "Turning off the LED can disconnect all wireless clients, including on a schedule. Continue?"
+msgstr "关灯可能导致所有无线客户端断开连接，定时关灯也会触发。继续吗？"
+
+msgid "Could not save LED settings"
+msgstr "无法保存指示灯设置"
+
+msgid "Settings saved. AP behavior depends on firmware support."
+msgstr "设置已保存，联动效果取决于 AP 固件支持。"
+
+msgid "Choose distinct on and off times."
+msgstr "请设置有效且不冲突的开关时间。"
+
+msgid "This also switches Wi-Fi. Continue?"
+msgstr "此操作会同步开关无线网络。继续吗？"

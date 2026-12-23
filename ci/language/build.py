@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 
 NAME = 'luci-i18n-tpac-zh-cn'
-VERSION = '0.3.3-3'
+VERSION = '0.3.3-6'
 SOURCE = Path(__file__).resolve().parent / 'po/zh_Hans/tpac.po'
 
 

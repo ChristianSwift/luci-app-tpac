@@ -333,21 +333,24 @@ function readVlan(input) {
 }
 
 function vlanHelp(devices) {
-	var local = (devices || []).map(function (v) { return v.device + ' (VID ' + v.vid + ')'; });
-	return E('details', { 'class': 'tp-vlan-help' }, [
-		E('summary', {}, [_('VLAN help')]),
-		box('muted', [_('Use 1–4094 for tagged traffic. Blank or 0 removes the tag.')]),
-		box('muted', [_('Allow tagged frames on the AP uplink and every switch. Configure a matching interface and DHCP on OpenWrt or another gateway.')]),
-		box('row', [E('span', {}, [_('OpenWrt VLAN devices')]),
-			badge(local.length ? local.join(' · ') : _('None detected'), local.length ? 'blue' : 'neutral')])
-	]);
+	var info = hint(_('VLAN help'), '');
+	info.updateDevices = function (rows) {
+		var local = (rows || []).map(function (v) { return v.device + ' (VID ' + v.vid + ')'; });
+		info.setMessage([
+			_('Use 1–4094 for tagged traffic. Blank or 0 removes the tag.'),
+			_('Allow tagged frames on the AP uplink and every switch. Configure a matching interface and DHCP on OpenWrt or another gateway.'),
+			_('OpenWrt VLAN devices') + ' · ' + (local.length ? local.join(' · ') : _('None detected'))
+		].join('\n\n'));
+	};
+	info.updateDevices(devices);
+	return info;
 }
 
 return baseclass.extend({
 	productImage: productImage, vlanBadge: vlanBadge, vlanField: vlanField, readVlan: readVlan, vlanHelp: vlanHelp,
 	root: function (name, children) {
 		if (!document.getElementById('tpac-style'))
-			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=033.3' }));
+			document.head.appendChild(E('link', { 'id': 'tpac-style', 'rel': 'stylesheet', 'href': L.resource('tpac_ui.css') + '?v=033.6' }));
 		return E('div', { 'class': 'tpac', 'id': 'view-tpac-' + name }, children || []);
 	},
 	box: box, icon: icon, hint: hint, heading: heading, badge: badge, section: section,

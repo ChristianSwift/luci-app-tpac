@@ -113,7 +113,16 @@
 }
 
 .tpac .tp-ports { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 12px; }
-.tpac .tp-ports label, .tpac .tp-vlan-help { padding: 12px; background: var(--surface-soft, rgba(128, 142, 163, .08)); border-radius: 10px; }
+.tpac .tp-port-title { gap:4px; }
+.tpac .tp-port-editor .tp-ports label { padding:0; margin:0; gap:7px; min-width:0; }
+.tpac .tp-ports input { box-sizing:border-box; min-height:38px; margin:0; font-variant-numeric:tabular-nums; }
+.tpac .tp-ports input.tp-port-changed { border-color:var(--accent-text,#087664); }
+.tpac .tp-ports input[aria-invalid=true] { border-color:var(--err-text,#bf3737); }
+.tpac .tp-port-actions { justify-content:flex-end; gap:8px; }
+.tpac .tp-jack .tp-icon { width:16px; height:16px; color:var(--secondary); }
+.tpac .tp-vlan-note { gap:6px; flex-wrap:nowrap; }
+.tpac .tp-vlan-note .tp-muted { flex:1; }
+.tpac .tp-hint-anchor .tp-hint { max-height:calc(100dvh - 28px); overflow:auto; }
 .tpac .tp-ports input, .tpac .tp-fields input[type=text] { width: 100%; min-width: 0; }
 
 .tpac .tp-stack[hidden] { display: none; }
@@ -196,9 +205,21 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac .tp-ap-panel[hidden] { display:none !important; }
 .tpac .tp-ap-panel,.tpac .tp-port-editor,.tpac .tp-ap-tools { display:grid; gap:15px; min-width:0; }
 .tpac .tp-ap-tools pre:empty { display:none; }
-.tpac .tp-equipment { gap:30px; }
+.tpac .tp-ap-tools .tp-versions { gap:12px 32px; }
+.tpac .tp-ap-tools .tp-value { white-space:normal; overflow-wrap:anywhere; }
+.tpac .tp-ap-tools .tp-service-line { border-top:1px solid var(--edge); padding-top:14px; }
+.tpac .tp-ap-tools pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--inset); }
+.tpac .tp-region input { max-width:5em; }
+.tpac .tp-upgrade summary { cursor:pointer; color:var(--accent-text,#087664); font-weight:550; }
+.tpac .tp-upgrade[open] { flex:1 1 100%; min-width:0; }
+.tpac .tp-upgrade[open] summary { margin-bottom:8px; }
+.tpac .tp-upgrade input { flex:1 1 13em; min-width:0!important; max-width:100%; }
+.tpac .tp-ap-tools .btn,.tpac .tp-ap-tools input { margin:0; }
+@media (max-width:640px) {
+	.tpac .tp-ap-tools .tp-versions { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:14px; }
+	.tpac .tp-ap-tools .tp-service-line { gap:12px; }
+}
 .tpac .tp-jack { gap:6px; font:550 .95em var(--fixed); }
-.tpac .tp-ports .tp-stack { gap:9px; }
 .tpac .tp-radios { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); }
 .tpac .tp-radio { min-width:0; background:var(--inset); border-radius:var(--r-lg,9px); padding:0 16px; }
 .tpac .tp-radio-head { min-height:42px; padding-top:5px; }
@@ -264,7 +285,7 @@ html[data-darkmode="true"] .tpac .tp-photo {
 
 .tpac .tp-log-filters { scroll-margin-top:90px; }
 
-.tpac :is(.tp-profile,.tp-rf-card) button.tp-power {
+.tpac :is(.tp-profile,.tp-rf-card,.tp-ap-tools) button.tp-power {
 	display:inline-flex; align-items:center; justify-content:center; flex:none;
 	padding:5px 2px; min-width:44px; min-height:34px; height:auto; margin:0;
 	border:0; border-radius:18px; background:transparent; box-shadow:none; cursor:pointer;
@@ -585,3 +606,10 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 .tpac .tp-rf-toggle[aria-checked=true]::before { background:var(--accent-on,#fff); }
 .tpac .tp-rf-signal :disabled { opacity:.5; cursor:default; }
 .tpac .tp-rf-signal :focus-visible { outline:2px solid var(--rf-accent); outline-offset:3px; }
+
+.tpac .tp-policy { border-top:1px solid var(--edge); padding-top:14px; }
+.tpac .tp-policy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:12px 24px; }
+.tpac .tp-policy-grid .tp-row,.tpac .tp-policy > .tp-row { flex-wrap:wrap; gap:8px; }
+.tpac .tp-policy-grid :is(input,select) { width:auto; min-width:0; margin:0; flex:1; }
+.tpac .tp-policy .tp-power:disabled { cursor:not-allowed; }
+.tpac .tp-policy[hidden],.tpac .tp-policy [hidden] { display:none!important; }

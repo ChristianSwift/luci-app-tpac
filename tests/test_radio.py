@@ -201,6 +201,48 @@ class RadioTrials(unittest.TestCase):
         s._config.reuse()
         self.readback()
 
+    def test_led_modes_and_button_guard(self):
+        from tpac import led
+        with self.assertRaises(ValueError):
+            self.c.set_led_policy(self.key, {"locked": True})
+        # AP reports carry a vendor ID. Controller writes use zero like LED_OP.
+        data = cc.VENDOR_ID + bytes.fromhex("00a400a4000400000000")
+        self.s._answer_control(cc.build(cc.ECHO_REQUEST, 2, wp._tlv(37, data)))
+        for enabled in (True, False):
+            self.c.set_led_policy(self.key, {"locked": enabled, "sync": enabled})
+            for message, kind, value in zip(self.s._push_queue[-2:], (0x6f,0xa4),
+                                            (3 if enabled else 1,int(enabled)), strict=True):
+                self.assertEqual(cc.elements(message), [(37, bytes(6) + kind.to_bytes(2,"big")
+                                                          + b"\x00\x04" + value.to_bytes(4,"big"))])
+        self.assertFalse(self.c.devices()[0]["led_policy"]["settings"]["sync"])
+
+    def test_linked_manual_switch(self):
+        self.c.set_led_policy(self.key, {"sync": True})
+        self.c.set_led(self.key, True)
+        self.c._set_led(self.key, "on")
+        self.c._set_led(self.key, "off")
+        self.assertFalse(self.c._led_desired[self.key])
+        self.assertEqual(len(self.s._push_queue), 2)
+
+    def test_led_schedule(self):
+        from datetime import datetime
+        from tpac import led
+        p = led.validate(dict(timer=True, start_day=4, stop_day=0))
+        self.assertTrue(led.latest(p, datetime(2026,1,4,1))[1])
+        self.assertFalse(led.latest(p, datetime(2026,1,5,22))[1])
+        for invalid in ({"start":"24:00"}, {"start_day":7}, {"timer":1},
+                        {"timer":True,"start":"22:00"}):
+            with self.assertRaises(ValueError):
+                led.validate(invalid)
+        self.c.set_led_policy(self.key, {"timer":True})
+        self.assertEqual(len(self.s._push_queue),1)
+        self.c.set_led(self.key, not self.c._led_desired[self.key])
+        self.c._tick_led()
+        self.assertEqual(len(self.s._push_queue),2)
+        restored = make_controller(self.state)
+        self.assertEqual(self.c._led_events, restored._led_events)
+        self.assertEqual(self.c._policies, restored._policies)
+
     def readback(self, ch=1, high=36):
         self.s._answer_control(report(channel=ch))
         self.s._answer_control(report(2,9,high))
