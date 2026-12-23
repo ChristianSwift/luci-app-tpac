@@ -270,6 +270,45 @@ class RadioTrials(unittest.TestCase):
                 self.assertEqual(c._links[key].phase, "paused")
         self.assertEqual(set(c._links[key].networks),set(self.pair))
 
+    def test_led_command_does_not_wait_for_echo(self):
+        c, s, key = self.c, self.s, self.key
+        c._set_led(key, "on")
+        c.set_led_policy(key, {"sync": True})
+        self.assertTrue(c.set_led(key, False))
+        self.assertFalse(c._led_status(key)["led_target"])
+        self.assertFalse(c._links[key].on)
+        s._push_queue.clear()  # LED write acknowledged, no LED echo yet
+        c._set_led(key, "on")  # delayed old sample
+        for n in (1, 2):
+            c._tick_link(key)
+            msg = s._radio_request
+            self.assertEqual(cc.elements(msg), [(31, bytes([n, 2]))])
+            s._radio_request = None
+            c._session_event(key, "radio_ack", "", dict(transaction=msg[12], code=0))
+        s.radio.reporting_slots = True
+        for n in (1, 2):
+            s.radio.bsses[n] = (time.monotonic(), 0, {})
+        c._tick_link(key)
+        self.assertEqual(c._links[key].phase, "checking")
+        c._set_led(key, "off")
+        c._tick_link(key)
+        self.assertEqual(c._links[key].phase, "paused")
+        self.assertTrue(c.set_led(key, True))
+        self.assertTrue(c._links[key].on)
+        self.assertEqual(c._led[key], "off")
+        s._push_queue.clear()
+        c._tick_link(key)
+        self.assertIsNotNone(s._radio_request)
+
+    def test_cancel_before_radio_write(self):
+        c, key = self.c, self.key
+        c._set_led(key, "on")
+        c.set_led_policy(key, {"sync": True})
+        c.set_led(key, False)
+        c.set_led(key, True)
+        self.assertNotIn(key, c._links)
+        self.assertIsNone(self.s._radio_request)
+
     def test_led_schedule(self):
         from datetime import datetime
         from tpac import led

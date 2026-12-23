@@ -4,7 +4,7 @@ const read = file => require('node:fs').readFileSync(__dirname +
     '/../luci-app-tpac/htdocs/luci-static/resources/' + file + '.js','utf8');
 function E(tag, attrs={}, children=[]) {
     const node = {tag,...attrs,children:Array.isArray(children)?children:[children],
-        setAttribute(k,v){ this[k]=v; }, appendChild(v){ this.children.push(v); },
+        getAttribute(k){return this[k];}, setAttribute(k,v){ this[k]=v; }, appendChild(v){ this.children.push(v); },
         querySelectorAll(tag){return walk(this).filter(n=>n.tag===tag);},
         replaceChildren(...items){ this.children=items; }, classList:{toggle(){}},
         addEventListener(event,fn){ this[event]=fn; }, focus(){ document.activeElement=this; }};
@@ -83,6 +83,12 @@ assert.ok(install.disabled && !led.hidden);
 assert.equal(led['aria-checked'],'false');
 led.click();
 assert.deepEqual(calls,[['led','ap1',true]]);
+ap.led_policy.led_target=true;
+tools.refresh();
+assert.equal(led['aria-checked'],'true');
+assert.equal(led['aria-busy'],'true');
+assert.equal(led.disabled,false);
+ap.led_policy.led_target=null;
 ap.led='on';
 pkg.value='example.zip'; pkg.input();
 tools.refresh();

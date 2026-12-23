@@ -94,21 +94,28 @@ def button_support(session):
 
 class RadioLink:
     """Temporary overrides for the 2018 WTP. Never commit a radio profile/tag."""
-    def __init__(self, session, on, config, networks, ids):
+    def __init__(self, session, on, config, networks, ids, *, restore=None):
         from . import control, radio, wifi_profile as wp
         self.session = session
         self.on = on
         self.expected = radio.expected(config) if on else {}
         self.networks = {}
         self.commands = []
+        self.stopped = set()
         self.pending = None
         self.phase = "applying"
         self.since = None
         for n in radio.expected(config):
-            self.commands.append(radio.request(n, dict(config[n], enabled=on), next(ids)))
+            # A fast reversal can arrive before the second band was stopped.
+            # Verify both bands, but avoid rebuilding an untouched one.
+            send = restore is None or n in restore
+            if send:
+                self.commands.append(radio.request(n, dict(config[n], enabled=on), next(ids)))
             if on:
                 for slot in control.radio_slots(networks, n):
                     self.networks[slot] = networks[slot]
+                    if not send:
+                        continue
                     self.commands.append(control.legacy_psk(
                         wp.encode(wp.SLOT_BY_NAME[slot], next(ids), networks[slot])))
 
@@ -120,17 +127,20 @@ class RadioLink:
             self.phase = "failed"
         return True
 
-    def step(self, now):
+    def step(self, now, *, led_confirmed):
         if self.pending is not None or self.phase in ("failed", "paused", "restored"):
             return
         if self.commands:
             if self.session.queue_radio(self.commands[0]):
-                self.pending = self.commands.pop(0)[12]
+                command = self.commands.pop(0)
+                if not self.on:
+                    self.stopped.add(cc.elements(command)[0][1][0])
+                self.pending = command[12]
                 self.since = now
             return
         self.phase = "checking"
         readings = self.session.radio
-        if (readings.reporting_slots and readings.layout_matches(self.expected, self.networks, self.since)
+        if (led_confirmed and readings.reporting_slots and readings.layout_matches(self.expected, self.networks, self.since)
                 and (self.on or not any(readings.read(n, self.since) for n in (1, 2)))):
             self.phase = "restored" if self.on else "paused"
         elif now - self.since > 90:

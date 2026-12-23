@@ -330,7 +330,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		return request(callLed(id,on),_('LED request failed'),on ? _('LED on requested') : _('LED off requested'));
 	}
 	var toggle = E('button',{type:'button',role:'switch','class':'tp-power','aria-label':_('Indicator light'),
-		click:ui.createHandlerFn(viewSelf,function () { return light(dev.led === 'off'); })
+		click:ui.createHandlerFn(viewSelf,function () { return light(toggle.getAttribute('aria-checked') !== 'true'); })
 	},[E('span',{'class':'tp-track'})]);
 	var code = E('input',{type:'text','aria-label':_('Country'),value:dev.country || 'CN'});
 	var region = box('row tp-region',[code,action(_('Set country'),function () {
@@ -371,9 +371,11 @@ function maintenancePanel(viewSelf, dev, onForget) {
 			versionKey = key;
 		}
 		region.hidden = !!dev.radio_admin_only;
-		var known = ['on','off'].includes(dev.led);
-		toggle.setAttribute('aria-checked',String(dev.led === 'on'));
-		toggle.setAttribute('aria-busy',String(dev.connected && !known));
+		var target = dev.led_policy && dev.led_policy.led_target;
+		var pending = typeof target === 'boolean';
+		var known = pending || ['on','off'].includes(dev.led);
+		toggle.setAttribute('aria-checked',String(pending ? target : dev.led === 'on'));
+		toggle.setAttribute('aria-busy',String(dev.connected && (pending || !known)));
 		toggle.disabled = !dev.connected || !known;
 		policy.refresh();
 		reboot.disabled = reset.disabled = !dev.connected;

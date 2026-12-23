@@ -389,6 +389,7 @@ class Controller:
             self._policies.pop(identity, None)
             self._led_events.pop(identity, None)
             self._led.pop(identity, None)
+            self._led_written.pop(identity, None)
             self._led_desired.pop(identity, None)
             self._joining.discard(identity)
             if identity in self._devices:
@@ -957,21 +958,27 @@ class Controller:
                 or not self.radios.supported(identity) or self._apply_status_locked(identity) != "confirmed"):
             return
         sync = self._policies.get(identity, {}).get("sync")
-        # Wait for LED readback. Do not take down both bands on a rejected LED write.
+        # Manual/timer intent takes precedence over stale periodic LED echoes.
+        # Physical changes still follow the reported LED when no write is pending.
         state = self._led.get(identity)
-        if sync and (state not in ("on", "off") or self._led_desired.get(identity, state == "on") != (state == "on")):
+        pending = identity in self._led_written and identity in self._led_desired
+        if sync and not pending and state not in ("on", "off"):
             return
-        on = not sync or state == "on"
+        on = not sync or (self._led_desired[identity] if pending else state == "on")
         if not link and on:
             return
         if not link or link.on != on:
             if link and link.pending is not None:
                 return
+            restore = link.stopped if link and on else None
+            if restore == set():
+                self._links.pop(identity)
+                return
             link = self._links[identity] = led.RadioLink(
                 session, on, self.radios.config(identity), self._networks_for_identity(identity),
-                self._txid_stream(identity))
+                self._txid_stream(identity), restore=restore)
         previous = link.phase
-        link.step(time.monotonic())
+        link.step(time.monotonic(), led_confirmed=not sync or (not pending and state == ("on" if on else "off")))
         if link.phase != previous:
             LOG.info("LED radio link %s: %s", identity, link.phase)
         if link.phase == "restored":
@@ -983,6 +990,7 @@ class Controller:
         supported, source = led.button_support(session)
         return {"settings": {**led.DEFAULTS, **{k:v for k,v in reported.items() if v is not None},
                              **self._policies.get(identity, {})},
+                "led_target": self._led_desired.get(identity) if identity in self._led_written else None,
                 "wifi_link": self._links[identity].phase if identity in self._links else None,
                 "button_supported": supported, "button_source": source,
                 "reported": dict(reported)}
@@ -1039,7 +1047,10 @@ class Controller:
             self._led_desired[identity] = on
             self._led_written[identity] = time.monotonic()
             self._save_state()
-        return self._send_led(identity, on)
+            sent = self._send_led(identity, on)
+            if sent and self._policies.get(identity, {}).get("sync"):
+                self._tick_link(identity)
+            return sent
 
     def _check_pair(self, identity: str, reports: dict) -> tuple[str, str]:
         """Never reboot the AP in response to radio telemetry."""
@@ -1405,6 +1416,13 @@ class Controller:
         with self._lock:
             sessions = list(self._sessions.values())
             identities = list(self._devices)
+            # Feed the next command before the session drains its queue, in
+            # the same loop iteration as the preceding ACK.
+            for key in self._policies:
+                try:
+                    self._tick_link(key)
+                except (ValueError, OSError):
+                    LOG.exception("LED radio link failed for %s", key)
         for session in sessions:
             try:
                 session.tick()
@@ -1414,8 +1432,6 @@ class Controller:
             try:
                 self.radios.tick()
                 self._tick_led()
-                for key in self._policies:
-                    self._tick_link(key)
             except (ValueError, OSError):
                 LOG.exception("Radio transaction maintenance failed")
         # Legacy APs may stop sending station statistics. Recent source
