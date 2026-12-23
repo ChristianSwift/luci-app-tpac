@@ -4,10 +4,11 @@ import io
 import json
 import time
 import unittest
+from pathlib import Path
 
 import test_radio
 from test_regressions import ApiError
-from tpac import diagnostics as diag, stations, client_address
+from tpac import diagnostics as diag, stations, client_address, capwap_control as cc, radio
 
 
 class Diagnostics(unittest.TestCase):
@@ -118,7 +119,7 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual((guard["returns"], guard["cooldown"]), (1, 170))
         self.assertEqual(diag.mobility_guard(events, self.mac, 800)["returns"], 0)
 
-    def test_api_refuses_disconnect_and_never_guesses_bssid(self):
+    def test_api_refuses_unverified_link_and_never_guesses_bssid(self):
         fixture = test_radio.RadioTrials()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -135,6 +136,232 @@ class Diagnostics(unittest.TestCase):
             self.assertEqual((err.exception.status, err.exception.message), (409, expected))
         self.assertTrue(request("GET", "export?format=csv")["masked"])
         self.assertFalse(fixture.s._push_queue)
+
+
+class DisconnectTests(unittest.TestCase):
+    mac = "02:00:00:00:00:01"
+
+    def setUp(self):
+        f = self.fixture = test_radio.RadioTrials()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.c, self.s, self.key = f.c, f.s, f.key
+        self.s._hardware, self.s._firmware = radio.MODEL[1:]
+        self.s._ap_mac = self.c._ap_mac(self.key)
+        self.s._send_control.reset_mock()
+        self.event = dict(op="assoc", radio=1, wlan=2, rssi=-55, mac=self.mac)
+        self.c._client_events(self.key, [self.event])
+        self.c._update_presence()
+        self.session = self.read()["session"]
+
+    def call(self, method, path, **data):
+        return self.fixture.api.handle(method, "/ISAPI/TPAC/V1/clients/"+self.mac+path,
+                                       json.dumps(data).encode(), {})[1]
+
+    def read(self):
+        return self.call("GET", "")["diagnostics"]
+
+    def submit(self, **patch):
+        return self.call("POST", "/disconnect", **dict({"ap": self.key, "session": self.session}, **patch))
+
+    def conflict(self, **params):
+        with self.assertRaises(ApiError) as error:
+            self.submit(**params)
+        self.assertEqual(error.exception.status, 409)
+
+    def send(self):
+        self.assertTrue(self.read()["disconnect_available"])
+        self.assertEqual(self.submit()["disconnect"]["state"], "queued")
+        self.s._send_control.assert_not_called()
+        self.assertTrue(self.submit()["duplicate"])
+        self.c.disconnects.tick()
+        self.s._send_control.assert_called_once()
+        packet = self.s._send_control.call_args.args[0]
+        self.assertEqual(cc.message_type(packet), 25)
+        self.assertEqual(cc.elements(packet), [(18, bytes.fromhex("0106020000000001"))])
+        self.assertFalse(self.s._push_queue)
+        self.assertIsNone(self.s._awaiting)
+        return packet[12]
+
+    def test_result_is_not_proof_and_late_events_do_not_remove_a_reconnected_client(self):
+        tx = self.send()
+        ack = cc.build(26, tx, bytes.fromhex("0021000400000000"))
+        for bad in (ack[:-1], ack+b"!", cc.build(26, tx+1, ack[16:]),
+                    cc.build(26, tx, ack[16:]*2), cc.build(26, tx, b""), ack[:9]+b"\x33\xdd"+ack[11:]):
+            self.s._answer_control(bad)
+            self.assertEqual(self.read()["disconnect"]["state"], "sent")
+        self.s._answer_control(ack)
+        self.assertEqual(self.read()["disconnect"]["state"], "accepted")
+        self.assertTrue(self.read()["online"])
+        self.assertTrue(self.submit()["duplicate"])
+        self.c._client_events(self.key, [dict(self.event, op="disassoc", wlan=3)])
+        self.assertEqual(self.read()["disconnect"]["state"], "accepted")
+        self.c._client_events(self.key, [dict(self.event, op="disassoc")])
+        self.assertEqual(self.read()["disconnect"]["state"], "left")
+        self.conflict()
+        self.c._client_events(self.key, [self.event])
+        self.assertNotEqual(self.read()["session"], self.session)
+        self.conflict()
+        self.assertEqual(self.read()["disconnect"]["state"], "reconnected")
+        self.s._answer_control(ack)
+        self.s._send_control.assert_called_once()
+        logs = [r for r in self.c.history(20)["events"] if r["event"] == "client_disconnect"]
+        self.assertEqual([r["data"]["state"] for r in logs], ["sent", "left", "reconnected"])
+        self.assertNotIn(self.session, json.dumps(logs))
+
+    def test_revalidate_before_send_on_roam_rejoin_and_same_ap_band_change(self):
+        for action in ("roam", "band", "rejoin", "leave", "admitting", "busy", "stale"):
+            with self.subTest(action=action):
+                self.c._client_events(self.key, [self.event])
+                self.session = self.read()["session"]
+                self.submit()
+                if action == "roam":
+                    self.c._client_events("other", [self.event])
+                elif action == "band":
+                    self.c._client_events(self.key, [dict(self.event, radio=2, wlan=1)])
+                elif action == "rejoin":
+                    self.s.station_epoch = object()
+                elif action == "leave":
+                    self.c._client_events(self.key, [dict(self.event, op="disassoc")])
+                elif action == "admitting":
+                    self.s._associations.pending[self.mac] = (time.monotonic()+5, self.event)
+                elif action == "busy":
+                    self.s._verify_pair = True
+                else:
+                    self.c.disconnects.active[self.key].deadline = time.monotonic()-1
+                self.c.disconnects.tick()
+                self.assertEqual(self.c.disconnects.last[self.mac].state, "cancelled")
+                self.s._send_control.assert_not_called()
+                self.s._verify_pair = False
+                self.s._associations.pending.clear()
+                self.s.station_epoch = object()
+
+    def test_ap_reports_departure_before_ack_and_client_reconnects_on_the_same_radio(self):
+        self.s._on_stations = lambda rows: self.c._client_events(self.key, rows)
+        self.submit()
+        self.c._next_bridge_check = float("inf")
+        self.c._maintenance()
+        self.s._send_control.assert_called_once()
+        tx = self.s._send_control.call_args.args[0][12]
+        address = bytes.fromhex(self.mac.replace(":", ""))
+
+        def report(kind, value):
+            field = cc.VENDOR_ID + kind.to_bytes(4, "big") + len(value).to_bytes(2, "big") + value
+            self.s._answer_control(cc.build(9, 45+kind, test_radio.wp._tlv(37, field)))
+
+        client = bytes((1, 2)) + address
+        report(stations.STA_DISASSOC, client)
+        self.assertEqual(self.call("GET", "/sessions")["disconnect"]["state"], "left")
+        self.s._answer_control(cc.build(26, tx, bytes.fromhex("0021000400000000")))
+        self.assertEqual(self.read()["disconnect"]["result"], 0)
+        self.assertEqual(self.read()["disconnect"]["state"], "left")
+        report(stations.STA_ASSOC, client + (-54).to_bytes(4, "big", signed=True) + bytes(4))
+        self.assertEqual(self.read()["disconnect"]["state"], "left")
+        report(73, bytes(41) + address + bytes(54))
+        self.assertEqual(self.read()["disconnect"]["state"], "reconnected")
+        self.assertNotEqual(self.read()["session"], self.session)
+        self.assertEqual(sum(a.args[0][11] == 25 for a in self.s._send_control.call_args_list), 1)
+
+    def test_a_quiet_client_cannot_refresh_an_old_request_with_ip_alone(self):
+        self.send()
+        item = self.c.disconnects.last[self.mac]
+        item.deadline = time.monotonic() - 180
+        self.c.disconnects.prune_at = 0
+        table = self.c._stations
+        table._by_ap[self.key][self.mac]["_observed"] -= 180
+        self.c._client_events(self.key, [dict(self.event, op="ip", ip="192.0.2.7")])
+        self.c.disconnects.tick()
+        self.conflict()
+        self.c._client_events(self.key, [dict(self.event, op="signal")])
+        self.assertTrue(self.submit()["duplicate"])
+        self.assertEqual(self.read()["disconnect"]["state"], "unconfirmed")
+        self.s._send_control.assert_called_once()
+
+    def test_transport_errors_do_not_retry_or_escape_the_controller_loop(self):
+        self.submit()
+        self.s._send_control.side_effect = RuntimeError("closed")
+        with self.assertLogs("tpac.client_disconnect", level="ERROR"):
+            self.c.disconnects.tick()
+        self.c.disconnects.tick()
+        self.s._send_control.assert_called_once()
+        self.assertEqual(self.read()["disconnect"]["state"], "unconfirmed")
+
+    def test_warm_join_needs_two_consistent_inventories_and_rotates_the_token(self):
+        self.s.station_epoch = object()
+        self.conflict()
+        now = time.monotonic()
+        mac = bytes.fromhex(self.mac.replace(":", ""))
+        self.fixture.survey(now-16, 51, macs=(mac,))
+        self.conflict()
+        self.fixture.survey(now-1, 52, macs=(mac,))
+        row = self.read()
+        self.assertTrue(row["disconnect_available"])
+        self.assertNotEqual(row["session"], self.session)
+        self.conflict()
+        self.session = row["session"]
+        self.submit()
+        self.fixture.station_counts(time.monotonic(), (0, 0))
+        self.c.disconnects.tick()
+        self.assertEqual(self.read()["disconnect"]["state"], "cancelled")
+        self.assertFalse(any(a.args[0][11] == 25 for a in self.s._send_control.call_args_list))
+
+    def test_timeout_never_resends_and_rejection_does_not_mark_a_client_offline(self):
+        self.send()
+        self.c.disconnects.active[self.key].deadline = time.monotonic()-1
+        self.c.disconnects.tick()
+        self.assertEqual(self.submit()["disconnect"]["state"], "unconfirmed")
+        self.c.disconnects.tick()
+        self.s._send_control.assert_called_once()
+        self.s._send_control.reset_mock()
+        self.c._client_events(self.key, [dict(self.event, op="disassoc"), self.event])
+        self.session = self.read()["session"]
+        tx = self.send()
+        self.s._answer_control(cc.build(26, tx, bytes.fromhex("0021000400000003")))
+        status = self.read()
+        self.assertTrue(status["online"])
+        self.assertEqual(status["disconnect"]["state"], "rejected")
+        self.assertEqual(status["disconnect"]["result"], 3)
+
+    def test_target_is_derived_and_cannot_be_forged_or_restored(self):
+        for patch in ({"ap": "other"}, {"session": "old"}, {"ap": []}, {"session": {}}):
+            self.conflict(**patch)
+        for patch in ({"radio": 2}, {"mac": "02:00:00:00:00:ff"}, {"force": True}):
+            with self.assertRaises(ApiError) as error:
+                self.submit(**patch)
+            self.assertEqual(error.exception.status, 400)
+        with self.assertRaises(ValueError):
+            diag.dispatch(self.fixture.api, "disconnect", dict(mac=self.mac, ap=self.key, session=self.session))
+        self.s._firmware = "unreviewed"
+        self.conflict()
+        self.s._firmware = radio.MODEL[2]
+        self.c._ip_identity[self.s.remote[0]] = "another"
+        self.conflict()
+        self.c._ip_identity[self.s.remote[0]] = self.key
+        self.s.last_seen -= 3600
+        self.conflict()
+        self.s.last_seen = time.monotonic()
+        self.c._adopted.clear()
+        self.conflict()
+        self.c._adopted.add(self.key)
+        saved = json.loads(json.dumps(self.c._stations.export()))
+        self.c._stations.load(saved)
+        self.c._client_events(self.key, [dict(self.event, op="ip", ip="192.0.2.1")])
+        self.conflict()
+        self.c._client_events(self.key, [self.event])
+        self.assertNotEqual(self.session, self.read()["session"])
+        self.conflict()
+        self.s._send_control.assert_not_called()
+
+    def test_admin_only_and_single_unicast_target(self):
+        base = Path(__file__).resolve().parents[1] / "luci-app-tpac/root/usr"
+        acl = json.loads((base/"share/rpcd/acl.d/luci-app-tpac.json").read_text())["luci-app-tpac"]
+        self.assertNotIn("client_disconnect", acl["read"]["ubus"]["tpac"])
+        self.assertIn("client_disconnect", acl["write"]["ubus"]["tpac"])
+        for bad in (bytes(6), b"\xff"*6, b"\x01"+bytes(5), b"short", b"\x02"*12):
+            with self.assertRaises(ValueError):
+                cc.delete_station(128, 1, bad)
+        with self.assertRaises(ValueError):
+            cc.delete_station(128, 0, b"\x02"*6)
 
 
 if __name__ == "__main__":

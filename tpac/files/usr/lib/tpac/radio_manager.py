@@ -292,7 +292,7 @@ class RadioManager:
                                   reported=None if live is None else wlan in live,
                                   reported_clients=live.get(wlan) if live is not None else None,
                                   last_replay=readings.wlans.get(slot) if readings else None,
-                                  listed_at_join=None if inventory is None else (n, w.ssid.encode()) in inventory))
+                                  listed_at_join=None if inventory is None else (n, w.ssid_bytes()) in inventory))
             if not reason and any(w["reported"] is False for w in ssids):
                 reason = "missing_ssid"
             elif not reason and live is not None and len(live) != len(ssids):

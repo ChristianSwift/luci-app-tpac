@@ -4,6 +4,8 @@
 
 [快速接入](#快速接入) · [状态与客户端](#状态与客户端) · [本地设备识别](#本地设备识别) · [事件轮询](#事件轮询) · [接入点控制](#接入点控制) · [无线配置](#无线配置) · [分配与下发](#分配与下发) · [VLAN](#vlan) · [导入与导出](#导入与导出) · [DHCP](#dhcp) · [固件](#固件) · [错误处理](#错误处理) · [LuCI 与自动化](#luci-与自动化)
 
+本轮新增[射频采集与定时调优](rf-survey.md)、[AP 保活与离线自管理](ap-maintenance.md)、[客户端强制下线](client-disconnect.md)和[SSID 编码、槽位与 MAC 准入](wireless-services.md)。
+
 ## 快速接入
 
 在运行 TPAC 的 OpenWrt 上执行。下面的命令仅读取状态。默认地址是 `http://127.0.0.1:8746/ISAPI/TPAC/V1`，其中 `V1` 区分大小写。下文路径均相对于此地址。
@@ -285,9 +287,9 @@ JSON
 
 响应为 `{"ok":true,"profile":"Office","push":null}`。新建配置后再用 `/profile_members` 指定 AP。`push` 默认关闭，开启后只向已有成员下发。
 
-**频段模式**。键必须严格写成 `2.4GHz` 和 `5GHz`，两者都要提供。适用于自定义双频 PSK 配置，每个频段只接受 `ssid`、`password`、`vlan`。更新时空密码沿用原密码，省略 VLAN 沿用原 VLAN。相同 SSID、密钥、VLAN 及兼容的高级参数组成 `unified`，不同 SSID 组成 `split`。其余配置的 `dual_mode` 可能是 `null`。
+**频段模式**。键必须严格写成 `2.4GHz` 和 `5GHz`，两者都要提供。适用于自定义双频 PSK 配置，每个频段只接受 `ssid`、`password`、`vlan`、`encoding`。更新时空密码沿用原密码，省略 VLAN 和编码时保留原值。相同 SSID、编码、密钥、VLAN 及兼容的高级参数组成 `unified`，不同 SSID 组成 `split`。其余配置的 `dual_mode` 可能是 `null`。
 
-仅编辑 `split` 的一个频段时发送 `{"name":"Office","edit_band":true,"push":true,"wlans":{"5GHz":{"ssid":"Office-Fast"}}}`。只允许 `ssid` 和可选 `password`，两个名称仍须不同。
+仅编辑 `split` 的一个频段时发送 `{"name":"Office","edit_band":true,"push":true,"wlans":{"5GHz":{"ssid":"Office-Fast"}}}`。只允许 `ssid` 和可选 `password`、`encoding`，两个名称仍须不同。
 
 **槽位模式**（按 AP 的 `slot_limits` 分别读取 `2.4`、`5` 的上限，旧字段 `slot_limit` 返回两者较小值。`capabilities.resolved` 与 `sources` 分别给出各频段能力及来源）。使用 `radio1_wlan1` 至 `radio1_wlan8` 和 `radio2_wlan1` 至 `radio2_wlan8`。每个值是一个 WLAN 对象。实际 AP 容量受固件限制。指定已有槽位时先读取配置，避免把配置槽位和 AP 上实际分配的槽位混用。
 
@@ -318,7 +320,9 @@ JSON
 
 | WLAN 字段 | 类型与范围 | 说明 |
 | --- | --- | --- |
-| `ssid` | 字符串，非空，最多 32 个 UTF-8 字节 | 创建必填，禁止控制字符 |
+| `ssid` | 字符串，按所选编码计算 1–32 字节 | 创建必填，禁止控制字符。读取时附加只读字段 `ssid_bytes` |
+| `encoding` | `utf-8` 或 `gbk` | 默认 UTF-8。GBK 需要 AP 和控制器同时支持，写入前可用 `POST /diagnostics` 的 `ssid_size` 检查 |
+| `mac_mode`、`mac_list` | `off`、`allow`、`deny` 和单播 MAC 数组 | 默认关闭。启用时需 1–256 条互异地址，仅在控制器在线收到新关联请求时执行 |
 | `description` | 字符串，最多 50 字符 | 默认空串 |
 | `enabled`、`hidden`、`isolate` | 布尔 | 分别默认为 `true`、`false`、`false` |
 | `vlan` | 整数 0–4094 | 0 不打标签 |
@@ -332,7 +336,7 @@ JSON
 | `upstream`、`downstream` | 整数，单位 Kbit/s | 开启限速时两项均须是 8 的正整数倍，最大 1048576000。关闭时归零 |
 | `extend_band` | 布尔，仅用于 `profile_options` 内的槽位 | 在另一频段的空槽位复制并启用该 WLAN，内置配置不支持 |
 
-详见[高级功能和硬件限制](wireless-advanced.md)及[字段校验实现](../tpac/files/usr/lib/tpac/wifi_profile.py)。
+详见[高级功能和硬件限制](wireless-advanced.md)、[SSID 编码、槽位、MAC 准入与组播](wireless-services.md)及[字段校验实现](../tpac/files/usr/lib/tpac/wifi_profile.py)。
 
 ## 分配与下发
 

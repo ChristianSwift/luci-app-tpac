@@ -26,7 +26,7 @@ def capabilities(known):
     for field in verified + ("width",) + METRICS:
         measured = known and field in verified
         result[field] = dict(local=True if measured or known and field in LOCAL_ACS else None,
-                             upload=True if measured else None, parsed=field in verified,
+                             upload=True if measured else None, parsed=field in verified+LOCAL_ACS+("retry",),
                              verified=measured, adapter=field in METRICS)
     return result
 
@@ -347,7 +347,7 @@ def observe(history, sample, result, revision):
 
 
 def guard(now, attempts, windows, enabled=False, in_window=False, probes=None, verified=False):
-    """No AP on the current compatibility list qualifies for automatic commits."""
+    """Shared time, observation, firmware and independent-probe gates."""
     reasons = []
     if not enabled:
         reasons.append("not_authorized")

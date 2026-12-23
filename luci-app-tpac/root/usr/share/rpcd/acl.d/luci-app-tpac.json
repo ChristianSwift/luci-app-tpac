@@ -50,6 +50,7 @@
 					"client_name",
 					"client_identity",
 					"client_reset",
+					"client_disconnect",
 					"identification_settings",
 					"identification_refresh",
 					"identification_clear",

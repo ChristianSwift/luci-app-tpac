@@ -135,6 +135,12 @@ class Queue:
         return next(r for r in job["rows"] if r["identity"] == job["current"])
 
     def _close(self, job, state, reason=None):
+        if job["private"].get("unattended"):
+            self.ops.probes.sessions.pop(job.get("current"), None)
+            job.pop("checking_probes", None)
+            self.ops.windows.clear()
+            if state != "completed":
+                self.ops.state["paused"] = True
         for row in job["rows"]:
             if row["state"] == "ready":
                 row["state"] = "skipped"
@@ -358,6 +364,14 @@ class Queue:
             trial = c.radios.active.get(key)
             if trial:
                 phase = trial["phase"]
+                if (job["private"].get("unattended") and not restoring
+                        and phase in ("applying", "verifying", "confirming")):
+                    try:
+                        if not self.ops.probes.postflight(job, step, trial):
+                            return
+                    except ValueError as exc:
+                        self._restore(job, row, str(exc))
+                        return
                 if phase == "recovery_failed":
                     self._block(job, row)
                 elif phase == "confirming" and restoring and job.get("inverse"):
@@ -370,7 +384,7 @@ class Queue:
                     except (ValueError, OSError):
                         c.radios.rollback(key, "operator")
                 elif phase == "confirming" and not restoring and job["state"] != "confirming":
-                    if not job["private"].get("automatic"):
+                    if not (job["private"].get("automatic") or job["private"].get("unattended")):
                         self._event(job, "confirming")
                     else:
                         # radio_action rechecks both radio reports and WLAN inventories.

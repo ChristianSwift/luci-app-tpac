@@ -25,7 +25,7 @@ var states = {
 var names = {enabled:_('Enabled'), width:_('Channel width'), mode:_('Wireless mode'), power:_('Transmit power'),
 	channel:_('Channel'), beacon:'Beacon', reject:_('Weak signal rejection'), kick:_('Weak signal removal'),
 	short_gi:'Short GI', wmm:'WMM', rts:'RTS', dtim:'DTIM', max_clients:_('Maximum clients'),
-	frozen:_('Freeze suggestions'), allow_width:_('Allow narrower channels'), interval:_('Recalculate'),
+	unattended:_('Unattended changes'), frozen:_('Freeze suggestions'), allow_width:_('Allow narrower channels'), interval:_('Recalculate'),
 	channels:_('Allowed channels'), powers:_('Allowed power levels'), maintenance:_('Maintenance window')};
 var reasons = {
 	manual:_('Manual settings'), frozen:_('Suggestions frozen'), one_block:_('All primary channels share one block'),
@@ -42,6 +42,11 @@ var reasons = {
 	unverified_firmware:_('Not verified for this AP and firmware'), outside_window:_('Outside the maintenance window'),
 	more_windows_needed:_('Three comparable windows required'), missing_probes:_('No independent client probes'),
 	cooldown:_('Cooling down'), daily_limit:_('Daily limit reached'), network_mismatch:_('Network settings differ'),
+	window_ending:_('Too little time remains in the window'), active_clients:_('Waiting for an idle band or a paired probe'),
+	live_survey_required:_('Waiting for a fresh probe survey'), trial_active:_('Another trial is in progress'),
+	width_locked:_('Turn off automatic width changes for unattended operation'),
+	incomplete_policy:_('Select automatic channel or power, a recalculation interval and a maintenance window'),
+	clock_not_ready:_('Waiting for clock synchronization'), paused:_('Optimization paused'),
 	ping_pong:_('Recent back-and-forth roaming'),
 	no_margin:_('Insufficient coverage or capacity'), busy:_('Busy'),
 	recalculate_after_trial:_('Recalculate after the first trial')
@@ -124,7 +129,7 @@ function maintenance(value) {
 	var stop = E('input',{type:'time',value:value?.stop || '04:00'});
 	var days = week.map(function (label,i) { return check(label,!value || value.days.includes(i)); });
 	var fields = box('column',[box('row',days),box('op-grid',[field(_('Start'),start),field(_('End'),stop)]),
-		box('muted',[_('Observation only. This window does not allow unattended changes.')])]);
+		box('muted',[_('Unattended changes require automatic channel or power, a schedule, and a paired probe on each band.')])]);
 	function sync() { fields.hidden = !active.input.checked; }
 	active.input.addEventListener('change',sync);
 	sync();

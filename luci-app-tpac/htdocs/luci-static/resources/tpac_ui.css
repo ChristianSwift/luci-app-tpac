@@ -171,6 +171,21 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac.tp-options input[type=checkbox] { flex: none; width: 18px; height: 18px; }
 .tpac.tp-options .tp-check:has(:disabled) { color: var(--secondary); }
 .tpac.tp-options .tp-tabs [aria-selected=true] { font-weight: 650; color: var(--primary, #008978); }
+.tpac .tp-ssid-row { display: grid; grid-template-columns: minmax(0,1fr) 6.5em; align-items: end; gap: 8px; min-width: 0; grid-column: 1 / -1; }
+.tpac .tp-ssid-row[hidden] { display: none; }
+.tpac .tp-ssid-row select { min-width: 0; width: 100%; }
+.tpac .tp-encoding-hint { grid-column: 1/-1; line-height: 1.5; }
+.tpac .tp-encoding-hint[hidden] { display: none; }
+.tpac .tp-ssid-row small { font-size: .86em; font-weight: 400; }
+.tpac .tp-access { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--edge); }
+.tpac .tp-access summary { cursor: pointer; padding: 12px 0 4px; font-weight: 600; }
+.tpac .tp-access summary span { float: right; font-weight: 400; }
+.tpac .tp-access > .tp-stack { padding-top: 8px; gap: 8px; }
+.tpac .tp-access textarea { font-family: var(--fixed); resize: vertical; width: 100%; min-width: 0; }
+.tpac .tp-access [aria-live] { white-space: pre-line; }
+.tpac .tp-bridge { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr)); gap: 7px 18px; align-items: center; }
+.tpac .tp-bridge strong { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.tpac .tp-bridge + .tp-bridge { border-top: 1px solid var(--edge); padding-top: 8px; }
 
 /* Keep the access point identity and delivery state in view across tabs. */
 .tpac .tp-ap-card { container:ap / inline-size; gap:15px; padding:20px 22px; }
@@ -697,3 +712,29 @@ html[data-darkmode="true"] .tpac .tp-device-symbol img { filter:brightness(1.55)
 #view-tpac-logs .tp-event + button.tp-task-event { border-top:1px solid var(--edge); }
 #view-tpac-logs button.tp-task-event:hover { background:var(--inset); }
 #view-tpac-logs button.tp-task-event .tp-event-name::after { content:' ›'; color:var(--secondary); }
+
+/* Signal and load are separate scales. Missing samples have no bar. */
+.tpac .tp-rf-guard {
+	display:flex; flex-direction:column; min-width:0; gap:10px;
+	background:var(--inset); border:1px solid var(--edge); border-radius:var(--radius,8px); padding:14px;
+}
+.tpac .tp-rf-guard .tp-op-facts { align-items:stretch; border-top:1px solid var(--edge); padding-top:10px; }
+.tpac .tp-rf-guard .tp-fact { grid-template-rows:1fr auto; }
+.tpac .tp-rf-peer {
+	display:grid; grid-template-columns:minmax(90px,1.1fr) minmax(40px,1fr) max-content;
+	align-items:center; gap:12px; font-variant-numeric:tabular-nums;
+}
+.tpac .tp-rf-peer meter {
+	appearance:none; border:0; width:100%; min-width:0; height:7px;
+	background:var(--edge); border-radius:5px; overflow:hidden;
+}
+.tpac .tp-rf-peer meter::-webkit-meter-bar { border:none; height:7px; background:var(--edge); }
+.tpac .tp-rf-peer meter::-webkit-meter-optimum-value,
+.tpac .tp-rf-peer meter::-webkit-meter-suboptimum-value,
+.tpac .tp-rf-peer meter::-webkit-meter-even-less-good-value { background:var(--ink); border-radius:5px; }
+.tpac .tp-rf-peer meter::-moz-meter-bar { background:var(--ink); border-radius:5px; }
+.tpac code.tp-rf-command { display:block; white-space:pre-wrap; word-break:break-word; font: .9em/1.6 var(--fixed); }
+@media (max-width:480px) {
+	.tpac .tp-rf-peer { grid-template-columns:minmax(0,1fr) auto; gap:5px; }
+	.tpac .tp-rf-peer meter { grid-column:1 / -1; grid-row:2; }
+}

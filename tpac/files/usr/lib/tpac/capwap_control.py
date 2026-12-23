@@ -19,6 +19,8 @@ RESET_REQUEST = 17
 RESET_RESPONSE = 18
 CLEAR_CONFIGURATION_REQUEST = 23
 CLEAR_CONFIGURATION_RESPONSE = 24
+STATION_CONFIG_REQUEST = 25
+STATION_CONFIG_RESPONSE = 26
 
 MESSAGE_NAMES = {
     1: "WLAN Config Request", 2: "WLAN Config Response",
@@ -28,6 +30,7 @@ MESSAGE_NAMES = {
     11: "Change State Event Request", 12: "Change State Event Response",
     13: "Echo Request", 14: "Echo Response", 17: "Reset Request", 18: "Reset Response",
     23: "Clear Configuration Request", 24: "Clear Configuration Response",
+    25: "Station Configuration Request", 26: "Station Configuration Response",
 }
 
 JOIN_RESPONSE_TEMPLATE = bytes.fromhex(
@@ -160,6 +163,22 @@ def port_vlan_message(txid: int, vlans: list[int]) -> bytes:
 def led_write_message(txid: int, on: bool) -> bytes:
     value = struct.pack(">IHHH", 0, 0, LED_OP_PAYLOAD, 4) + struct.pack(">I", 1 if on else 0)
     return build(CONFIG_UPDATE_REQUEST, txid, struct.pack(">HH", 37, len(value)) + value)
+
+
+def delete_station(txid: int, number: int, mac: bytes) -> bytes:
+    """One Delete Station element. The AP selects its WLAN by MAC on this radio."""
+    if (type(number) is not int or number not in (1, 2) or not isinstance(mac, bytes)
+            or len(mac) != 6 or mac[0] & 1 or not any(mac)):
+        raise ValueError("Invalid station target")
+    return build(STATION_CONFIG_REQUEST, txid, struct.pack(">HHBB6s", 18, 8, number, 6, mac))
+
+
+def station_result(message: bytes) -> int | None:
+    # The reviewed WTP sends exactly one standard 32-bit Result Code.
+    if (len(message) == CONTROL_HEADER + 8 and int.from_bytes(message[8:12], "big") == STATION_CONFIG_RESPONSE
+            and message[13:20] == bytes.fromhex("000b0000210004")):
+        return int.from_bytes(message[20:24], "big")
+    return None
 
 
 def build(message_type_value: int, txid: int, payload: bytes) -> bytes:

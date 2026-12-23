@@ -68,7 +68,7 @@ def validate_layer(layer, profiles):
         radio.validate(int(band), {k: v for k, v in patch.items() if v != "default"}, writable=True)
         require(set(patch) <= set(radio.defaults(int(band))))
     for band, policy in layer.get("policies", {}).items():
-        fields(policy, ("channel", "power", "channels", "powers", "frozen", "allow_width", "interval", "maintenance"))
+        fields(policy, ("channel", "power", "channels", "powers", "frozen", "allow_width", "interval", "maintenance", "unattended"))
         for key in ("channel", "power"):
             require(policy.get(key, "manual") in ("auto", "manual"))
             options = policy.get(key + "s", [])
@@ -76,7 +76,7 @@ def validate_layer(layer, profiles):
             for value in options:
                 radio.validate(int(band), {key: value}, writable=True)
             require(len(set(options)) == len(options))
-        for key in ("frozen", "allow_width"):
+        for key in ("frozen", "allow_width", "unattended"):
             require(type(policy.get(key, False)) is bool)
         interval = policy.get("interval", 0)
         require(type(interval) is int and interval in (0, 15, 30, 60, 180, 360, 720, 1440))

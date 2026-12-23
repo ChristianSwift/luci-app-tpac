@@ -6,6 +6,7 @@
 
 var box = cards.box, btn = f.button;
 function session(d, events) {
+	var probe = d.measurement?.source === 'wireless_probe';
 	var timeline = {joined:_('Client connected'),left:_('Client disconnected'),roam:_('Roamed'),
 		reconnected:_('Reconnected'),band_change:_('Client changed band'),network_change:_('Client changed wireless network'),
 		unknown:_('Unknown transition')};
@@ -14,13 +15,24 @@ function session(d, events) {
 		cards.fact('BSSID',d.bssid || '—'),cards.fact(_('AP receive signal'),d.signal_at ? (value(d.rssi,'dBm')+' · '+
 			(d.signal_fresh ? _('%s s ago').format(d.signal_age) : _('Expired'))) : '—'),
 		cards.fact(_('Uplink / downlink rate'),value(d.rx_rate_mbps,'Mbps')+' / '+value(d.tx_rate_mbps,'Mbps')),
-		cards.fact(_('AP received / sent'),value(d.rx_bytes,'B')+' / '+value(d.tx_bytes,'B'))];
+		cards.fact(probe ? _('Uploaded / downloaded since observation began') : _('AP received / sent'),
+			value(d.rx_bytes,'B')+' / '+value(d.tx_bytes,'B'))];
 	var output = [box('op-grid',rows)];
+	if (d.ap_sample) {
+		var sample = d.ap_sample;
+		output.push(f.more(_('AP station report')+' · '+f.when(sample.at),[box('op-grid',[
+			cards.fact(_('Negotiated rate'),value(sample.negotiated_mbps,'Mbps')),
+			cards.fact(_('Uplink / downlink throughput'),value(sample.uplink_kbps,'Kbit/s')+' / '+value(sample.downlink_kbps,'Kbit/s')),
+			cards.fact(_('Uploaded / downloaded during interval'),
+				value(sample.uploaded_kbytes,'KB')+' / '+value(sample.downloaded_kbytes,'KB'))
+		])]));
+	}
 	if (d.measurement) {
 		var delta = d.measurement.delta;
-		output.push(box('meta',f.parts([_('External station monitor'),f.when(d.measurement.at)])));
+		output.push(box('meta',f.parts([probe ? _('Wireless probe') : _('External station monitor'),f.when(d.measurement.at)])));
 		if (delta) output.push(box('op-grid',[cards.fact(_('Sampling interval'),delta.seconds+' s'),
-			cards.fact(_('AP received / sent during interval'),delta.rx_bytes+' B / '+delta.tx_bytes+' B')]));
+			cards.fact(probe ? _('Uploaded / downloaded during interval') : _('AP received / sent during interval'),
+				delta.rx_bytes+' B / '+delta.tx_bytes+' B')]));
 	}
 	[false,true].forEach(function (expired) {
 		var entries = expired ? d.ipv6_stale : d.ipv6;
@@ -33,7 +45,9 @@ function session(d, events) {
 			box('muted',[[ev.previous_ap && ev.ap !== ev.previous_ap ? (ev.previous_alias || ev.previous_ap)+' → '+(ev.ap_alias || ev.ap) : ev.ap_alias || ev.ap,
 				ev.ssid,ev.radio ? f.band(ev.radio) : ''].filter(Boolean).join(' · ')])]);
 	})));
-	if (!d.disconnect_supported) output.push(box('muted',[_('Forced disconnect is not verified for this AP.')]));
+	if (d.online && !d.disconnect_supported) output.push(box('muted',[_('Forced disconnect is not verified for this AP.')]));
+	else if (d.online && !d.disconnect_available && !d.disconnect)
+		output.push(box('muted',[_('Disconnect requires a recent AP report and an idle control channel.')]));
 	return output;
 }
 function exportDialog(rows,state) {
@@ -73,16 +87,23 @@ function exportDialog(rows,state) {
 
 function features(result) {
 	var featureNames = {disconnect:_('Force disconnect'),accounting:_('RADIUS accounting'),gbk:_('GBK SSID'),
-		extra_slots:_('Additional slots'),igmp:'IGMP',mac_acl:_('MAC admission'),'802.11k':'802.11k','802.11v':'802.11v',
+		extra_slots:_('Additional slots'),igmp:_('IGMP snooping'),mac_acl:_('MAC admission'),'802.11k':'802.11k','802.11v':'802.11v',
 		'802.11r':'802.11r',steering:_('Band steering'),balancing:_('Load balancing'),autonomous:_('Unattended changes'),
 		keepalive:_('Keepalive settings'),offline_mode:_('Offline management')};
 	return result.devices.map(function (d) {
-		var blocked = Object.keys(d.features).filter(function (key) { return !d.features[key].writable; });
-		return f.more(d.model+' · '+d.identity,[box('row',Object.entries(d.slots).map(function (pair) {
-			return cards.badge(f.band(pair[0])+' · '+_('%s of %s slots used').format(pair[1].used,pair[1].limit),'blue');
-		})),box('muted',[_('Not verified for this AP and firmware')]),box('row',blocked.map(function (k) {
-			return cards.badge(featureNames[k],'neutral');
-		}))],result.devices.length === 1);
+		var available = [], blocked = [];
+		Object.keys(d.features).forEach(function (k) {
+			var enabled = d.features[k].writable;
+			(enabled ? available : blocked).push(cards.badge(featureNames[k] || k, enabled ? 'good' : 'neutral'));
+		});
+		var rows = [box('row',Object.entries(d.slots).map(function (pair) {
+			var slot = pair[1], text = f.band(pair[0])+' · '+_('%s of %s slots used').format(slot.used,slot.limit);
+			if (slot.limit && slot.reserved?.length) text += ' · '+_('Reserved slots')+' '+slot.reserved.join(', ');
+			return cards.badge(text,'blue');
+		}))];
+		if (available.length) rows.push(box('row',available));
+		if (blocked.length) rows.push(box('muted',[_('Not verified for this AP and firmware')]),box('row',blocked));
+		return f.more((d.alias || d.model || _('Access point'))+' · '+d.identity,rows,result.devices.length === 1);
 	});
 }
 async function readRows(input, optional) {

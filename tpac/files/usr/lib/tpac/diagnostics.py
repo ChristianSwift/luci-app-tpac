@@ -1,4 +1,4 @@
-"""Read-only client session diagnostics and what-if checks.
+"""Client session diagnostics, guarded disconnect and what-if checks.
 
 Only validated transport fields are used. Shared AP / switch totals never
 become per-station rates. Personal identifiers are masked by default.
@@ -12,13 +12,13 @@ import math
 import re
 import statistics
 import time
+from pathlib import Path
 
-from . import fleet, wifi_profile as wp
+from . import fleet, slot_limits, wifi_profile as wp
+from .client_disconnect import STALE_CLIENT, UNAVAILABLE, BUSY
 from .fleet import require
 from .tuning import number
 
-UNAVAILABLE = "Not verified for this AP and firmware"
-STALE_CLIENT = "Client has changed access point or session"
 INVALID = "Invalid diagnostics request"
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 METRICS = ("rx_rate_mbps", "tx_rate_mbps", "rx_bytes", "tx_bytes", "bssid")
@@ -35,11 +35,13 @@ def address(value):
     return value.lower()
 
 
-def detail(row, now):
+def detail(row, now, controller=None):
     result = {k: row.get(k) for k in ("mac", "ap", "session", "ssid", "vlan", "radio", "ip", "ip_source",
-              "associated_at", "last_activity", "online", "rssi", "signal_at", "measurement") + METRICS}
+              "associated_at", "last_activity", "online", "rssi", "signal_at", "measurement", "ap_sample") + METRICS}
     result.update(ipv6=row.get("ipv6", []), ipv6_stale=row.get("ipv6_stale", []),
-                  direction="ap_rx", disconnect_supported=False)
+                  direction="ap_rx", disconnect_supported=False, disconnect_available=False)
+    if hasattr(controller, "disconnects"):
+        result.update(controller.disconnects.describe(row))
     since = row.get("since")
     result["online_seconds"] = max(0, now-since) if since and row.get("online") else None
     result["signal_age"] = max(0, now-row["signal_at"]) if row.get("signal_at") else None
@@ -70,7 +72,7 @@ class StationReadings:
     def __init__(self):
         self.latest = {}
 
-    def add(self, sample, devices, now):
+    def add(self, sample, devices, now, *, probe=False):
         fleet.fields(sample, ("mac", "ap", "session", "at", "source") + METRICS)
         mac = address(sample.get("mac"))
         key = sample.get("ap")
@@ -81,6 +83,7 @@ class StationReadings:
         timestamp = number(sample.get("at"), 1, 2**40, True)
         require(0 <= now-timestamp < 120 and timestamp >= (live.get("associated_at") or 0), STALE_CLIENT)
         row = dict(mac=mac, ap=key, timestamp=timestamp, session=live["session"])
+        row["source"] = "wireless_probe" if probe else "station_monitor"
         require(any(k in sample for k in METRICS), INVALID)
         if "bssid" in sample:
             row["bssid"] = address(sample["bssid"])
@@ -93,7 +96,8 @@ class StationReadings:
         previous = self.latest.get(mac)
         if previous and previous["session"] == row["session"] and previous["ap"] == key:
             require(previous["timestamp"] < timestamp, STALE_CLIENT)
-            if (timestamp-previous["timestamp"] >= 120 or previous.get("bssid") != row.get("bssid")):
+            if (timestamp-previous["timestamp"] >= 120 or previous.get("bssid") != row.get("bssid")
+                    or row["source"] != previous["source"]):
                 previous = None
         row["delta"] = delta(previous, row)
         self.latest.pop(mac, None)
@@ -107,7 +111,7 @@ class StationReadings:
         if (not row or row["ap"] != current["ap"] or row["session"] != current.get("session")
                 or not 0 <= now-row["timestamp"] < 120):
             return
-        current["measurement"] = dict(at=row["timestamp"], source="station_monitor", delta=row["delta"])
+        current["measurement"] = dict(at=row["timestamp"], source=row["source"], delta=row["delta"])
         for name in METRICS:
             if name in row and current.get(name) is None:
                 current[name] = row[name]
@@ -253,23 +257,16 @@ def admission(params, clients):
     ssid = params.get("ssid")
     encoding = params.get("encoding", "utf-8")
     require(encoding in ("gbk", "utf-8") and isinstance(ssid, str) and ssid.isprintable(), INVALID)
-    try:
-        encoded = ssid.encode(encoding)
-        require(encoded.decode(encoding) == ssid and 1 <= len(encoded) <= 32, "SSID exceeds 32 encoded bytes")
-    except (UnicodeError, LookupError):
-        raise ValueError("SSID cannot be encoded on this system") from None
+    encoded = wp.ssid_octets(ssid, encoding, enforce_limit=False)
+    require(len(encoded) <= 32, "SSID exceeds 32 encoded bytes")
     mode = params.get("mode", "off")
     require(mode in ("off", "allow", "deny"), INVALID)
-    def addresses(key):
-        raw = fleet.selection(params.get(key, []), limit=256)
-        values = {address(v) for v in raw}
-        require(len(values) == len(raw), "Duplicate MAC address")
-        return values
-    allowed, denied = addresses("allow"), addresses("deny")
+    allowed = set(wp.admission_list("allow" if mode == "allow" else "off", params.get("allow", [])))
+    denied = set(wp.admission_list("deny" if mode == "deny" else "off", params.get("deny", [])))
     require(not (allowed & denied), "Address appears in both lists")
-    require(mode != "allow" or allowed, "Empty allow list")
     affected = [r["mac"] for r in clients if r.get("online") and r.get("ssid") == ssid
-                and (mode == "allow" and r["mac"] not in allowed or mode == "deny" and r["mac"] in denied)]
+                and (mode == "allow" and r["mac"].lower() not in allowed
+                     or mode == "deny" and r["mac"].lower() in denied)]
     result = dict(ok=True, bytes=len(encoded), encoding=encoding, affected=affected, writable=False,
                   private=[mac for mac in sorted(allowed | denied) if int(mac[:2], 16) & 2])
     if "accounting" in params:
@@ -290,16 +287,40 @@ def admission(params, clients):
     return result
 
 
+def multicast_bridges(root=Path("/sys/class/net")):
+    """Snapshot bridge-wide settings. No SSID to bridge inference and no writes."""
+    bridges = []
+    for item in sorted(root.glob("*/bridge"))[:64]:
+        row = {"name": item.parent.name}
+        for flag in ("multicast_snooping", "multicast_querier", "vlan_filtering"):
+            try:
+                value = (item / flag).read_text().strip()
+            except OSError:
+                value = ""
+            row[flag] = {"1": True, "0": False}.get(value)
+        bridges.append(row)
+    return bridges
+
+
 def capabilities(c):
     devices = []
     for key, d in c.operations.devices().items():
         limits = c.radios.slot_limits(key)
-        used = {str(n): sum(wp.SLOT_BY_NAME[k].radio_id == n for k in d["assigned_slots"]) for n in (1, 2)}
-        slots = {str(n): dict(used=used[str(n)], limit=limits[band], free=max(0, limits[band]-used[str(n)]))
-                 for n, band in ((1, "2.4"), (2, "5"))}
+        slots = slot_limits.usage(d["assigned_slots"], limits)
+        features = {f: dict(writable=False, reason="not_verified") for f in GATED}
+        for name, allowed in wp.features(c.radios.supported(key), limits).items():
+            if allowed:
+                features[name] = dict(writable=True)
+        if c.disconnects.supported(key):
+            features["disconnect"] = dict(writable=True)
+        if c.radios.supported(key):
+            features["autonomous"] = dict(writable=True, requires=["paired_probes", "maintenance", "fresh_surveys"])
+        if d.get("ap_maintenance", {}).get("supported"):
+            for name in ("keepalive", "offline_mode"):
+                features[name] = dict(writable=True)
         devices.append(dict(identity=key, model=d.get("model"), firmware=d.get("firmware"), alias=d.get("alias"),
                             slots=slots, verified=c.radios.supported(key), connected=d.get("connected"),
-                            features={f: dict(writable=False, reason="not_verified") for f in GATED}))
+                            features=features))
     return dict(ok=True, devices=devices)
 
 
@@ -390,7 +411,17 @@ def dispatch(app, action, params):
     now = int(time.time())
     if action == "capabilities":
         with c._lock:
-            return capabilities(c)
+            result = capabilities(c)
+        return dict(result, bridges=multicast_bridges())
+    if action == "ssid_size":
+        fleet.fields(params, ("ssid", "encoding"))
+        ssid, encoding = params.get("ssid"), params.get("encoding", "utf-8")
+        require(isinstance(ssid, str) and len(ssid) <= 128, INVALID)
+        raw = wp.ssid_octets(ssid, encoding, enforce_limit=False)
+        return dict(ok=True, bytes=len(raw), valid=len(raw) <= 32)
+    if action == "igmp":
+        fleet.fields(params, ())
+        return dict(ok=True, bridges=multicast_bridges(), writable=False)
     if action == "calibrate":
         return calibration(params.get("rows"))
     clients = app._clients(scope="all")
@@ -405,7 +436,9 @@ def dispatch(app, action, params):
     if action == "sessions":
         mac = address(params.get("mac"))
         current = next((r for r in clients if r.get("mac") == mac and r.get("online")), None)
-        return dict(ok=True, current=detail(current, now) if current else None, events=timeline(history, mac))
+        return dict(ok=True, current=detail(current, now, c) if current else None,
+                    disconnect=c.disconnects.latest(mac, current.get("session") if current else None),
+                    events=timeline(history, mac))
     raise ValueError(INVALID)
 
 
@@ -429,8 +462,7 @@ def rest(app, method, suffix, data, query):
         if parts[2] == "sessions" and method == "GET":
             return dispatch(app, "sessions", dict(mac=parts[1]))
         if parts[2] == "disconnect" and method == "POST":
-            current = dispatch(app, "sessions", dict(mac=parts[1]))["current"]
-            require(current and current["session"] and data.get("session") == current["session"]
-                    and data.get("ap") == current["ap"], STALE_CLIENT)
-            raise ValueError(UNAVAILABLE)
+            mac = address(parts[1])
+            require(address(data.get("mac", mac)) == mac and not data.keys() - {"mac", "ap", "session"}, INVALID)
+            return app.controller.disconnects.request(mac, data.get("ap"), data.get("session"))
     return None

@@ -12,6 +12,7 @@ from . import config_file
 from . import control
 from . import radio
 from . import led
+from . import maintenance
 from . import stations
 from . import upgrade
 from . import wifi_profile as wp
@@ -51,12 +52,15 @@ class DtlsSession:
         firmware: str = "",
         radio_for: Callable | None = None,
         port_vlans_for: Callable[[], list[int] | None] | None = None,
+        maintenance_for: Callable[[], dict] | None = None,
     ) -> None:
         from .dtls import DtlsServer
 
         self._radio_for = radio_for
         self.radio = radio.Readings()
         self._port_vlans_for = port_vlans_for
+        self._maintenance_for = maintenance_for
+        self.maintenance = maintenance.Connection()
         self._hardware = hardware
         self._firmware = firmware
         self._legacy_radio = False
@@ -66,6 +70,8 @@ class DtlsSession:
         self.incomplete_join = False
         self._verify_pair = False
         self._associations = stations.LegacyAssociations()
+        self._admission_log = {}
+        self.station_epoch = object()
         self.remote = remote
         self.last_seen = time.monotonic()
         self.records_in = 0
@@ -157,9 +163,24 @@ class DtlsSession:
 
     def _answer_control(self, message: bytes) -> None:
         mtype = capwap_control.message_type(message)
+        if control.is_well_formed(message):
+            self.maintenance.last_contact = int(time.time())
+        if mtype == capwap_control.STATION_CONFIG_RESPONSE:
+            result = capwap_control.station_result(message)
+            if result is not None:
+                self._on_event("station_ack", "Station configuration response",
+                               {"transaction": message[12], "code": result, "epoch": self.station_epoch})
+            return
         if mtype in (capwap_control.JOIN_REQUEST, capwap_control.CONFIG_STATUS_REQUEST, capwap_control.ECHO_REQUEST,
                      capwap_control.WTP_EVENT_REQUEST):
             if mtype == capwap_control.JOIN_REQUEST:
+                if self.maintenance.request and self._awaiting == self.maintenance.request:
+                    self._awaiting = None
+                self.maintenance = maintenance.Connection()
+                self.maintenance.last_contact = int(time.time())
+                self.station_epoch = object()
+                self._associations = stations.LegacyAssociations()
+                self._admission_log.clear()
                 self.led_reports = {}
                 self.join_button = led.join_button(message)
             self.led_reports.update(led.reports(message))
@@ -212,6 +233,8 @@ class DtlsSession:
 
         if mtype in (capwap_control.WTP_EVENT_REQUEST, capwap_control.ECHO_REQUEST):
             self._on_report()
+        if mtype == capwap_control.ECHO_REQUEST:
+            self.maintenance.echo(message)
         state = led.parse(message)
         if state is not None:
             self._on_led(state)
@@ -240,6 +263,9 @@ class DtlsSession:
                 if self._wait_radios:
                     self._finish_pair()
             client_events = stations.parse(message)
+            if self._legacy_radio and any(e["op"] == "assoc" for e in client_events):
+                if self._refuse_association(message):
+                    return
             for event in client_events:
                 if event["op"] in ("assoc", "disassoc"):
                     self.radio.clients_changed(event["radio"])
@@ -305,6 +331,9 @@ class DtlsSession:
                 return
             if self._legacy_radio and acknowledged[12] in (13, 14):
                 self.radio.acks[acknowledged[12] - 12] = dict(code=code, at=int(time.time()), scope="join")
+            if self.maintenance.request and acknowledged == self.maintenance.request:
+                self.maintenance.finish("confirmed" if code == 0 else "failed")
+                return
             if self._port_request and acknowledged == self._port_request:
                 if code == 0:
                     self._finish_ports("port_confirmed", "AP accepted port VLANs", code)
@@ -360,10 +389,41 @@ class DtlsSession:
             ports = self._port_vlans_for()
         reply = control.response_for(message, self._local_ip, self._ac_identity,
                                      legacy=self._legacy_radio, port_vlans=ports)
+        if reply and self._legacy_radio and mtype == capwap_control.CONFIG_STATUS_REQUEST and self._maintenance_for:
+            reply = self.maintenance.configure(reply, self._maintenance_for())
         if reply is not None:
             self._send_control(reply)
         if mtype == capwap_control.WTP_EVENT_REQUEST and not self._config.started and not self._sync:
             self._start_config()
+
+    def _refuse_association(self, message: bytes) -> bool:
+        """Consult the AP's assigned slot, never another AP or a same-VLAN SSID."""
+        requests = [raw for kind, raw in capwap_control.vendor_payloads(message)
+                    if kind == control.STA_ASSOC_REQ]
+        if len(requests) != 1 or not control.is_well_formed(message):
+            return True
+        data = requests[0]
+        if not control.association_context_valid(data):
+            return True
+        slot = f"radio{data[0]}_wlan{data[1]}"
+        network = (self._networks_for() or {}).get(slot)
+        mac = data[2:8].hex(":")
+        if network is None or network.permits(mac):
+            return False
+        self._send_control(control.legacy_association(capwap_control.transaction_id(message), data, denied=True))
+        # Do not let a denied retry generate a client-connected event.
+        pending = self._associations.pending.get(mac)
+        if pending and (pending[1]["radio"], pending[1]["wlan"]) == (data[0], data[1]):
+            del self._associations.pending[mac]
+        now = time.monotonic()
+        key = (slot, network.ssid, mac)
+        if now >= self._admission_log.get(key, 0):
+            self._admission_log = {k: v for k, v in self._admission_log.items() if v > now}
+            if len(self._admission_log) < 128:
+                self._admission_log[key] = now + 30
+                self._on_event("mac_admission_denied", "MAC admission denied",
+                               dict(ssid=network.ssid, mac=mac, radio=data[0], wlan=data[1]))
+        return True
 
     def _start_config(self) -> None:
         first = self._config.start()
@@ -466,7 +526,7 @@ class DtlsSession:
 
     def _can_configure(self) -> bool:
         # A wired request does not depend on a particular pair of SSIDs.
-        return (self.established and self._config.started
+        return (self.established and self._config.started and not self.maintenance.request
                 and not self._verify_pair and not self._tag_pending and not self._live_update
                 and not self._radio_request and not self._port_request and not self._awaiting and not self._upload and not self._factory_reset
                 and self._reset_txid is None and self._clear_txid is None)
@@ -495,13 +555,13 @@ class DtlsSession:
         self._push_queue.extend(messages)
 
     def reboot(self, txid: int) -> bool:
-        if self._port_request or not self.established:
+        if self._port_request or self.maintenance.request or not self.established:
             return False
         self._reset_txid = txid
         return True
 
     def factory_reset(self, txid: int) -> bool:
-        if self._port_request or not self.established:
+        if self._port_request or self.maintenance.request or not self.established:
             return False
         self._clear_txid = txid
         return True
@@ -521,7 +581,7 @@ class DtlsSession:
         return False
 
     def start_upload(self, upload: upgrade.Upload) -> bool:
-        if self._port_request or not self.established or self._upload is not None:
+        if self._port_request or self.maintenance.request or not self.established or self._upload is not None:
             return False
         self._upload = upload
         self._upload_start = True
@@ -540,6 +600,10 @@ class DtlsSession:
             self._upload = None
 
     def _drain_push(self) -> None:
+        if self.maintenance.request:
+            if self._awaiting is None:
+                self._send_config(self.maintenance.request)
+            return
         if self._radio_request:
             if self._awaiting is None:
                 self._send_config(self._radio_request)
@@ -605,6 +669,10 @@ class DtlsSession:
                 txid = self._awaiting[12]
                 self._advance_radio()
                 self._on_event("radio_ack", "Radio command timeout", {"transaction": txid, "code": None})
+                return
+            if self.maintenance.request and self._awaiting == self.maintenance.request:
+                self._awaiting = None
+                self.maintenance.finish("timeout")
                 return
             if self._port_request and self._awaiting == self._port_request:
                 self._finish_ports("port_timeout", "Port VLAN confirmation timed out")

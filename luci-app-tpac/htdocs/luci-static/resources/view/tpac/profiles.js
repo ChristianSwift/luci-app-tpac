@@ -175,10 +175,12 @@ function editProfile(viewSelf, profiles, profile) {
 		placeholder: profile ? _('Leave blank to keep') : _('8–63 bytes') });
 	var vlan = E('input', { type: 'text', inputmode: 'numeric', maxlength: 4,
 		placeholder: profile ? _('Leave blank to keep') : _('Untagged') });
-	var label = E('span'), second = E('label', { 'class': 'tp-stack' }, [_('5 GHz SSID'), high]);
+	var label = E('span');
+	var firstField = advanced.ssidField(low, label, fields['2.4GHz']?.encoding);
+	var secondField = advanced.ssidField(high, _('5 GHz SSID'), fields['5GHz']?.encoding);
 	var error = E('div', { 'class': 'tp-problem', role: 'alert' });
 	function update() {
-		second.hidden = high.disabled = combined.checked;
+		secondField.node.hidden = high.disabled = combined.checked;
 		label.textContent = combined.checked ? _('SSID') : _('2.4 GHz SSID');
 		error.textContent = '';
 	}
@@ -198,8 +200,9 @@ function editProfile(viewSelf, profiles, profile) {
 				if (vlan.value.trim()) common.vlan = cards.readVlan(vlan);
 			} catch (err) { error.textContent = err.message; return; }
 			var wlans = {
-				'2.4GHz': Object.assign({ ssid: first }, common),
-				'5GHz': Object.assign({ ssid: other }, common)
+				'2.4GHz': firstField.patch(Object.assign({ ssid: first }, common), fields['2.4GHz']?.encoding),
+				'5GHz': (combined.checked ? firstField : secondField).patch(
+					Object.assign({ ssid: other }, common), fields['5GHz']?.encoding)
 			};
 			return callProfileSave(id, wlans, !!profile, true, false).then(function (res) {
 				ensureOk(res, _('Save failed'));
@@ -212,7 +215,7 @@ function editProfile(viewSelf, profiles, profile) {
 		E('div', { 'class': 'tpac tp-editor' }, [
 			profile ? '' : E('label', { 'class': 'tp-stack' }, [_('Name'), name]),
 			E('label', { 'class': 'tp-row tp-between tp-combine' }, [_('Combine bands'), combined]),
-			box('fields', [E('label', { 'class': 'tp-stack' }, [label, low]), second]),
+			box('column', [firstField.node, secondField.node]),
 			box('fields', [
 				E('label', { 'class': 'tp-stack' }, [_('Wi-Fi password'), password]),
 				E('label', { 'class': 'tp-stack' }, [_('VLAN ID (both bands)'), vlan])
@@ -228,9 +231,10 @@ function bandButton(viewSelf, profile, w, label) {
 		'click': ui.createHandlerFn(viewSelf, function () {
 			var ssid = E('input', { 'type': 'text', 'value': w.ssid });
 			var pass = E('input', { 'type': 'password', 'autocomplete': 'new-password' });
+			var name = advanced.ssidField(ssid, _('SSID'), w.encoding);
 			ui.showModal(label, [
 				E('p', {}, _('Clients on the edited band may briefly disconnect.')),
-				E('p', {}, [E('label', {}, [_('SSID'), ' ', ssid])]),
+				E('div', { 'class': 'tpac tp-editor' }, [name.node]),
 				E('p', {}, [E('label', {}, [_('New password (leave blank to keep)'), ' ', pass])]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
@@ -238,7 +242,7 @@ function bandButton(viewSelf, profile, w, label) {
 						'class': 'btn cbi-button cbi-button-save',
 						'click': ui.createHandlerFn(viewSelf, function () {
 							var wlans = {};
-							wlans[w.band] = { ssid: ssid.value.trim(), password: pass.value };
+							wlans[w.band] = name.patch({ ssid: ssid.value.trim(), password: pass.value }, w.encoding);
 							return callProfileSave(profile.name, wlans, false, true, true).then(function (res) {
 								ensureOk(res, _('Save failed'));
 								ui.hideModal();
@@ -306,22 +310,40 @@ function manageAPs(view, profile, devices, refresh) {
 		var id = dev.identity || dev.base_mac;
 		var assigned = (dev.profiles || []).includes(profile.name);
 		var limit = dev.slot_limit, slots = dev.slot_limits || {};
-		var capacity = [slots['2.4'] || limit,slots['5'] || limit];
+		var capacity = [slots['2.4'] ?? limit, slots['5'] ?? limit];
 		var used = [1, 2].map(function (radio) {
 			return (dev.assigned_slots || []).filter(function (slot) { return slot.startsWith('radio' + radio + '_'); }).length;
 		});
-		var full = !assigned && limit && used.some(function (n, i) { return n + demand[i] > capacity[i]; });
+		var full = !assigned && used.some(function (n, i) { return n + demand[i] > capacity[i]; });
+		var unsupported = !assigned && Object.values(profile.wlans || {}).some(function (w) {
+			return w.enabled && ((w.encoding === 'gbk' && !dev.wlan_features?.gbk) ||
+				(w.mac_mode && w.mac_mode !== 'off' && !dev.wlan_features?.mac_acl));
+		});
 		var checkbox = E('input', { 'type': 'checkbox', 'value': id, 'aria-label': apLabel(dev) });
 		checkbox.checked = assigned;
-		checkbox.disabled = !!full;
+		checkbox.disabled = full || unsupported;
+		var estimate = box('muted');
+		function preview() {
+			var change = Number(checkbox.checked) - Number(assigned);
+			var summary = [1, 2].map(function (radio, i) {
+				var entry = dev.slot_usage?.[radio], target = Math.max(0, used[i] + demand[i] * change);
+				var value = (target === used[i] ? '' : used[i] + ' → ') + target + '/' + capacity[i];
+				if (entry?.reserved?.length && entry.limit > 0)
+					value += ' (' + _('Reserved slots') + ' ' + entry.reserved.join(', ') + ')';
+				return (i ? '5 GHz ' : '2.4 GHz ') + value;
+			});
+			estimate.textContent = _('Slots in use') + ' · ' + summary.join(' · ');
+		}
+		preview();
 		choices.push({ id: id, checkbox: checkbox, assigned: assigned });
-		checkbox.addEventListener('change', update);
+		checkbox.addEventListener('change', function () { preview(); update(); });
 		return E('label', { 'class': 'tp-choice' }, [
 			checkbox, box('stack', [
 				box('name', [dev.alias || dev.wtp_name || dev.model || _('Access point')]),
 				box('meta', [[dev.source_ip, id].filter(Boolean).join(' · ')]),
-				full ? box('problem', [_('Not enough WLAN slots')]) : limit ?
-					box('muted', [_('Slots in use') + ' · 2.4 GHz ' + used[0] + '/' + capacity[0] + ' · 5 GHz ' + used[1] + '/' + capacity[1]]) : ''
+				full ? box('problem', [_('Not enough WLAN slots')]) : unsupported ?
+					box('problem', [_('This AP does not support the selected WLAN settings')]) : '',
+				limit != null ? estimate : ''
 			]),
 			cards.badge(dev.connected ? _('Online') : _('Offline'), dev.connected ? 'good' : 'neutral')
 		]);
@@ -420,6 +442,8 @@ return view.extend({
 						E('span', {}, [w.ssid || slot])
 					]),
 					box('row', [w.vlan ? cards.badge('VLAN ' + w.vlan, 'blue') : '', w.hidden ? cards.badge(_('Hidden')) : '',
+						w.encoding === 'gbk' ? cards.badge('GBK') : '',
+						w.mac_mode === 'allow' ? cards.badge(_('Allow list')) : w.mac_mode === 'deny' ? cards.badge(_('Deny list')) : '',
 						anyOn && w.enabled === false ? cards.badge(_('Disabled')) : '',
 						p.dual_mode === 'split' ? bandButton(viewSelf, p, w, five ? _('Edit 5 GHz') : _('Edit 2.4 GHz')) : ''])
 				]);

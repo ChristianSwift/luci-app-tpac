@@ -1,6 +1,7 @@
 """Wi-Fi profiles and WLAN messages."""
 from __future__ import annotations
 
+import codecs
 import ipaddress
 import json
 import re
@@ -22,6 +23,56 @@ VENDOR_PREFIX = bytes.fromhex("00630063")
 SECURITY_SUITE = {"open": 0, "psk": 1, "radius": 2, "sae": 4}
 AUTH_CODES = {"auto": 3, "wpa": 1, "wpa2": 2}
 CIPHER_CODES = {"auto": 0, "tkip": 1, "aes": 2}
+MAX_MACS = 256
+_MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+
+
+def features(reviewed, limits):
+    try:
+        codecs.lookup("gbk")
+        gbk = bool(reviewed)
+    except LookupError:
+        gbk = False
+    # A controller-side IGMP serializer alone is not evidence of an AP handler.
+    return dict(mac_acl=bool(reviewed), gbk=gbk, igmp=False,
+                extra_slots=any(limit >= 8 for limit in limits.values()))
+
+
+def ssid_octets(ssid, encoding="utf-8", *, enforce_limit=True):
+    """Convert the configured text once, without replacement or truncation."""
+    if not isinstance(ssid, str) or not ssid.strip() or any(ord(c) < 32 for c in ssid):
+        raise ValueError("ssid must be a non-empty string")
+    if encoding not in ("utf-8", "gbk"):
+        raise ValueError("Unsupported SSID encoding")
+    try:
+        raw = ssid.encode(encoding)
+        if raw.decode(encoding) != ssid:
+            raise ValueError("SSID cannot be encoded on this system")
+    except (UnicodeError, LookupError):
+        raise ValueError("SSID cannot be encoded on this system") from None
+    if enforce_limit and len(raw) > 32:
+        raise ValueError("ssid must be 32 bytes or fewer")
+    return raw
+
+
+def admission_list(mode, addresses):
+    if mode not in ("allow", "deny", "off"):
+        raise ValueError("Invalid MAC admission mode")
+    if not isinstance(addresses, (list, tuple)) or len(addresses) > MAX_MACS:
+        raise ValueError("Use at most 256 MAC addresses")
+    result = set()
+    for raw in addresses:
+        mac = raw.strip().lower() if isinstance(raw, str) else ""
+        if not _MAC.fullmatch(mac) or int(mac[:2], 16) & 1 or mac == "00:00:00:00:00:00":
+            raise ValueError("Invalid client MAC")
+        if mac in result:
+            raise ValueError("Duplicate MAC address")
+        result.add(mac)
+    if mode == "allow" and not result:
+        raise ValueError("Empty allow list")
+    if mode == "deny" and not result:
+        raise ValueError("Empty deny list")
+    return tuple(sorted(result))
 
 
 def _suite(network: "WifiNetwork") -> bytes:
@@ -94,6 +145,21 @@ class WifiNetwork:
     downstream: int = 0
     radius_ip: str = ""
     radius_port: int = 1812
+    encoding: str = "utf-8"
+    mac_mode: str = "off"
+    mac_list: tuple[str, ...] = ()
+
+    def ssid_bytes(self) -> bytes:
+        return ssid_octets(self.ssid, self.encoding)
+
+    def permits(self, mac: str) -> bool:
+        if self.mac_mode == "off":
+            return True
+        return (mac.lower() in self.mac_list) == (self.mac_mode == "allow")
+
+    def same_wlan(self, other: "WifiNetwork") -> bool:
+        """AC admission rules take effect on the next request without a WLAN rebuild."""
+        return self == other or replace(self, mac_mode=other.mac_mode, mac_list=other.mac_list) == other
 
     def limits_kbytes(self) -> tuple[int, int]:
         """LuCI and saved profiles use Kbit/s. Both AP transports use KB/s."""
@@ -136,22 +202,23 @@ def band_edit(current, edits, single):
         if len(edits) != 1 or dual_mode(current) != "split":
             raise ValueError("Reload the dual-band profile and try again")
         band, fields = next(iter(edits.items()))
-        if not isinstance(fields, dict) or fields.keys() - {"ssid", "password"}:
+        if not isinstance(fields, dict) or fields.keys() - {"ssid", "password", "encoding"}:
             raise ValueError("Reload the dual-band profile and try again")
-        return {slots[band]: network_from_json(fields)}
+        return {slots[band]: network_from_json({"encoding": current[slots[band]].encoding, **fields})}
     if edits.keys() != set(BANDS):
         raise ValueError("Both bands are required")
     result = {}
     for band in BANDS:
         fields = edits[band]
-        if not isinstance(fields, dict) or fields.keys() - {"ssid", "password", "vlan"}:
+        if not isinstance(fields, dict) or fields.keys() - {"ssid", "password", "vlan", "encoding"}:
             raise ValueError("Invalid dual-band settings")
         slot = slots[band]
         prior = current.get(slot) if current else None
-        network = network_from_json(dict(fields, auth="wpa2", cipher="aes"))
+        network = network_from_json(dict({"encoding": prior.encoding if prior else "utf-8", **fields},
+                                         auth="wpa2", cipher="aes"))
         if prior:
             network = replace(prior, ssid=network.ssid, password=network.password or prior.password,
-                              vlan=fields.get("vlan", prior.vlan))
+                              vlan=fields.get("vlan", prior.vlan), encoding=network.encoding)
         if len(network.password.encode()) < 8:
             raise ValueError("Use a password of 8 to 63 bytes")
         result[slot] = network
@@ -189,10 +256,10 @@ def network_from_json(fields: dict) -> WifiNetwork:
     if "ssid" not in fields:
         raise ValueError("ssid is required")
     ssid = fields["ssid"]
-    if not isinstance(ssid, str) or not ssid.strip() or any(ord(c) < 32 for c in ssid):
-        raise ValueError("ssid must be a non-empty string")
-    if len(ssid.encode("utf-8")) > 32:
-        raise ValueError("ssid must be 32 bytes or fewer")
+    encoding = fields.get("encoding", "utf-8")
+    ssid_octets(ssid, encoding)
+    mac_mode = fields.get("mac_mode", "off")
+    mac_list = admission_list(mac_mode, fields.get("mac_list", ()))
 
     password = fields.get("password", "")
     if not isinstance(password, str):
@@ -242,6 +309,7 @@ def network_from_json(fields: dict) -> WifiNetwork:
         raise ValueError("Invalid wireless password")
     network = WifiNetwork(
         ssid=ssid.strip(), description=description, rekey=rekey, bandwidth=bandwidth,
+        encoding=encoding, mac_mode=mac_mode, mac_list=mac_list,
         upstream=up if bandwidth != "off" else 0, downstream=down if bandwidth != "off" else 0,
         max_clients=_number(fields.get("max_clients", 100), 1, 255),
         isolate=_as_bool(fields.get("isolate", False), "isolate"),
@@ -268,7 +336,7 @@ def encode(slot: Slot, txid: int, network: WifiNetwork, *, clear_limits=False) -
     if network.security not in SECURITY_SUITE:
         raise ValueError(f"unsupported security type: {network.security!r}")
     suite = _suite(network)
-    ssid = network.ssid.encode("utf-8")
+    ssid = network.ssid_bytes()
     password = network.password.encode("utf-8")
     if len(password) > 63 and not re.fullmatch(rb"[0-9A-Fa-f]{64}", password):
         raise ValueError("password must be 63 bytes or fewer")
@@ -317,7 +385,7 @@ def encode_delete(slot: Slot, txid: int) -> bytes:
     return bytes(header) + body
 
 
-def decode(reply: bytes) -> WifiNetwork | None:
+def decode(reply: bytes, *, encoding=None) -> WifiNetwork | None:
     wlan, rest, limits = b"", b"", b""
     for kind, data in cc.elements(reply):
         if kind == ELEMENT_WLAN:
@@ -333,7 +401,19 @@ def decode(reply: bytes) -> WifiNetwork | None:
     security = next((k for k, v in SECURITY_SUITE.items() if v == rest[8]), None)
     if security is None:
         return None
-    net = WifiNetwork(wlan[19:].decode("utf-8", "replace"), hidden=not wlan[18], security=security,
+    # CAPWAP carries octets only. Prefer an explicit hint for ambiguous byte sequences.
+    for codec in (("utf-8", "gbk") if encoding is None else (encoding,)):
+        if codec not in ("utf-8", "gbk"):
+            return None
+        try:
+            ssid = wlan[19:].decode(codec)
+            if ssid_octets(ssid, codec) == wlan[19:]:
+                break
+        except (ValueError, LookupError):
+            continue
+    else:
+        return None
+    net = WifiNetwork(ssid, encoding=codec, hidden=not wlan[18], security=security,
                       vlan=int.from_bytes(rest[2:4], "big"), max_clients=int.from_bytes(rest[4:6], "big"),
                       isolate=bool(rest[7]))
     if security != "open":
@@ -508,7 +588,8 @@ class ProfileStore:
                             "max_clients": n.max_clients, "bandwidth": n.bandwidth,
                             "upstream": n.upstream, "downstream": n.downstream,
                             "radius_ip": n.radius_ip, "radius_port": n.radius_port,
-                            "ssid": n.ssid,
+                            "ssid": n.ssid, "encoding": n.encoding, "ssid_bytes": len(n.ssid_bytes()),
+                            "mac_mode": n.mac_mode, "mac_list": list(n.mac_list),
                             "vlan": n.vlan,
                             "security": n.security,
                             "auth": n.auth,
@@ -558,7 +639,8 @@ class ProfileStore:
             if edit.password and len(edit.password.encode()) < 8:
                 raise ValueError("Use a password of 8 to 63 bytes")
             original = current[slot]
-            updated = replace(original, ssid=edit.ssid, password=edit.password or original.password)
+            updated = replace(original, ssid=edit.ssid, encoding=edit.encoding,
+                              password=edit.password or original.password)
             if validate:
                 validate({**current, slot: updated})
             self._profiles[name] = {**current, slot: updated}

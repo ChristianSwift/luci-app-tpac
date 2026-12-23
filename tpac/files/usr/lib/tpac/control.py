@@ -77,6 +77,25 @@ def assoc_response(txid: int, radio: int, wlan: int, mac: bytes) -> bytes:
     return bytes(reply)
 
 
+def association_context_valid(data: bytes) -> bool:
+    # CWAssembleLocalResponse accepts no context, or a two-byte prefix
+    # followed by fewer than 512 additional bytes.
+    size = len(data) - 16
+    return (size == 0 or 2 <= size <= 513) and int.from_bytes(data[12:16], "big") == size
+
+
+def legacy_association(txid: int, data: bytes, *, denied=False) -> bytes | None:
+    """Reply to an AP admission request, preserving its opaque association context."""
+    if not association_context_valid(data):
+        return None
+    # _uac_wsta_pkt_associcate sets result 21 on rejection. The MAC check
+    # supplies status 37 to the WLAN driver in vendor result 4.
+    result = data[:8] + (37 if denied else 0).to_bytes(4, "big") + data[12:]
+    vendor = bytes.fromhex("1234567800040004") + len(result).to_bytes(2, "big") + result
+    body = wp._tlv(33, (21 if denied else 0).to_bytes(4, "big")) + wp._tlv(37, vendor)
+    return cc.build(cc.WTP_EVENT_RESPONSE, txid, body)
+
+
 def response_for(
     message: bytes,
     local_ip: str | bytes = "",
@@ -91,15 +110,7 @@ def response_for(
         for ptype, data in cc.vendor_payloads(message):
             if ptype == STA_ASSOC_REQ and len(data) >= 8:
                 if legacy:
-                    # Old APs use a variable-length association context. Match
-                    # the station and return its exact context, replacing RSSI
-                    # with the result code. Never echo malformed extensions.
-                    if len(data) < 16 or int.from_bytes(data[12:16], "big") != len(data) - 16:
-                        return None
-                    result = data[:8] + bytes(4) + data[12:]
-                    vendor = bytes.fromhex("1234567800040004") + len(result).to_bytes(2, "big") + result
-                    body = wp._tlv(33, bytes(4)) + wp._tlv(37, vendor)
-                    return cc.build(cc.WTP_EVENT_RESPONSE, cc.transaction_id(message), body)
+                    return legacy_association(cc.transaction_id(message), data)
                 return assoc_response(cc.transaction_id(message), data[0], data[1], data[2:8])
     template = RESPONSES.get(mtype)
     if mtype == cc.WTP_EVENT_REQUEST and _vendor_field(message) != cc.WTP_EVENT_FULL_FIELD:
@@ -220,7 +231,7 @@ class LegacySync:
     def __init__(self, networks: dict[str, wp.WifiNetwork], ap_mac: bytes | None,
                  country: str | None, commands: list[bytes]) -> None:
         self.slots = tuple(networks)
-        self.wlans = {(wp.SLOT_BY_NAME[k].radio_id, networks[k].ssid.encode()) for k in networks}
+        self.wlans = {(wp.SLOT_BY_NAME[k].radio_id, networks[k].ssid_bytes()) for k in networks}
         # The WTP stores and echoes an opaque 16-byte value. Include the entire
         # intended configuration (including PSKs), never log or expose the tag.
         digest = hashlib.sha256(b"tpac/ap1308gi-v2/1\0" + (ap_mac or b""))
@@ -453,7 +464,7 @@ def live_changes(
                 first = next(txids)
                 messages += _wlan_update_pair(info, first, second=next(txids))
             changes.append(("add", slot, messages))
-        elif old[slot] != network or slot in replace:
+        elif not old[slot].same_wlan(network) or slot in replace:
             info = wp.SLOT_BY_NAME[slot]
             messages = [wp.encode_delete(info, next(txids)),
                         wp.encode(info, next(txids), network, clear_limits=old[slot].bandwidth != "off")]

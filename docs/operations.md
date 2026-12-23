@@ -76,11 +76,11 @@
 
 ## 无图调优与观测
 
-在「无线配置 → 无线调优」点击「一键调优」。请保持页面打开，浏览器会逐台、逐频段请求新的预览，控制器只对确认空闲的射频执行试用。当前任务由控制器核对双频回报及 WLAN 清单，失败时走恢复流程。离开页面会停止发起后续试用。可在「日志 → 任务记录」查看进度。定时重算仍只生成建议。
+在「无线配置 → 无线调优」点击「一键调优」。请保持页面打开，浏览器会逐台、逐频段请求新的预览，控制器只对确认空闲的射频执行试用。当前任务由控制器核对双频回报及 WLAN 清单，失败时走恢复流程。离开页面会停止发起后续试用。可在「日志 → 任务记录」查看进度。定时重算默认只生成建议。若需关闭浏览器后自动执行，先阅读[实测与无人值守调优](rf-survey.md)。
 
 展开「高级设置」可按分组、AP 或工程版本计算建议。手动开始的射频试用需要在确认期内验证客户端连通性。
 
-信道和功率各自取 `manual` 或 `auto`，可用 `channels`、`powers` 进一步限制候选。支持 `frozen`、`allow_width`、`interval` 和 `maintenance`。重算间隔可选 0、15、30、60、180、360、720 或 1440 分钟，0 表示手动计算。维护时段只用于观察，字段为 `days,start,stop`。当前兼容表没有允许无人值守写入的固件。
+信道和功率各自取 `manual` 或 `auto`，可用 `channels`、`powers` 进一步限制候选。支持 `frozen`、`allow_width`、`interval` 和 `maintenance`。重算间隔可选 0、15、30、60、180、360、720 或 1440 分钟，0 表示手动计算。维护时段字段为 `days,start,stop`。`unattended` 默认关闭。开启后仍需经验证的固件、两频段实时探针和三轮一致的实测窗口。自动试用一次只改一个频段的一项信道或功率，不改变带宽。
 
 实测样本请以观察窗口结束时的 Unix 秒替换示例的 `at`。窗口长度单位为秒，`busy`、`load`、`retry` 为百分比，`noise` 与 `rssi` 为 dBm。邻居中可选的 `identity` 只用于已纳管 AP。外部邻居无需上传名称或地址。
 
@@ -148,7 +148,7 @@ AP 上报的 WLAN 人数与已核实身份的终端数分别展示。重连时�
 | `GET /clients/{mac}/sessions` | `current` 是当前关联会话或空，`events` 按时间排序。SSID、AP 或频段变化分别标注，未知转移保留为未知 |
 | `GET /clients/export` | 查询参数 `format=csv/json`、`masked=1/0`、`mac,ap,ssid,from,to`。时间为 Unix 秒。CSV 文本在 `content` 字段，JSON 数组在 `rows`。默认匿名化设备、AP 和 SSID，移除 IP，防止 CSV 公式执行 |
 | `POST /clients/measurements` | 外部逐站监测器上传 `source:"station_monitor",ap,mac,session,at`，至少提供以下字段中的一项 `bssid,rx_rate_mbps,tx_rate_mbps,rx_bytes,tx_bytes`。方向以 AP 为准。120 秒失效，会话变更、计数重置或 BSSID 不同则重新计数 |
-| `POST /clients/{mac}/disconnect` | 必须确认当前 AP 和会话。当前型号未验证该命令，拒绝写入并返回 409 |
+| `POST /clients/{mac}/disconnect` | 传当前 `ap` 和 `session`，按[强制下线指南](client-disconnect.md)核对离开和重连事件。旧会话及不支持的组合禁止发送 |
 | `POST /diagnostics` | `{"action":"capabilities","payload":{}}` 查看能力，以下三个动作只校验、模拟或计算，不发出 AP 或计费命令 |
 
 - `admission` 需要 `ssid`，编码 `encoding` 可选 `utf-8` 或 `gbk`。`mode` 取 `off`、`allow` 或 `deny`，名单使用同名 MAC 数组。可附加 `"accounting":{"address":"192.0.2.1","port":1813,"interval":600,"timeout":3,"retries":2}` 计算时间序列。不要提交共享密钥。
@@ -166,7 +166,7 @@ LuCI 读取使用 `ubus call tpac operations`、`measurements`、`tuning_history
 | 客户端 | 在 LuCI 中验证会话、导出、编码、计费事件模拟和独立校准样本。无逐站上报时不显示虚构数据 |
 | 无线规划 | 实机核对双频 AP 的放置、矩阵及几何同步、调优跳转和删除测试副本。用同一浏览器的 LuCI 登录名保存并重开本地工程，覆盖亮暗主题、375 至 1440 像素。卸载后菜单消失，无图调优可用，重装后恢复设备清单。住宅覆盖率与跨层损耗只在样例中验证 |
 | 多台 AP | 用三台模拟设备验证试点、第二台失败恢复、第三台跳过与有选择的重试。多台实体 AP 仍需联合验收 |
-| 当前保留的能力限制 | 尚无已验证的主动漫游、强制下线、原生占用率上传、无人值守写入、保活和离线策略写入。单机通过不能代替多机现场验收 |
+| 当前保留的能力限制 | 见[射频观测](rf-survey.md)、[控制连接](ap-maintenance.md)及[无线接入](wireless-services.md)。测试 AP 未观测到原生全信道占用率上传。主动跨 AP 漫游及均衡仍需多机实测。 |
 
 ### 双频试用与自动恢复
 

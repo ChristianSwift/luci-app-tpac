@@ -272,8 +272,9 @@ function eventInfo(ev) {
 	var d = ev.data || {}, code = ev.event || '';
 	var client = /^(client_|sta_)/.test(code);
 	var config = /^(profiles_|config_|country_|wlan_|port_|radio_|fleet_)/.test(code);
-	var issue = /failed|reject|timeout/.test(code) || /^(paused|recovery_failed|interrupted)$/.test(d.state);
-	var leave = code === 'sta_disassoc' || code === 'dtls_alert' || code === 'forgotten';
+	var issue = /failed|reject|timeout/.test(code) || /^(paused|recovery_failed|interrupted|rejected|unconfirmed)$/.test(d.state);
+	var leave = code === 'sta_disassoc' || (code === 'client_disconnect' && d.state === 'left') ||
+		code === 'dtls_alert' || code === 'forgotten';
 	var ap = ev.client_ap_alias || d.ap;
 	var from = ev.previous_ap_alias || d.previous_ap;
 	var who = client ? [ev.client_name || ev.identity, d.ssid, d.ip, from && ap ? from + ' → ' + ap : ap]

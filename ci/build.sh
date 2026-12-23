@@ -5,6 +5,9 @@ python3 -B tests/test_regressions.py
 python3 -B tests/test_radio.py
 python3 -B tests/test_operations.py
 python3 -B tests/test_diagnostics.py
+python3 -B tests/test_rf.py
+python3 -B tests/test_maintenance.py
+python3 -B tests/test_wireless_services.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export TPAC_ID_SOURCE="$tmp/tpac-device-identification"

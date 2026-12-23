@@ -139,7 +139,7 @@ class IsapiApp:
                 try:
                     answer = diagnostics.rest(self, method, suffix, data, query)
                 except ValueError as exc:
-                    conflict = str(exc) in (diagnostics.STALE_CLIENT, diagnostics.UNAVAILABLE)
+                    conflict = str(exc) in (diagnostics.STALE_CLIENT, diagnostics.UNAVAILABLE, diagnostics.BUSY)
                     raise ApiError(409 if conflict else 400, "conflict" if conflict else "bad_request", str(exc)) from exc
                 if answer is not None:
                     return 200, answer
@@ -231,7 +231,7 @@ class IsapiApp:
                     client["identification"] = detail
                 histories = snapshot.get("history", {})
                 result = {"client": client, "history": histories.get(mac, []),
-                          "diagnostics": diagnostics.detail(client, int(time.time())),
+                          "diagnostics": diagnostics.detail(client, int(time.time()), self.controller),
                           "timeline": diagnostics.timeline(self.controller.history(500)["events"], mac) if hasattr(self.controller, "history") else []}
                 if detail and detail.get("profile"):
                     members = sorted(key for key, row in snapshot["details"].items()
@@ -507,7 +507,8 @@ class IsapiApp:
         names = self.client_names.list()
         summaries = self.identification.read().get("summaries", {})
         for row in payload.get("events", ()):
-            if row.get("event") not in ("client_connect", "client_ip", "client_roam", "sta_disassoc"):
+            if row.get("event") not in ("client_connect", "client_ip", "client_roam", "client_transition",
+                                       "client_disconnect", "sta_disassoc"):
                 continue
             mac = row["identity"].lower()
             info = summaries.get(mac, {})

@@ -11,9 +11,11 @@ TAIL_BYTES = 512 * 1024
 _FIELDS = {
     "ap_model": ("model",),
     "client_transition": ("ap", "previous_radio", "radio", "previous_ssid", "ssid"),
+    "client_disconnect": ("ap", "ssid", "radio", "state", "code"),
     "fleet_job": ("job", "state", "source"),
     "fleet_timer": ("schedule", "to"),
     "client_connect": ("ap", "ssid", "radio"),
+    "client_admission_denied": ("ap", "ssid", "radio", "wlan"),
     "client_roam": ("ap", "previous_ap", "ssid", "radio"),
     "client_ip": ("ap", "ip"),
     "sta_disassoc": ("ap", "ssid", "radio"),

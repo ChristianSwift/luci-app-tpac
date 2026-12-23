@@ -85,12 +85,19 @@ def parse(message: bytes) -> list[dict]:
             events.append({"op": "ip", "mac": _mac(data[4:10]), "ip": ".".join(str(b) for b in data[11:15])})
         elif ptype == STA_STATS and len(data) >= 4:
             count = int.from_bytes(data[:4], "big")
-            if len(data) == 4 + STATS_ENTRY * count:
+            if count <= 200 and len(data) == 4 + STATS_ENTRY * count:
                 for i in range(count):
                     start = 4 + STATS_ENTRY * i
-                    events.append({"op": "seen", "mac": _mac(data[start : start + 6]),
-                                   "radio": data[start + 6], "wlan": data[start + 7],
-                                   "rssi": int.from_bytes(data[start + 10 : start + 11], "big", signed=True)})
+                    mac, radio, wlan, rssi, rate, up, down, tx, rx = struct.unpack_from(
+                        ">6sBB2xbxH8xIIII", data, start)
+                    if (not any(mac) or mac[0] & 1 or not 1 <= radio <= 8 or not 1 <= wlan <= 8):
+                        continue
+                    # 0x52 sends throughput in Kbit/s and interval increments
+                    # in KBytes. They are neither PHY rates nor cumulative totals.
+                    sample = dict(negotiated_mbps=rate, uplink_kbps=up, downlink_kbps=down,
+                                  uploaded_kbytes=tx, downloaded_kbytes=rx)
+                    events.append(dict(op="seen", mac=_mac(mac), radio=radio, wlan=wlan,
+                                       rssi=rssi if -127 <= rssi < 0 else None, ap_sample=sample))
     return events
 
 
@@ -216,11 +223,25 @@ class StationTable:
         self._last_ip: dict[str, str] = {}
         self._lock = threading.Lock()
 
-    def apply(self, identity: str, events: list[dict]) -> list[dict]:
+    def apply(self, identity: str, events: list[dict], epoch=None) -> list[dict]:
         with self._lock:
-            return self._apply(identity, events)
+            return self._apply(identity, events, epoch)
 
-    def _apply(self, identity: str, events: list[dict]) -> list[dict]:
+    def association(self, identity, mac, epoch):
+        """Only a live AP observation can authorize a command. Ignore the departure grace period."""
+        with self._lock:
+            entry = self._by_ap.get(identity, {}).get(mac)
+            if (epoch is not None and entry and entry.get("_epoch") is epoch and not entry.get("left")
+                    and 0 <= self._clock() - entry["_observed"] <= SILENT_AFTER):
+                return {k: entry.get(k) for k in ("session", "radio", "wlan", "_observed")}
+        return None
+
+    def has_session(self, identity, mac, session):
+        """Keep a prior command idempotent across a quiet interval with no fresh RSSI."""
+        with self._lock:
+            return self._by_ap.get(identity, {}).get(mac, {}).get("session") == session
+
+    def _apply(self, identity: str, events: list[dict], epoch=None) -> list[dict]:
         table = self._by_ap.setdefault(identity, {})
         now = self._clock()
         changes: list[dict] = []
@@ -240,16 +261,31 @@ class StationTable:
                 # An IP notification or delayed statistics alone do not confirm a new association.
                 continue
             if op == "signal":
-                if entry and entry.get("radio") == event["radio"]:
+                if entry and (entry.get("radio") != event["radio"] or
+                              (event.get("wlan") and entry.get("wlan") != event["wlan"])):
+                    # Conflicting evidence revokes write eligibility even if
+                    # the old station remains visible during a transition.
+                    entry["_epoch"] = None
+                elif entry:
                     entry.update(rssi=event["rssi"], signal_at=int(self._wall()), heard=now, left=None)
+                    # LegacyAssociations only supplies a WLAN after two
+                    # matching, independent station and inventory reports.
+                    if epoch is not None and entry.get("_epoch") is not epoch and event.get("wlan"):
+                        entry.update(_epoch=epoch, session=uuid.uuid4().hex, associated_at=int(self._wall()))
+                    if entry.get("_epoch") is epoch:
+                        entry["_observed"] = now
                 continue
             if entry is None:
                 entry = table[mac] = {"mac": mac, "radio": None, "wlan": None, "rssi": None,
                                       "ip": None, "since": None, "first_seen": int(self._wall())}
             if op in ("assoc", "seen") and event.get("radio"):
-                if (entry.get("radio"), entry.get("wlan")) != (event["radio"], event["wlan"]) or (
-                        entry.get("left") and not entry["left"].get("silent")) or not entry.get("session"):
+                # A fresh confirmed association can reuse the same slot without
+                # a preceding leave. Periodic signal/statistics reports cannot.
+                if (op == "assoc" or entry.get("_epoch") is not epoch or not entry.get("session")
+                        or (entry.get("radio"), entry.get("wlan")) != (event["radio"], event["wlan"])):
                     entry.update(session=uuid.uuid4().hex, associated_at=int(self._wall()))
+                    entry.pop("_sample", None)
+                entry.update(_epoch=epoch, _observed=now)
                 entry["signal_at"] = int(self._wall()) if event.get("rssi") is not None else None
             if op == "assoc":
                 others = [other.pop(mac) for other_identity, other in self._by_ap.items()
@@ -259,6 +295,8 @@ class StationTable:
                 entry["since"] = min(sessions, default=int(self._wall()))
             elif op == "seen" and event.get("radio"):
                 entry.update(radio=event["radio"], wlan=event["wlan"], rssi=event["rssi"], left=None)
+                if event.get("ap_sample"):
+                    entry["_sample"] = (now, epoch, entry["session"], dict(event["ap_sample"], at=int(self._wall())))
             elif op == "ip":
                 entry["ip"] = event["ip"]
                 entry["left"] = None
@@ -341,8 +379,17 @@ class StationTable:
             silent = now - entry["heard"]
             if entry.get("left") is None and silent > SILENT_AFTER:
                 entry["left"] = {"at": self._wall() - silent, "radio": entry["radio"], "wlan": entry["wlan"], "silent": True}
+        def stats(entry):
+            if entry.get("_sample") and entry.get("left") is None:
+                stamp, epoch, session, reading = entry["_sample"]
+                if (entry.get("_epoch") is epoch and entry.get("session") == session
+                        and 0 <= now-stamp < SILENT_AFTER):
+                    return {"ap_sample": dict(reading)}
+            return {}
+
         return [
-            {**{k: v for k, v in entry.items() if k not in ("heard", "left")},
+            {**{k: v for k, v in entry.items() if k not in ("heard", "left", "_epoch", "_observed", "_sample")},
+             **stats(entry),
              "last_activity": int(self._wall() - max(0, now-entry["heard"])),
              "slot": f"radio{entry['radio']}_wlan{entry['wlan']}" if entry["radio"] is not None else None}
             for entry in sorted(table.values(), key=lambda e: e["mac"])

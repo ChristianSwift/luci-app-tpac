@@ -15,6 +15,7 @@ function method(name, params) {
 var listClients = method('clients_all'), basicClients = method('clients');
 var readClient = method('client',['mac']), rename = method('client_name',['mac','name']);
 var saveIdentity = method('client_identity',['mac','fields']), resetIdentity = method('client_reset',['mac']);
+var disconnectClient = method('client_disconnect',['mac','ap','session']);
 var types = {phone:_('Phone'), tablet:_('Tablet'), computer:_('Computer'), network:_('Network device'),
 	nas:'NAS', iot:_('Smart home'), media:_('Media device'), printer:_('Printer'), other:_('Other')};
 var fields = {name:_('Name'), brand:_('Brand'), model:_('Model'), type:_('Device type'), os:_('Operating system'),
@@ -190,6 +191,41 @@ function profilePanel(c, result, live) {
 		members, events
 	]);
 }
+function disconnectPanel(c, initial, live) {
+	var current, sending = false, requested;
+	var status = E('small',{role:'status','aria-live':'polite'});
+	var button = E('button',{type:'button','class':'btn cbi-button cbi-button-negative',click:function () {
+		if (button.disabled || sending || !current) return;
+		// Bind the confirmation to the exact association that the person reviewed.
+		var target = current;
+		var ap = c.ap_alias ? c.ap_alias + ' (' + target.ap + ')' : target.ap;
+		if (!window.confirm(_('Disconnect %s from %s on %s? The client may reconnect automatically.')
+			.format(c.mac,target.ssid,ap))) return;
+		button.disabled = sending = true;
+		return disconnectClient(c.mac,target.ap,target.session).then(checked).then(function (r) {
+			requested = target.session;
+			status.textContent = tr.eventTitle({event:'client_disconnect',data:r.disconnect});
+			status.hidden = false;
+		}).catch(error).finally(function () {
+			sending = false;
+			button.disabled = !current || requested === current.session;
+			if (button.isConnected) live.refresh();
+		});
+	}},[_('Force disconnect')]);
+	var row = box('row tp-between',[button,status]);
+	live.syncDisconnect = function (d) {
+		current = d && d.online && d.mac === c.mac && d.ap && d.session && d.disconnect_available &&
+			L.hasViewPermission() === true ? d : null;
+		button.hidden = !current;
+		button.disabled = !current || sending || requested === current.session;
+		status.hidden = !d || !d.disconnect;
+		if (!status.hidden) status.textContent = tr.eventTitle({event:'client_disconnect',data:d.disconnect});
+		row.style.display = button.hidden && status.hidden ? 'none' : '';
+	};
+	live.syncDisconnect(initial);
+	return row;
+}
+
 function detail(c, result, owner, done, close, live) {
 	var id = c.identification;
 	live.address = box('row',addressFields(c));
@@ -204,7 +240,10 @@ function detail(c, result, owner, done, close, live) {
 		box('row tp-between',[live.presence,
 			E('button',{type:'button','class':'btn cbi-button',click:close},[_('Close')])]),
 		live.warning, live.heading, editor(c,owner,done), live.facts,
-		result.diagnostics ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Session diagnostics')]),live.session]) : '',
+		result.diagnostics ? E('details',{'class':'tp-evidence'},[
+			E('summary',{},[_('Session diagnostics')]),
+			box('column',[disconnectPanel(c,result.diagnostics,live),live.session])
+		]) : '',
 		reservations.panel(c,live), profilePanel(c,result,live), id ? evidence(id) : '',
 		id ? E('details',{'class':'tp-evidence'},[E('summary',{},[_('Connection history')]),
 			live.activity]) : '',
@@ -263,6 +302,7 @@ return view.extend({
 					});
 				} else dom.content(view.facts,facts);
 				if (result.diagnostics) dom.content(view.session,diagnostics.session(result.diagnostics,result.timeline));
+				if (view.syncDisconnect) view.syncDisconnect(result.diagnostics);
 				if (view.syncProfile) view.syncProfile(result);
 				var history = JSON.stringify(result.history || []);
 				if (view.history !== history) {
@@ -275,6 +315,7 @@ return view.extend({
 				if (!current()) return;
 				view.warning.textContent = _('Refresh failed. Showing the last known status. Retrying automatically.');
 				view.warning.hidden = false;
+				if (view.syncDisconnect) view.syncDisconnect(null);
 			}).finally(function () { view.busy = false; });
 		}
 		function open(c) {

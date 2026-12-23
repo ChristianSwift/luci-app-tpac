@@ -14,14 +14,16 @@ from pathlib import Path
 
 from . import capwap
 from . import event_history
+from . import maintenance
 from . import capwap_control as cc
 from . import control, radio, led
 from .radio_manager import RadioManager, BUSY
 from .operations import Operations
-from . import stations
+from . import stations, slot_limits
 from . import upgrade
 from . import wifi_profile as wp
 from .client_address import ClientAddresses, SwitchCheck
+from .client_disconnect import Disconnects
 from .identity import AcIdentity
 from .persist import atomic_write_json
 from .tls import DtlsSession
@@ -145,6 +147,7 @@ class Controller:
         self._apply_status: dict[str, dict] = {}
         self._live_txid: dict[str, int] = {}
         self._stations = stations.StationTable()
+        self.disconnects = Disconnects(self)
         self._links = {}
         self._policies = {}
         self._led_events = {}
@@ -425,7 +428,6 @@ class Controller:
         return None
 
     def _merge_profiles(self, names: list[str], overrides=None, *, identity=None) -> dict[str, wp.WifiNetwork] | None:
-        networks: dict[str, wp.WifiNetwork] = {}
         device = self._devices.get(identity, {})
         limits = self.radios.slot_limits(identity)
         legacy = device.get("radio_admin_only")
@@ -437,32 +439,13 @@ class Controller:
             if profile is None:
                 return None
             profiles.append((name, profile))
-        # Reserve the primary pair first, even if a single-band SSID was assigned
-        # earlier. Never rewrite the shared profile when targeting one AP.
-        primary = None
-        for name, profile in profiles:
-            bands = wp.dual_slots(profile, editable=False)
-            if name != wp.DEFAULT_PROFILE and bands and legacy is not None:
-                pair = control.LEGACY_PAIR if legacy else wp.STANDARD_PAIR
-                networks.update({slot: profile[bands[band]] for band, slot in zip(wp.BANDS, pair)})
-                primary = name
-                break
-        for name, profile in profiles:
-            if name == primary:
-                continue
-            for slot, network in profile.items():
-                if not network.enabled:
-                    continue
-                requested = wp.SLOT_BY_NAME[slot]
-                limit = limits["2.4" if requested.radio_id == 1 else "5"]
-                if slot in networks or requested.wlan_id > limit:
-                    band = requested.band
-                    slot = next(
-                        (c.name for c in wp.SLOTS if c.band == band and c.wlan_id <= limit and c.name not in networks), None
-                    )
-                    if slot is None:
-                        raise ValueError(f"no free {band} slot left for profile {name!r}")
-                networks[slot] = network
+        pair = (control.LEGACY_PAIR if legacy else wp.STANDARD_PAIR) if legacy is not None else None
+        networks = slot_limits.assign(profiles, limits, pair, self._device_networks.get(identity, {}))
+        if identity is not None and not self.radios.supported(identity):
+            if any(w.mac_mode != "off" for w in networks.values()):
+                raise ValueError("MAC admission is not verified for this AP")
+            if any(w.encoding == "gbk" for w in networks.values()):
+                raise ValueError("GBK SSID is not verified for this AP")
         if identity is not None and any(w.security == "sae" for w in networks.values()) and (
                 legacy or not str(device.get("model", "")).upper().startswith(("TL-X", "TL-7"))):
             raise ValueError("This AP does not support WPA3")
@@ -699,17 +682,12 @@ class Controller:
             old = self._networks_for_identity(identity)
             if identity in self.radios.active or identity in self._links or self.operations.queue.locked(identity):
                 raise ValueError(BUSY)
-            if old != enabled and any(not r["enabled"] for r in self.radios.config(identity).values()):
+            wlan_change = old.keys() != enabled.keys() or any(
+                not previous.same_wlan(enabled[k]) for k, previous in old.items())
+            if wlan_change and any(not r["enabled"] for r in self.radios.config(identity).values()):
                 raise ValueError("Enable both radios before editing SSIDs")
             if identity not in self._adopted:
                 return False
-            if validate_only and enabled != old:
-                seen = set()
-                for slot, wlan in enabled.items():
-                    key = (wp.SLOT_BY_NAME[slot].radio_id, wlan.ssid)
-                    if key in seen:
-                        raise ValueError("Duplicate SSID on the same band")
-                    seen.add(key)
             old_country = self._device_country.get(identity)
             remote = self._remote_for(identity)
             session = self._sessions.get(remote) if remote else None
@@ -719,8 +697,8 @@ class Controller:
             pair = live and legacy and set(control.LEGACY_PAIR) <= old.keys() & enabled.keys()
             state = self._apply_status_locked(identity)
             retry = state in ("failed", "timed_out")
-            if legacy and (old != enabled or not live or retry):
-                if state == "pending" or session.updating_pair or identity in self._port_pending:
+            if legacy and (wlan_change or not live or retry):
+                if state == "pending" or session.updating_pair or identity in self._port_pending or maintenance.pending(session):
                     raise ValueError("AP is busy, retry after configuration completes")
                 if pair and retry and (not previous.get("live_pair") or
                                        any(i["op"] == "delete" for i in previous["slots"].values())):
@@ -733,7 +711,7 @@ class Controller:
                     if {wp.SLOT_BY_NAME[k].radio_id for k in old.keys() | enabled.keys()} == {1, 2}:
                         live = False
             if validate_only:
-                if live and old != enabled and state == "pending":
+                if live and wlan_change and state == "pending":
                     raise ValueError("AP is busy, retry after configuration completes")
                 return True
             replace = set()
@@ -1077,6 +1055,14 @@ class Controller:
             return "config_complete", "Configuration complete"
 
     def _session_event(self, identity: str, event: str, title: str, data: dict | None = None) -> None:
+        if event == "mac_admission_denied" and data:
+            self.record(data["mac"], "client_admission_denied", title,
+                        dict(ap=identity, ssid=data["ssid"], radio=data["radio"], wlan=data["wlan"]))
+            return
+        if event == "station_ack":
+            with self._lock:
+                self.disconnects.ack(identity, data)
+            return
         if event == "radio_ack":
             with self._lock:
                 link = self._links.get(identity)
@@ -1379,7 +1365,12 @@ class Controller:
         with self._lock:
             networks = self._device_networks.get(identity)
         if networks is None:
-            networks = self._merge_profiles([wp.DEFAULT_PROFILE], identity=identity)
+            try:
+                networks = self._merge_profiles([wp.DEFAULT_PROFILE], identity=identity)
+            except ValueError:
+                # Discovery may precede model identification. Keep the AP
+                # visible without applying a default it cannot host.
+                return {}
         return {slot: n for slot, n in networks.items() if n.enabled}
 
 
@@ -1444,6 +1435,7 @@ class Controller:
                 self.radios.tick()
                 self._tick_led()
                 self.operations.tick()
+                self.disconnects.tick()
             except (ValueError, OSError):
                 LOG.exception("Radio transaction maintenance failed")
         # Legacy APs may stop sending station statistics. Recent source
@@ -1700,6 +1692,7 @@ class Controller:
                     networks_for=lambda identity=identity: self._networks_for_identity(identity),
                     radio_for=lambda s, identity=identity: self._radio_for_join(identity, s),
                     port_vlans_for=lambda identity=identity: self._ports_for_join(identity),
+                    maintenance_for=lambda identity=identity: maintenance.for_join(self.operations, identity),
                     country=self._device_country.get(identity),
                     on_wlan_confirmed=lambda slot, identity=identity: self._mark_wlan_confirmed(identity, slot),
                     on_country_confirmed=lambda identity=identity: self._mark_country_confirmed(identity),
@@ -1748,7 +1741,7 @@ class Controller:
             stale = [
                 remote
                 for remote, session in self._sessions.items()
-                if now - session.last_seen > self._control_ttl
+                if now - session.last_seen > maintenance.session_ttl(session, self._control_ttl)
             ]
             timed_out = [self._ip_identity.get(remote[0]) for remote in stale]
             for remote in stale:
@@ -1815,7 +1808,10 @@ class Controller:
                 previous = self._client_ap.get(mac)
                 if previous is not None and previous != identity:
                     self._roam_until[mac] = now + ROAM_ADDRESS_WINDOW
-        changes = self._stations.apply(identity, events)
+            link = self._sessions.get(self._remote_for(identity))
+            epoch = getattr(link, "station_epoch", None)
+            changes = self._stations.apply(identity, events, epoch)
+            self.disconnects.observe(identity, epoch, events)
         for change in changes:
             mac = change["mac"].lower()
             with self._lock:
@@ -1879,6 +1875,7 @@ class Controller:
 
     def devices(self, *, enrich=True) -> list[dict]:
         with self._lock:
+            connections = maintenance.recent(self._history)
             connected_ips = {
                 remote[0] for remote, session in self._sessions.items() if session.established
             }
@@ -1889,6 +1886,8 @@ class Controller:
                     "connected": device.get("source_ip") in connected_ips,
                     "slot_limit": min(limits.values()), "slot_limits": limits,
                     "assigned_slots": list(networks),
+                    "slot_usage": slot_limits.usage(networks, limits),
+                    "wlan_features": wp.features(self.radios.supported(device.get("identity")), limits),
                     "assigned_vlans": {k: v.vlan for k, v in networks.items()},
                     **self.radios.describe(device["identity"], device, networks),
                     "port_vlan_supported": self._supports_ports(device),
@@ -1898,6 +1897,8 @@ class Controller:
                     "apply_slots": self._apply_slots_locked(device.get("identity", "")),
                     "stations": self._stations_locked(device.get("identity", "")),
                     "led_policy": self._led_status(device.get("identity", "")),
+                    "ap_maintenance": maintenance.describe(self.operations, device["identity"],
+                                                           connections.get(device["identity"], [])),
                     "led": self._led.get(device.get("identity", "")),
                     "country": self._device_country.get(device.get("identity", "")),
                 }

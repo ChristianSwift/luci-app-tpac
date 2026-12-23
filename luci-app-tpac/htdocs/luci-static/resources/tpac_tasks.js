@@ -109,7 +109,9 @@ function jobCard(job,data,refresh) {
 			box('stack',row.steps.map(f.change)),f.impact(row)]);
 	});
 	var status = box('row',[f.badge(job.state),job.remaining != null ? box('number',[_('%s s remaining').format(job.remaining)]) : '']);
-	var header = box('row',[mode[job.mode],box('number',[f.when(job.created)]),status]);
+	var header = box('row',[job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode],
+		box('number',[f.when(job.created)]),status,job.checking_probes && job.state === 'sent' ?
+		cards.badge(_('Verifying both bands'),'blue') : '']);
 	var el = cards.section(header,rows);
 	if (job.reason) el.append(box('muted',[tr.message(job.reason)]));
 	el.id = job.id;
@@ -120,7 +122,7 @@ function records(data, refresh) {
 	var names = new Map(data.devices.map(function (d) { return [d.identity,d.name]; }));
 	var mode = {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED schedule'),rollback:_('Rollback')};
 	var rows = data.jobs.map(function (job) {
-		var at = job.updated || job.created, title = mode[job.mode] || _('Tasks');
+		var at = job.updated || job.created, title = job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode] || _('Tasks');
 		var issue = ['partial','paused','interrupted','recovery_failed'].includes(job.state);
 		var details = job.rows.map(function (row) { return names.get(row.identity) || row.name || row.identity; }).join(' · ');
 		var status = f.badge(job.state).textContent;
@@ -137,8 +139,8 @@ function records(data, refresh) {
 		return item;
 	});
 	return rows.concat(data.audit.map(function (entry) {
-		var title = {pause:_('Radio optimization'),save:_('Save settings'),acknowledge:_('Acknowledge recovery')}[entry.action] || _('Change log');
-		var details = [entry.source === 'luci' ? 'LuCI' : 'ISAPI','#'+entry.revision].join(' · ');
+		var title = {pair_probe:_('Probe paired'),unpair_probes:_('Probes unpaired'),pause:_('Radio optimization'),save:_('Save settings'),acknowledge:_('Acknowledge recovery')}[entry.action] || _('Change log');
+		var details = [entry.source === 'probe' ? _('Client probe') : entry.source === 'luci' ? 'LuCI' : 'ISAPI','#'+entry.revision].join(' · ');
 		return {category:'config',timestamp:entry.at,time:f.when(entry.at),icon:'edit',tone:'green',title:title,
 			details:details,search:[title,details,f.when(entry.at)].join(' ').toLowerCase()};
 	}));

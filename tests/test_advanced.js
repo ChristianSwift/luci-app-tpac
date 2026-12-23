@@ -8,7 +8,7 @@ function E(tag, attrs, children = []) {
     const node = {tagName: tag, ...attrs, children, firstChild: children[0],
         addEventListener(type, cb) { this[type] = cb; },
         setAttribute(key, value) { this[key] = value; },
-        querySelector() { return children.find(n => n.value === 'sae'); }};
+        querySelector(selector) { return children.find(n => n.value === (selector?.includes('gbk') ? 'gbk' : 'sae')); }};
     node.inputMode = node.inputmode;
     if ('value' in node) node.value = String(node.value);
     fields.push(node);
@@ -42,4 +42,26 @@ const save = () => fields.find(n => n.children === 'Save and apply').click();
         input('security').change();
         assert.equal(fields.find(n => n.children.includes(input('radius_ip'))).hidden, false);
     }
+    fields.length = 0;
+    const wlans = {radio1_wlan1:network('Guest','2.4GHz'),radio2_wlan2:network('Guest','5GHz')};
+    const mac = '02:00:00:00:00:0a';
+    moduleUI.open({}, {name:'Lab',wlans}, [{profiles:['Lab'],wlan_features:{mac_acl:true,gbk:true},
+        stations:[{mac,ssid:'Guest',radio:2},{mac:'02:00:00:00:00:0b',ssid:'Main',radio:2}]}], () => {});
+    input('mac_mode').value = 'allow';
+    input('mac_mode').change();
+    await save();
+    assert.equal(calls.length, 0);
+    assert.ok(fields.some(n => n.textContent === 'Empty allow list'));
+    input('mac_list').value = mac+'\n'+mac.toUpperCase();
+    await save();
+    assert.equal(calls.length, 0);
+    assert.ok(fields.some(n => n.textContent === 'Duplicate MAC address'));
+    input('mac_list').value = mac.toUpperCase();
+    input('mac_mode').value = 'deny';
+    input('mac_mode').change();
+    assert.ok(fields.some(n => n.textContent?.startsWith('1 affected clients') && n.textContent.includes(mac)));
+    input('encoding').value = 'gbk';
+    await save();
+    const rule = {encoding:'gbk',mac_mode:'deny',mac_list:[mac]};
+    assert.deepEqual(calls.pop(),['profile_options','Lab',{wlans:{radio1_wlan1:rule,radio2_wlan2:rule}}]);
 })().catch(e => { console.error(e); process.exitCode = 1; });

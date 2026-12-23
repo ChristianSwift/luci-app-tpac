@@ -1,0 +1,46 @@
+'use strict';
+// Run LuCI's own render helpers with a minimal text-only element tree.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync(__dirname + '/../luci-app-tpac/htdocs/luci-static/resources/tpac_tuning.js', 'utf8');
+const E = (tag, attrs, children = []) => ({
+	tag, children, append(...values) { this.children.push(...values); }
+});
+const box = (tag, values) => E(tag, {}, values);
+const text = n => Array.isArray(n) ? n.map(text).join(' ') :
+	(n && typeof n === 'object' ? text(n.children) : String(n ?? ''));
+const cards = {
+	box, badge: name => name, fact: (name, value) => box('fact', [name, value])
+};
+const fleet = {
+	more: (label, rows) => box('details', [label, ...rows]), when: String, band: String,
+	format: (k, v) => v, button: name => name, reason: key => key
+};
+String.prototype.format = function(...args) { return this.replace(/%d/g, () => args.shift()); };
+const render = new Function('rpc','cards','f','E','_',source.slice(0,source.indexOf('function policyFor')) +
+	source.slice(source.indexOf('function readMetric'),source.indexOf('function spectrum')) +
+	'return {guardPanel,neighborList,measurements,remainingTime};')({declare() {}},cards,fleet,E,v => v);
+
+const measurement = (origin, state = 'fresh', count = 2) => ({
+	survey: {anonymous: true}, metrics: [{source:origin, state, field:'neighbors', at:123,
+		value:Array.from({length:count}, () => ({channel:11,width:20,rssi:-57}))}]
+});
+const anon = measurement('mac_cca');
+assert.match(text(render.neighborList(anon,[])), /2 BSS.*serving channel is excluded/);
+assert.match(text(render.measurements(anon)), /Neighbor scan 2 BSS/);
+assert.match(text(render.measurements(measurement('linux_survey','fresh',0))), /0 BSS/);
+assert.equal(render.neighborList(measurement('mac_cca','expired'),[]),'');
+assert.doesNotMatch(text(render.measurements(measurement('mac_cca','expired'))), /Expired BSS/);
+assert.doesNotMatch(text(render.neighborList(measurement('ap_report'),[])), /BSS|excluded/);
+assert.match(text(render.measurements(measurement('ap_report'))), /Neighbor APs 2 /);
+assert.equal(render.remainingTime(1),'1 min');
+assert.equal(render.remainingTime(3600),'1 h');
+assert.equal(render.remainingTime(3601),'1 h 1 min');
+const guard = {requested:true,enabled:true,eligible:false,windows:2,required:3,attempts_24h:4,limit:2,
+	cooldown:3601,probe:{registered:true,fresh:true,vlan:0,at:100},reasons:['daily_limit']};
+const display = text(render.guardPanel({identity:'ap'}, {radios:[{number:1,guard}]}));
+assert.match(display,/Probe online.*Untagged.*Matching windows 2 \/ 3/);
+assert.match(display,/Attempts in 24 h 4 Automatic trials left 0 \/ 2/);
+assert.match(display,/Cooldown · 1 h 1 min.*daily_limit/);
+assert.doesNotMatch(display,/4 \/ 2|-2 \/ 2/);
+console.log('Survey labels, source, expiry and trial allowance passed');

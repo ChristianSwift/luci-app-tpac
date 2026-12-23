@@ -1,4 +1,7 @@
 """Bundled APDB slot fallback for startup and installations without the extension."""
+from . import wifi_profile as wp
+
+
 APDB = {
   "TL-AP1200C-POE@1.0": {
     "2.4": 8,
@@ -350,5 +353,76 @@ def limits(device, cap, ceiling):
             common = {r.get(band) for r in rows}
             if len(common) == 1 and None not in common:
                 value = common.pop()
+            elif common == {None} and device.get("max_radios") == 1 and not value:
+                result[band] = 0
+                continue
         result[band] = min(ceiling, value) if type(value) is int and value > 0 else min(7, ceiling)
+    return result
+
+
+def usage(assigned, limits):
+    """Report actual AP slot numbers separately from the profile's logical keys."""
+    report = {}
+    for radio, band in ((1, "2.4"), (2, "5")):
+        limit = limits[band]
+        used = sorted(s.wlan_id for s in wp.SLOTS if s.radio_id == radio and s.name in assigned)
+        available = [i for i in range(1, limit + 1) if i not in used]
+        report[str(radio)] = dict(used=len(used), limit=limit, free=len(available),
+                                  assigned=used, available=available,
+                                  reserved=list(range(limit + 1, wp.MAX_WLANS_PER_RADIO + 1)))
+    return report
+
+
+def assign(profiles, limits, pair, previous):
+    """Keep the primary binding and existing SSIDs in place before reusing holes."""
+    result = {}
+    pending = []
+    seen_names, seen_bytes = set(), set()
+    primary = None
+    # Reordering profile names must not swap two live dual-band services.
+    # A one-band rename still identifies the old pair by its unchanged peer.
+    if pair and all(wp.SLOT_BY_NAME[k].wlan_id <= limits[b] for k, b in zip(pair, ("2.4", "5"))):
+        best = -1
+        for name, profile in profiles:
+            bands = wp.dual_slots(profile, editable=False)
+            if name == wp.DEFAULT_PROFILE or not bands:
+                continue
+            score = sum(k in previous and previous[k].ssid == profile[bands[b]].ssid
+                        for k, b in zip(pair, wp.BANDS))
+            if score > best:
+                primary, best = name, score
+    for name, profile in profiles:
+        for key, network in profile.items():
+            if not network.enabled:
+                continue
+            request = wp.SLOT_BY_NAME[key]
+            text = (request.radio_id, network.ssid)
+            wire = (request.radio_id, network.ssid_bytes())
+            if text in seen_names or wire in seen_bytes:
+                raise ValueError("Duplicate SSID on the same band")
+            seen_names.add(text)
+            seen_bytes.add(wire)
+            if name == primary:
+                result[pair[request.radio_id - 1]] = network
+            else:
+                pending.append((name, request, network))
+
+    prior_slots = {(s.radio_id, previous[s.name].ssid): s for s in wp.SLOTS
+                   if s.name in previous and previous[s.name].enabled and s.name not in result}
+    unplaced = []
+    for name, request, network in pending:
+        old = prior_slots.get((request.radio_id, network.ssid))
+        limit = limits["2.4" if request.radio_id == 1 else "5"]
+        if old and old.wlan_id <= limit:
+            result[old.name] = network
+        else:
+            unplaced.append((name, request, network, limit))
+    for name, request, network, limit in unplaced:
+        target = request.name
+        if target in result or request.wlan_id > limit:
+            target = next((s.name for s in wp.SLOTS if s.radio_id == request.radio_id
+                           and s.wlan_id <= limit and s.name not in result), None)
+            if target is None:
+                raise ValueError(f"no free {request.band} slot left for profile {name!r}")
+        result[target] = network
     return result

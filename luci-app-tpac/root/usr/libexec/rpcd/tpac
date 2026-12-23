@@ -101,6 +101,11 @@ case "$1" in
 		json_add_object client_reset
 			json_add_string mac ""
 		json_close_object
+		json_add_object client_disconnect
+			json_add_string mac ""
+			json_add_string ap ""
+			json_add_string session ""
+		json_close_object
 		json_add_object identification_status; json_close_object
 		json_add_object identification_settings
 			json_add_object settings; json_close_object
@@ -258,7 +263,7 @@ case "$1" in
 			ssids) emit_raw_or_error "$(http_call GET /ssids)" ;;
 			clients) emit_raw_or_error "$(http_call GET /clients)" ;;
 			clients_all) http_call GET "/clients?scope=all" ;;
-			client|client_identity|client_reset)
+			client|client_identity|client_reset|client_disconnect)
 				input="$(read_input)"
 				json_load "$input"
 				json_get_var mac mac
@@ -269,6 +274,14 @@ case "$1" in
 					client) http_call GET "/clients/$mac" ;;
 					client_identity) http_call PUT "/clients/$mac/identity" "$input" ;;
 					client_reset) http_call DELETE "/clients/$mac/identity" ;;
+					client_disconnect)
+						json_get_var ap ap
+						json_get_var session session
+						json_init
+						json_add_string ap "$ap"
+						json_add_string session "$session"
+						http_call POST "/clients/$mac/disconnect" "$(json_dump)"
+						;;
 				esac
 				;;
 			identification_status) http_call GET /identification/status ;;

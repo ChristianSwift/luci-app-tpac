@@ -136,3 +136,65 @@ assert.equal(lock.disabled,false);
 unit.led_policy.button_supported = false;
 policyRoot.refresh();
 assert.equal(lock.disabled,true);
+
+// Connection controls are collapsed and persist only the changed field.
+(async function () {
+    const writes=[];
+    let allowWrite=true, allowOffline=false;
+    const connection=Function('document','rpc','E','_','ui','cards','tr','L','window',
+        read('view/tpac/aps').split('return view.extend(')[0]+'return connectionPolicy;')(
+        document,{declare:spec=>(...args)=>{writes.push([spec.method,...args]);return Promise.resolve({ok:true,status:'pending'});}},
+        E,x=>x,{createHandlerFn:(_,fn)=>fn},cards,{eventTitle:r=>r.event},
+        {hasViewPermission:()=>allowWrite},{confirm:()=>allowOffline});
+    const unit={identity:'ap1',connected:true,apply_status:'confirmed',ap_maintenance:{
+        supported:true,settings:{},history:[{event:'dtls_established',at:1704067200}]}};
+    const part=connection({},unit);
+    part.refresh();
+    const elements=walk(part), echo=elements.find(n=>n.type==='number');
+    const mode=elements.find(n=>n.tag==='select');
+    const apply=elements.find(n=>n.tag==='button' && n.children.includes('Apply'));
+    const discard=elements.find(n=>n.tag==='button' && n.children.includes('Cancel'));
+    assert.equal(part.tag,'details');
+    assert.ok(!part.open && elements.some(n=>n.children.includes('dtls_established')));
+    assert.equal(mode.value,'');
+    assert.equal(echo.value,'');
+    for (const value of ['19','81','20.5']) {
+        echo.value=value;
+        echo.input();
+        assert.ok(apply.disabled);
+    }
+    echo.value='80'; echo.input();
+    assert.ok(!apply.disabled);
+    unit.ap_maintenance.settings.keepalive=30;
+    part.refresh();
+    assert.equal(echo.value,'80');
+    allowWrite=false;
+    part.refresh();
+    assert.ok(echo.disabled && mode.disabled && apply.disabled);
+    allowWrite=true;
+    part.refresh();
+    await apply.click();
+    assert.deepEqual(writes,[['fleet','ap_maintenance',{identity:'ap1',keepalive:80}]]);
+    assert.ok(echo.disabled && mode.disabled);
+    unit.ap_maintenance.settings.keepalive=80;
+    unit.ap_maintenance.status='confirmed';
+    part.refresh();
+    mode.value='on'; mode.change();
+    await apply.click();
+    assert.equal(writes.length,1);
+    discard.click();
+    assert.equal(mode.value,'');
+    allowOffline=true; mode.value='on'; mode.change();
+    await apply.click();
+    assert.deepEqual(writes[1],['fleet','ap_maintenance',{identity:'ap1',offline_selfmanage:true}]);
+    unit.ap_maintenance.status='failed'; part.refresh();
+    assert.equal(mode.value,'on');
+    discard.click();
+    echo.value=''; echo.input();
+    await apply.click();
+    assert.deepEqual(writes[2],['fleet','ap_maintenance',{identity:'ap1',keepalive:null}]);
+    unit.ap_maintenance.supported=false;
+    part.refresh();
+    assert.ok(apply.disabled && elements.find(n=>n.class==='tp-policy-grid').hidden);
+    console.log('AP control connection: validation, drafts, permissions, confirmation and reset OK');
+})().catch(e=>{console.error(e);process.exitCode=1;});

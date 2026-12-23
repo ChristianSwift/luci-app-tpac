@@ -285,6 +285,92 @@ function wirelessPolicy(viewSelf, dev) {
 	return root;
 }
 
+var callMaintenance = rpc.declare({ object:'tpac', method:'fleet', params:['action','payload'], expect:{} });
+function connectionPolicy(viewSelf, dev) {
+	var box = cards.box, draft = {}, busy = false;
+	var facts = box('op-grid'), history = box('stack'), status = E('span',{role:'status','class':'tp-muted'});
+	var names = {
+		confirmed:_('AP accepted connection settings'), failed:_('AP rejected connection settings'),
+		timeout:_('Connection settings confirmation timed out'), unsaved:_('AP accepted connection settings but storage failed'),
+		pending:_('Waiting for confirmation'), sent:_('Sent on reconnect'), interrupted:_('Interrupted')
+	};
+	var keep = _('AP keepalive (seconds)'), mode = _('Offline management');
+	var echo = E('input',{type:'number',min:20,max:80,step:1,placeholder:_('Default (30)'), 'aria-label':keep,
+		input:function () { draft.keepalive = echo.value; refresh(); }});
+	var offline = E('select',{'class':'cbi-input-select','aria-label':mode,
+		change:function () { draft.offline_selfmanage = offline.value; refresh(); }
+	},[E('option',{value:''},[_('AP default')]), E('option',{value:'on'},[_('Enabled')]),
+		E('option',{value:'off'},[_('Disabled')])]);
+	function field(label,input,tip) {
+		return box('row',[box('inline',[label,cards.hint(label,tip)]),input]);
+	}
+	var controls = box('policy-grid',[
+		field(keep,echo,_('20–80 seconds. Clear the field to restore 30 seconds.')),
+		field(mode,offline,_('When disconnected, the AP can manage local access. The AP does not report its current offline mode.'))
+	]);
+	function changed() {
+		var saved = dev.ap_maintenance.settings || {}, values = {};
+		if ('keepalive' in draft && draft.keepalive !== String(saved.keepalive || ''))
+			values.keepalive = draft.keepalive === '' ? null : Number(draft.keepalive);
+		if ('offline_selfmanage' in draft && draft.offline_selfmanage !== choice(saved.offline_selfmanage))
+			values.offline_selfmanage = draft.offline_selfmanage === '' ? null : draft.offline_selfmanage === 'on';
+		return values;
+	}
+	var apply = E('button',{type:'button','class':'btn cbi-button cbi-button-apply',
+		click:ui.createHandlerFn(viewSelf,function () {
+			var values = changed();
+			if (apply.disabled || !Object.keys(values).length) return;
+			if (values.offline_selfmanage === true && !window.confirm(
+				_('If the controller disconnects, guest authentication may change. Enable offline management?'))) return;
+			busy = true;
+			refresh();
+			return callMaintenance('ap_maintenance',Object.assign({identity:idOf(dev)},values)).then(function (res) {
+				ensureOk(res,_('Save failed'));
+				if (!res || res.status !== 'pending') throw new Error(_('Save failed'));
+				dev.ap_maintenance.status = 'pending';
+			}).catch(notifyError).finally(function () { busy = false; refresh(); });
+		})},[_('Apply')]);
+	var cancel = E('button',{type:'button','class':'btn cbi-button',click:function () { draft = {}; refresh(); }},[_('Cancel')]);
+	var actions = box('row',[apply,cancel]);
+	var feedback = box('row tp-between',[status,actions]);
+	var root = E('details',{'class':'tp-op-more tp-policy'},[E('summary',{},[_('Control connection')]),
+		box('op-entry',[facts,controls,feedback,history])]);
+	function choice(value) { return value == null ? '' : (value ? 'on' : 'off'); }
+	function date(value) { return value ? new Date(value * 1000).toLocaleString() : '—'; }
+	function refresh() {
+		var state = dev.ap_maintenance;
+		root.hidden = !state;
+		if (!state) return;
+		var current = state.settings || {}, pending = state.status === 'pending';
+		if (!pending && !busy && state.status === 'confirmed' && !Object.keys(changed()).length) draft = {};
+		if (!('keepalive' in draft)) echo.value = current.keepalive || '';
+		if (!('offline_selfmanage' in draft)) offline.value = choice(current.offline_selfmanage);
+		var invalid = !!(echo.validity && !echo.validity.valid) ||
+			(echo.value !== '' && (!Number.isInteger(Number(echo.value)) || Number(echo.value) < 20 || Number(echo.value) > 80));
+		var disabled = busy || pending || !dev.connected || dev.apply_status !== 'confirmed' || L.hasViewPermission() !== true;
+		echo.setAttribute('aria-invalid',String(invalid));
+		echo.disabled = offline.disabled = disabled;
+		controls.hidden = !state.supported;
+		apply.disabled = invalid || disabled || !state.supported;
+		cancel.disabled = busy || pending;
+		actions.hidden = !state.supported || pending || !Object.keys(changed()).length;
+		status.textContent = !state.supported ? _('Connection settings are unavailable for this AP firmware') :
+			invalid ? _('AP keepalive must be between 20 and 80 seconds') : (names[state.status] || '');
+		status.hidden = !status.textContent;
+		feedback.hidden = status.hidden && actions.hidden;
+		facts.replaceChildren(cards.fact(_('Last contact'),date(state.last_contact)),
+			dev.connected ? cards.fact(_('Last echo interval'),state.echo_interval == null ? '—' : state.echo_interval + ' s') :
+				cards.fact(_('Time since last contact'),state.since_contact == null ? '—' : '%t'.format(state.since_contact)),
+			cards.fact(_('Current offline mode'),_('Unknown')));
+		history.replaceChildren(...(state.history || []).map(function (item) {
+			return box('row tp-between',[tr.eventTitle({event:item.event}),box('muted',[date(item.at)])]);
+		}));
+		history.hidden = !(state.history || []).length;
+	}
+	root.refresh = refresh;
+	return root;
+}
+
 function maintenancePanel(viewSelf, dev, onForget) {
 	var id = idOf(dev), box = cards.box;
 	function action(label, fn, style) {
@@ -357,7 +443,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		}).catch(notifyError);
 	},'cbi-button-negative');
 	forget.disabled = !id;
-	var policy = wirelessPolicy(viewSelf,dev);
+	var policy = wirelessPolicy(viewSelf,dev), connection = connectionPolicy(viewSelf,dev);
 	var panel = box('ap-tools',[
 		box('row tp-between',[versions,box('row',[check,manual])]),
 		result,
@@ -366,6 +452,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 			box('switch-line',[E('span',{},[_('Indicator light')]),toggle]),
 			policy
 		]),
+		connection,
 		box('row tp-between tp-service-line',[reboot,box('row',[reset,forget])])
 	]);
 	var versionKey;
@@ -383,6 +470,7 @@ function maintenancePanel(viewSelf, dev, onForget) {
 		toggle.setAttribute('aria-busy',String(dev.connected && (pending || !known)));
 		toggle.disabled = !dev.connected || !known;
 		policy.refresh();
+		connection.refresh();
 		reboot.disabled = reset.disabled = !dev.connected;
 		syncUpgrade();
 	};

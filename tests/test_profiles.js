@@ -7,18 +7,22 @@ String.prototype.format = function () { return this.toString(); };
 async function save(combined, prior, band) {
     const fields = [], calls = [];
     const E = (tag, attrs, body) => {
-        const e = { tag, ...attrs, body, addEventListener(type, fn) { this[type] = fn; } };
+        const e = { tag, ...attrs, body, addEventListener(type, fn) { this[type] = fn; },
+            setAttribute(key, value) { this[key] = value; } };
         fields.push(e);
         return e;
     };
-    const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'location', 'cards', source)(
+    const advanced = new Function('rpc', 'baseclass', 'E', '_', require('node:fs').readFileSync(
+        __dirname + '/../luci-app-tpac/htdocs/luci-static/resources/tpac_advanced.js', 'utf8'))(
+            {declare:()=>()=>{}}, {extend:x=>x}, E, x=>x);
+    const page = new Function('view', 'rpc', 'ui', 'tr', 'E', '_', 'location', 'cards', 'advanced', source)(
         { extend: x => x }, { declare: spec => async (...args) => {
             calls.push([spec.method, ...args]);
             return { ok: true };
         } }, { createHandlerFn: (o, fn) => fn, addNotification() {}, showModal() {}, hideModal() {} }, { profile: p => p.name },
         E, x => x, { reload() {} }, {
             box: () => ({replaceChildren() {}}), heading() {}, badge() {}, icon() {}, root() {}
-        });
+        }, advanced);
     const pair = { radio1_wlan2: { enabled:true, band:'2.4GHz', ssid:'Lab24' },
         radio2_wlan1: { enabled:true, band:'5GHz', ssid:'Lab5' } };
     page.render([{profiles: prior ? [{name:'Lab', dual_mode:'split', wlans:pair}] : []}, {}]);

@@ -5,6 +5,7 @@ import struct
 import time
 
 from . import capwap_control as cc
+from . import rf_reports
 from . import wifi_profile as wp
 
 MODEL = ("TL-AP1308GI-PoE", "2.0", "1.0.2 Build 20180831 Rel.15")
@@ -288,6 +289,7 @@ class Readings:
 
     def __init__(self):
         self.samples = {}
+        self.rf = rf_reports.Monitor()
         self.acks = {}
         self.wlans = {}
         self.inventory = None
@@ -329,6 +331,8 @@ class Readings:
             self.bsses[n] = (now, int(time.time()), entries)
         for n, data in current.items():
             self.samples[n] = (time.monotonic(), int(time.time()), data)
+        self.rf.observe(message, {n: r[2] for n, r in self.samples.items()
+                                  if 0 <= time.monotonic()-r[0] < MAX_AGE})
         return current
 
     def complete(self, n, networks, after=0):

@@ -2,6 +2,7 @@
 'require baseclass';
 'require tpac_i18n as tr';
 'require rpc';
+'require poll';
 'require ui';
 'require tpac_ui as cards';
 'require tpac_fleet as f';
@@ -33,7 +34,7 @@ function policyEditor(data,d,n) {
 	['channel','power'].forEach(function (field) {
 		add(field,[['manual',_('Manual')],['auto',_('Automatic (AC)')]]);
 	});
-	['frozen','allow_width'].forEach(function (field) {
+	['frozen','allow_width','unattended'].forEach(function (field) {
 		add(field,[[true,_('Enabled')],[false,_('Disabled')]]);
 	});
 	add('interval',[[0,_('Manually')]].concat([15,30,60,180,360,720,1440].map(function (v) { return [v,_('Every %s min').format(v)]; })));
@@ -72,13 +73,14 @@ function policyEditor(data,d,n) {
 		box('op-grid',inputs),box('op-grid',pools.map(function (p) { return p.node; })),
 		windowEditor.node,enabled.length ? box('row',[restore,box('meta',[enabled.map(function (k) {
 			return f.names[k]+' '+f.format(k,backup[k]);
-		}).join(' · ')])]) : '',box('muted',[_('Scheduled calculations only make recommendations. Changes require an AP trial and confirmation.')]),
+		}).join(' · ')])]) : '',box('muted',[_('Scheduled changes are off by default. Enable only after pairing and testing both bands.')]),
 		box('row tp-modal-actions',[btn(_('Cancel'),ui.hideModal,'',true),btn(_('Preview changes'),save,'cbi-button-action')])]);
 	show();
 }
 function readMetric(item) {
 	var value = item.value;
 	if (item.state !== 'fresh') return item.state === 'expired' ? _('Expired') : _('Not reported');
+	if (['busy','noise'].includes(item.field) && !Object.keys(value).length) return _('Not reported');
 	if (item.field === 'neighbors') return String(value.length);
 	if (item.field === 'signal') return value+' dBm';
 	if (item.field === 'coverage') return value.points+' · '+value.edge+' dBm';
@@ -89,18 +91,99 @@ function readMetric(item) {
 	if (item.field === 'scan_ms') return value+' ms';
 	return f.format(item.field,value);
 }
+function sensorName(source) {
+	return {survey:_('Local survey'),client_probe:_('Client probe'),ap_resource:_('AP report'),
+		ap_report:_('AP report'),mac_cca:_('Mac probe · CCA'),linux_survey:_('Linux probe · survey')}[source] || '';
+}
+function neighborList(measure,devices) {
+	var sample = measure?.metrics.find(function (m) { return m.field === 'neighbors' && m.state === 'fresh'; });
+	if (!sample) return '';
+	var byId = new Map(devices.map(function (ap) { return [ap.identity,ap.name]; }));
+	var rows = sample.value.slice().sort(function (a,b) { return b.rssi-a.rssi; }).slice(0,16).map(function (peer) {
+		var name = byId.get(peer.identity) || (peer.channel ? _('Channel')+' '+peer.channel : _('Unknown AP'));
+		var width = peer.width ? peer.width+' MHz' : '';
+		var meter = E('meter',{min:-100,max:-25,low:-75,high:-60,optimum:-40,value:peer.rssi,
+			'aria-label':name+' · '+peer.rssi+' dBm'});
+		return box('rf-peer',[E('span',{},[[name,width].filter(Boolean).join(' · ')]),meter,
+			E('span',{'class':'tp-number'},[peer.rssi+' dBm'])]);
+	});
+	var count = sample.value.length;
+	var details = [box('row tp-between',[sensorName(sample.source),box('muted',[f.when(sample.at)])])];
+	if (measure.survey?.anonymous && sample.source !== 'ap_report')
+		details.push(box('muted',[_('Anonymous BSS scan. The serving channel is excluded.')]));
+	if (!count) details.push(box('muted',[_('No neighboring BSS in this scan')]));
+	if (count > 16) details.push(box('muted',[_('Showing the 16 strongest signals')]));
+	return f.more(_('Neighbor scan')+' · '+count+
+		(measure.survey?.anonymous && sample.source !== 'ap_report' ? ' BSS' : ''),details.concat(rows));
+}
 function measurements(r) {
 	if (!r) return '';
-	return f.more(_('Measurements'),r.metrics.map(function (item) {
-		var source = {survey:_('Local survey'),client_probe:_('Client probe'),ap_resource:_('AP report')}[item.source];
-		return box('op-line',[metricNames[item.field],E('strong',{},[readMetric(item)]),box('muted',[
-			[source,item.at ? f.when(item.at) : '',item.window ? item.count+' × '+item.window+' s' : ''].filter(Boolean).join(' · ') || '—'])]);
-	}));
+	var scan = r.native?.scan;
+	var details = r.metrics.map(function (item) {
+		var anonymous = item.field === 'neighbors' && r.survey?.anonymous && item.source !== 'ap_report';
+		return box('op-line',[anonymous ? _('Neighbor scan') : metricNames[item.field],
+			E('strong',{},[readMetric(item)+(anonymous && item.state === 'fresh' ? ' BSS' : '')]),box('muted',[
+			[sensorName(item.source),item.at ? f.when(item.at) : '',item.window ? item.count+' · '+item.window+' s' : ''].filter(Boolean).join(' · ') || '—'])]);
+	});
+	if (scan?.channels?.length) details.push(f.more(_('AP scan report')+' · '+f.when(scan.at), [
+		box('muted',[_('The AP reports a raw load value without a confirmed unit.')])
+	].concat(scan.channels.map(function (item) {
+		return box('op-line',[box('muted',[_('Channel')+' '+item.channel]),
+			E('strong',{},[item.bss+' BSS']),box('muted',[
+				item.rejected ? _('Excluded') : _('Raw load')+' · '+item.load_raw])]);
+	}))));
+	return f.more(_('Measurements'),details);
+}
+function remainingTime(seconds) {
+	var minutes = Math.ceil(seconds / 60);
+	if (minutes < 60) return _('%d min').format(minutes);
+	return minutes % 60 ? _('%d h %d min').format(Math.floor(minutes / 60), minutes % 60) :
+		_('%d h').format(minutes / 60);
+}
+function guardPanel(d,info) {
+	if (!info?.radios.length) return '';
+	var paired = info.radios.some(function (r) { return r.guard?.probe?.registered; });
+	var bands = info.radios.map(function (radio) {
+		var g = radio.guard, p = g.probe || {};
+		var state = !g.enabled ? (g.requested ? _('Needs setup') : _('Disabled')) : g.eligible ? _('Ready') : _('Observing');
+		var node = box('rf-guard',[box('row tp-between',[box('row',[E('strong',{},[f.band(radio.number)]),
+			cards.badge(state,g.eligible ? 'good' : g.enabled ? 'blue' : 'neutral')]),
+			box('muted',[g.maintenance ? f.format('maintenance',g.maintenance) : ''])]),
+			box('row',[cards.badge(p.fresh ? _('Probe online') : p.registered ? _('Probe stale') : _('No paired probe'),
+				p.fresh ? 'good' : 'neutral'),box('muted',[[p.vlan ? 'VLAN '+p.vlan : p.vlan === 0 ? _('Untagged') : '',
+					p.at ? f.when(p.at) : ''].filter(Boolean).join(' · ')])])]);
+		if (g.enabled || g.windows || g.attempts_24h) {
+			node.append(box('op-facts',[
+				cards.fact(_('Matching windows'),g.windows+' / '+g.required),
+				cards.fact(_('Attempts in 24 h'),String(g.attempts_24h)),
+				cards.fact(_('Automatic trials left'),Math.max(0,g.limit-g.attempts_24h)+' / '+g.limit)
+			]));
+			if (g.cooldown) node.append(box('muted',[_('Cooldown')+' · '+remainingTime(g.cooldown)]));
+		}
+		if (g.requested && g.reasons.length) node.append(box('muted',[g.reasons.filter(function (reason) {
+			return g.enabled || ['width_locked','incomplete_policy','frozen'].includes(reason);
+		}).map(f.reason).join(' · ')]));
+		return node;
+	});
+	var controls = [box('op-bands',bands),box('muted',[
+		_('Manual trials also count toward the automatic limit for each band.'),
+		' ',_('A trial changes one band. Both probes must pass within 120 seconds or the controller rolls back.')])];
+	controls.push(f.more(_('Pair a probe'),[
+		box('muted',[_('Run the probe on a Wi-Fi client on each band. Use the SSH host configured for this OpenWrt router.')]),
+		E('code',{'class':'tp-rf-command'},['python3 probe.py --controller root@openwrt --ap '+d.identity+' --interface wlan0 --register --survey --watch']),
+		box('muted',[_('See tools/rf-probe for Linux and macOS setup. Imported surveys cannot authorize a trial.')])
+	]));
+	if (paired) controls.push(box('row',[btn(_('Unpair probes'),function () {
+		if (window.confirm(_('Unpair both probes and stop unattended changes on this AP?')))
+			return f.action('unpair_probes',{identity:d.identity}).then(function () { location.reload(); });
+	},'tp-rf-tool')]));
+	return f.more(_('Unattended changes'),controls);
 }
 function spectrum(r, survey) {
 	var channels = r.allowed?.channel || [];
 	if (!channels.length) return '';
-	var busy = survey?.metrics.find(function (m) { return m.field === 'busy' && m.state === 'fresh'; })?.value || {};
+	var sample = survey?.metrics.find(function (m) { return m.field === 'busy' && m.state === 'fresh'; });
+	var busy = sample?.value || {};
 	var width = r.desired?.width, ch = r.observed?.channel, chosen = Number(r.radio_id) === 2;
 	var block = function (x) { return chosen ? Math.floor((x-36)/(width/5)) : x; };
 	var lane = box('op-spectrum',channels.map(function (channel) {
@@ -111,7 +194,8 @@ function spectrum(r, survey) {
 			box('op-wave',[bar,E('span',{},[value == null ? '—' : value+'%'])]),E('span',{},[String(channel)])]);
 	}));
 	var detail = chosen && width === 80 && new Set(channels.map(block)).size === 1 ? f.reason('one_block') : _('Channel utilization');
-	return box('stack',[lane,box('muted',[detail])]);
+	return box('stack',[lane,box('row tp-between',[box('muted',[detail]),sample ?
+		box('muted',[sensorName(sample.source)+' · '+f.when(sample.at)]) : ''])]);
 }
 function matrix(info) {
 	function flag(value) {
@@ -133,7 +217,7 @@ function radioCard(data,d,r,info) {
 		box('op-facts',[cards.fact(_('Current channel'),String(live.channel || '—')),
 			cards.fact(_('Configured width'),f.format('width',r.desired?.width)),cards.fact(_('Reported power'),f.format('power',live.power))]),
 		spectrum(r,measure),box('row',[box('muted',[modes.join('   /   ')]),policy.frozen ? cards.badge(_('Frozen'),'warn') : '']),
-		measurements(measure)
+		neighborList(measure,data.devices),measurements(measure)
 	]);
 }
 
@@ -220,30 +304,36 @@ return baseclass.extend({
 					result.scrollIntoView({block:'nearest'});
 				});
 		}
+		// Keep the selected AP and each band's open details across refreshes.
+		function disclosures(node) {
+			var keys = new Map();
+			node.querySelectorAll('details').forEach(function (item) {
+				var text = item.querySelector('summary')?.textContent.split(' · ')[0];
+				var band = item.closest('.tp-op-band'), card = item.closest('[data-rf-id]');
+				var id = card?.dataset.rfId+' / '+(band?.dataset.rfBand || '')+' / '+text;
+				keys.set(id,item);
+			});
+			return keys;
+		}
 		function draw() {
+			var old = disclosures(devices);
 			result.hidden = true;
 			warning.hidden = !stale;
 			run.disabled = !f.writable() || !!stale || !targets().length;
 			var cardsList = targets().map(function (d) {
 				var info = sensors.find(function (row) { return row.identity === d.identity; });
-				return box('card',[box('row tp-between',[box('row',[cards.productImage(d),box('stack',[box('name',[d.name]),
+				var card = box('card',[box('row tp-between',[box('row',[cards.productImage(d),box('stack',[box('name',[d.name]),
 					box('meta',[[d.source_ip,d.model].filter(Boolean).join(' · ')])])]),
 					box('row',[box('muted',[_('Last contact')+' · '+f.when(info?.last_contact)]),
 					cards.badge(d.connected ? _('Online') : _('Offline'),d.connected ? 'good' : 'neutral')])]),
 					box('op-bands',d.radios.map(function (r) { return radioCard(data,d,r,info); })),
-					info ? matrix(info) : '',info?.radios[0] ? f.more(_('Unattended changes'),[
-						box('row',[cards.badge(_('Disabled'),'neutral'),_('No verified autonomous actions on this firmware')]),
-						box('op-bands',info.radios.map(function (radio) {
-							var g = radio.guard;
-							return box('stack',[box('row',[E('strong',{},[f.band(radio.number)]),
-								g.maintenance ? f.format('maintenance',g.maintenance) : '']),
-								box('muted',[g.reasons.map(f.reason).join(' · ')]),
-								box('row',f.parts([_('Matching windows')+' · '+g.windows+' / '+g.required,
-									_('Attempts in 24 h')+' · '+g.attempts_24h+' / '+g.limit,
-									g.cooldown ? _('Cooldown')+' · '+Math.ceil(g.cooldown/60)+' min' : '']))]);
-						}))]) : '']);
+					info ? matrix(info) : '',guardPanel(d,info)]);
+				card.dataset.rfId = d.identity;
+				card.querySelectorAll('.tp-op-band').forEach(function (band,i) { band.dataset.rfBand = d.radios[i].radio_id; });
+				return card;
 			});
 			devices.replaceChildren.apply(devices,cardsList.length ? cardsList : [box('muted',[_('No matching access points')])]);
+			disclosures(devices).forEach(function (item,id) { if (old.has(id)) item.open = old.get(id).open; });
 		}
 		scope.addEventListener('change',draw);
 		var run = btn(_('Calculate'),calculate,'cbi-button-action');
@@ -315,14 +405,46 @@ return baseclass.extend({
 				}) : go]));
 		if (data.planning_available) root.append(box('card tp-quick',[
 			box('row',[cards.icon('edit'),box('name',[_('Wireless planning')])]),f.link('floorplan',_('Open floor plan'))]));
-		root.append(f.more(_('Advanced settings'),[
+		var refreshing = false;
+		async function refresh(manual) {
+			if (!root.isConnected) { poll.remove(tick); return; }
+			if (refreshing || (!manual && (document.hidden || !advanced.open || !result.hidden ||
+				devices.contains(document.activeElement) && !document.activeElement.matches('summary')))) return;
+			refreshing = true;
+			try {
+				var update = await Promise.all([f.load(),measures().then(f.checked)]);
+				if (!root.isConnected) return;
+				if (update[0].revision !== data.revision || update[0].paused !== data.paused) {
+					if (manual) location.reload();
+					return;
+				}
+				if (!manual && (!advanced.open || !result.hidden)) return;
+				var focus = document.activeElement, id;
+				if (devices.contains(focus)) {
+					if (!manual && !focus.matches('summary')) return;
+					disclosures(devices).forEach(function (item,key) { if (item === focus.parentNode) id = key; });
+				}
+				data = update[0];
+				sensors = update[1].devices;
+				result.replaceChildren();
+				draw();
+				if (id) disclosures(devices).get(id)?.querySelector('summary')?.focus({preventScroll:true});
+			} finally {
+				refreshing = false;
+			}
+		}
+		function tick() { return refresh(false); }
+		var advanced = f.more(_('Advanced settings'),[
 			warning,box('row tp-between',[box('row',[scope,maps.length || stale ? mapSelect : '',run]),box('row',[
+				btn(_('Refresh measurements'),function () { return refresh(true); },'tp-rf-tool',true),
 				btn(_('Import survey'),importSurvey),btn(data.paused ? _('Resume calculations') : _('Pause calculations'),function () {
 					return f.action('pause',{paused:!data.paused}).then(function () { location.reload(); });
 				})])]),result,devices,
 			cards.section(_('Scheduled recommendations'),history.length ? history.slice().reverse().map(function (entry) {
 				return f.more(f.when(entry.at)+(entry.floorplan ? ' · '+_('Wireless planning')+' r'+entry.floorplan.revision : ''),recommendations(entry.rows,data.devices));
-			}) : [box('muted',[_('No scheduled calculations yet')])])],!!requested));
+			}) : [box('muted',[_('No scheduled calculations yet')])])],!!requested);
+		root.append(advanced);
+		requestAnimationFrame(function () { if (root.isConnected) poll.add(tick,10); });
 		draw();
 		root.id = 'tuning';
 		if (requested || location.hash === '#tuning')

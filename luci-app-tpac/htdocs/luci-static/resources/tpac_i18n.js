@@ -131,6 +131,17 @@ return baseclass.extend({
 			return _('Dual-band radio verification failed');
 		switch (ev.event) {
 		case 'client_connect': return _('Client connected');
+		case 'client_admission_denied': return _('MAC admission denied');
+		case 'client_disconnect': return ({
+			queued:_('Disconnect queued'),sent:_('Administrator requested a disconnect'),
+			accepted:_('AP accepted the request. Waiting for the client to leave.'),
+			left:_('Client left after the disconnect request'),
+			reconnected:_('Client reconnected after the disconnect request'),
+			roamed:_('Client roamed after the disconnect request'),
+			rejected:_('AP rejected the disconnect request'),
+			cancelled:_('Disconnect cancelled. AP or client status changed.'),
+			unconfirmed:_('Disconnect unconfirmed. No retry was sent.')
+		})[d.state] || _('Force disconnect');
 		case 'sta_disassoc': return _('Client disconnected');
 		case 'client_transition': return d.previous_ssid !== d.ssid ? _('Client changed wireless network') : _('Client changed band');
 		case 'fleet_timer': return d.to === 'off' ? _('Scheduled LED off') : _('Scheduled LED on');
@@ -157,6 +168,10 @@ return baseclass.extend({
 		case 'wlan_succeeded': return _('AP confirmed WLAN configuration');
 		case 'wlan_failed': return _('WLAN configuration failed');
 		case 'country_applied': return _('AP country or region applied');
+		case 'maintenance_confirmed': return _('AP accepted connection settings');
+		case 'maintenance_failed': return _('AP rejected connection settings');
+		case 'maintenance_timeout': return _('Connection settings confirmation timed out');
+		case 'maintenance_unsaved': return _('AP accepted connection settings but storage failed');
 		case 'port_confirmed': return _('AP accepted port VLANs');
 		case 'port_failed': return _('AP rejected port VLANs');
 		case 'port_timeout': return _('Port VLAN confirmation timed out');

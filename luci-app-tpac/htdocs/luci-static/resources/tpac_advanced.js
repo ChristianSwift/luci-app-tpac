@@ -5,6 +5,7 @@
 'require tpac_i18n as tr';
 
 var saveOptions = rpc.declare({ object: 'tpac', method: 'profile_options', params: ['name', 'options'], expect: {} });
+var inspect = rpc.declare({ object: 'tpac', method: 'diagnostics', params: ['action', 'payload'], expect: {} });
 
 function select(values, value) {
 	var node = E('select', {}, Object.keys(values).map(function (key) {
@@ -25,7 +26,157 @@ function field(text, node) {
 		node.type === 'checkbox' ? [node, text] : [E('span', {}, [text]), node]);
 }
 
-function editor(profile, slots, legacy) {
+function ssidField(input, caption, value) {
+	var encoding = select({ 'utf-8': 'UTF-8', gbk: 'GBK' }, value || 'utf-8');
+	var count = E('small', { 'class': 'tp-muted tp-number', 'aria-live': 'polite' });
+	var note = E('small', { 'class': 'tp-muted tp-encoding-hint', role: 'status' },
+		[_('Some devices cannot find GBK networks. Use UTF-8 unless your clients require GBK.')]);
+	var timer, revision = 0;
+	input.maxLength = 32;
+	encoding.name = 'encoding';
+	encoding.setAttribute('aria-label', _('SSID encoding'));
+	function display(size) {
+		count.textContent = size == null ? _('Cannot encode this SSID') : _('%s bytes').format(size + ' / 32');
+		count.className = 'tp-number ' + (size == null || size > 32 ? 'tp-problem' : 'tp-muted');
+	}
+	function update() {
+		var ssid = input.value, ticket = ++revision;
+		note.hidden = encoding.value !== 'gbk';
+		clearTimeout(timer);
+		if (!ssid || encoding.value === 'utf-8') return display(new TextEncoder().encode(ssid).length);
+		count.textContent = '…';
+		// TextEncoder only generates UTF-8. Ask the controller for GBK's
+		// exact byte count, ignoring answers to superseded keystrokes.
+		timer = setTimeout(function () {
+			inspect('ssid_size', { ssid: ssid, encoding: 'gbk' }).then(function (res) {
+				if (ticket === revision) display(res.ok ? res.bytes : null);
+			}).catch(function () { if (ticket === revision) count.textContent = _('Unreachable'); });
+		}, 220);
+	}
+	input.addEventListener('input', update);
+	encoding.addEventListener('change', update);
+	update();
+	return {
+		node: E('div', { 'class': 'tp-ssid-row' }, [
+			E('label', { 'class': 'tp-stack' }, [
+				E('span', { 'class': 'tp-row tp-between' }, [caption, count]), input
+			]), encoding, note
+		]),
+		encoding: encoding,
+		patch: function (row, saved) {
+			if (encoding.value !== (saved || 'utf-8')) row.encoding = encoding.value;
+			return row;
+		}
+	};
+}
+
+function admission(w, radios, members) {
+	var modes = { off: _('Disabled'), allow: _('Allow list'), deny: _('Deny list') };
+	var mode = select(modes, w.mac_mode || 'off');
+	var entries = E('textarea', { rows: 4, name: 'mac_list', autocomplete: 'off', spellcheck: 'false',
+		'aria-label': _('One MAC per line'), placeholder: '02:00:00:00:00:01' });
+	entries.value = (w.mac_list || []).join('\n');
+	mode.name = 'mac_mode';
+	var title = E('span', { 'class': 'tp-muted' });
+	var explanation = E('div', { 'class': 'tp-muted' });
+	var status = E('div', { 'class': 'tp-muted', 'aria-live': 'polite' });
+	var warning = E('div', { role: 'alert', 'class': 'tp-problem' });
+	var editing = E('div', { 'class': 'tp-stack' }, [explanation, field(_('One MAC per line'), entries), status]);
+	var panel = E('details', { 'class': 'tp-access' }, [
+		E('summary', {}, [_('MAC admission'), title]),
+		E('div', { 'class': 'tp-stack' }, [field(_('Access policy'), mode), warning, editing])
+	]);
+	function read() {
+		var setting = mode.value, addresses = entries.value.toLowerCase().split(/[,，\s]+/).filter(Boolean);
+		var set = new Set(addresses), privateCount = 0, affected = new Set(), error = '';
+		var blocked = members().some(function (d) { return !d.wlan_features?.mac_acl; });
+		mode.disabled = blocked && setting === 'off';
+		editing.hidden = setting === 'off';
+		title.textContent = modes[setting] + (editing.hidden ? '' : ' · ' + addresses.length);
+		if (editing.hidden) {
+			warning.className = 'tp-muted';
+			warning.textContent = blocked ? _('MAC admission is not verified for this AP') : '';
+			return { mac_mode: 'off', mac_list: [] };
+		}
+		var allow = setting === 'allow';
+		explanation.textContent = (allow ? _('Only listed clients may join.') : _('Listed clients cannot join.')) +
+			' ' + _('Applies on the next association while the controller is online.');
+		if (blocked) error = _('MAC admission is not verified for this AP');
+		else if (!addresses.length) error = allow ? _('Empty allow list') : _('Empty deny list');
+		else if (addresses.length > 256) error = _('Use at most 256 MAC addresses');
+		else if (set.size !== addresses.length) error = _('Duplicate MAC address');
+		else set.forEach(function (mac) {
+			var octet = parseInt(mac, 16);
+			if (!/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/.test(mac) || (octet & 1) || mac === '00:00:00:00:00:00')
+				error = _('Invalid client MAC');
+			else if (octet & 2) privateCount++;
+		});
+		members().forEach(function (d) {
+			(d.stations || []).forEach(function (st) {
+				var mac = (st.mac || '').toLowerCase();
+				if (mac && st.ssid === w.ssid && radios.includes(Number(st.radio)) && set.has(mac) !== allow)
+					affected.add(mac);
+			});
+		});
+		warning.className = 'tp-problem';
+		warning.textContent = error;
+		status.textContent = error ? '' : [_('%s affected clients').format(affected.size),
+			Array.from(affected).join(' · '), privateCount ? _('Includes locally administered MAC addresses') : '']
+			.filter(Boolean).join(' · ');
+		return { mac_mode: setting, mac_list: addresses.sort(), error: error };
+	}
+	mode.addEventListener('change', read);
+	entries.addEventListener('input', read);
+	read();
+	return {
+		node: panel, sync: read,
+		patch: function (patch) {
+			var result = read();
+			if (result.error) throw Error(result.error);
+			if (result.mac_mode !== (w.mac_mode || 'off') ||
+				(result.mac_mode !== 'off' && result.mac_list.join() !== (w.mac_list || []).join())) {
+				patch.mac_mode = result.mac_mode;
+				patch.mac_list = result.mac_list;
+			}
+		}
+	};
+}
+
+function igmpPanel() {
+	var output = E('div', { 'class': 'tp-stack', 'aria-live': 'polite' });
+	var panel = E('details', { 'class': 'tp-access' }, [
+		E('summary', {}, [_('IGMP snooping'), E('span', { 'class': 'tp-muted' }, [_('Read only')])]),
+		E('div', { 'class': 'tp-stack' }, [
+			_('AP-side IGMP snooping is unverified. Bridge settings apply to the whole bridge.'), output
+		])
+	]);
+	function state(label, flag) {
+		return E('div', { 'class': 'tp-row tp-between' }, [
+			E('span', { 'class': 'tp-muted' }, [label]),
+			E('span', { 'class': flag ? 'tp-good tp-badge' : 'tp-muted' },
+				[flag == null ? _('Unknown') : flag ? _('Enabled') : _('Disabled')])
+		]);
+	}
+	panel.addEventListener('toggle', function () {
+		if (!panel.open) return;
+		output.textContent = '…';
+		inspect('igmp', {}).then(function (res) {
+			if (!res.ok || !Array.isArray(res.bridges)) throw Error(_('Unreachable'));
+			if (!res.bridges.length) return output.textContent = _('No local bridge detected');
+			output.replaceChildren(...res.bridges.map(function (bridge) {
+				return E('div', { 'class': 'tp-bridge' }, [
+					E('strong', { 'class': 'tp-number' }, [bridge.name]),
+					state(_('IGMP snooping'), bridge.multicast_snooping),
+					state(_('Querier'), bridge.multicast_querier),
+					state(_('VLAN filtering'), bridge.vlan_filtering)
+				]);
+			}));
+		}).catch(function () { output.textContent = _('Unreachable'); });
+	});
+	return panel;
+}
+
+function editor(profile, slots, legacy, members) {
 	var w = profile.wlans[slots[0]], inputs = {}, initial = {}, labels = {}, general = [], advanced = [];
 	function add(group, key, label, control, fallback) {
 		var value = initial[key] = w[key] == null ? fallback : w[key];
@@ -50,7 +201,11 @@ function editor(profile, slots, legacy) {
 	});
 	if (slots.length === 1 && !profile.builtin)
 		general.push(field(_('Enable %s').format(w.band === '2.4GHz' ? '5 GHz' : '2.4 GHz'), extend));
-	add(general, 'ssid', 'SSID', { type: 'text', maxlength: 32, required: true });
+	initial.ssid = w.ssid;
+	inputs.ssid = E('input', { name: 'ssid', type: 'text', value: w.ssid, required: true });
+	var codec = ssidField(inputs.ssid, 'SSID', w.encoding);
+	labels.ssid = codec.node;
+	general.push(codec.node);
 	add(general, 'description', _('Description'), { type: 'text', maxlength: 50 }, '');
 	add(general, 'vlan', 'VLAN', { type: 'number', min: 0, max: 4094 }, 0);
 	add(general, 'hidden', _('Hide SSID'), 'check', false);
@@ -61,6 +216,10 @@ function editor(profile, slots, legacy) {
 	function checkSupport(blocked) {
 		security.querySelector('[value="sae"]').disabled = blocked;
 		security.title = blocked ? _('This AP does not support WPA3') : '';
+		var unavailable = members().some(function (d) { return !d.wlan_features?.gbk; });
+		codec.encoding.querySelector('[value="gbk"]').disabled = unavailable;
+		codec.encoding.title = unavailable ? _('GBK SSID is not verified for this AP') : '';
+		if (acl) acl.sync();
 	}
 	checkSupport(legacy);
 	var password = add(advanced, 'password', _('Password'), {
@@ -84,6 +243,10 @@ function editor(profile, slots, legacy) {
 	add(advanced, 'isolate', _('Client isolation'), 'check', false);
 	add(advanced, 'upstream', _('Upload (Kbit/s)'), { type: 'number', min: 8, max: 1048576000, step: 8 }, 0);
 	add(advanced, 'downstream', _('Download (Kbit/s)'), { type: 'number', min: 8, max: 1048576000, step: 8 }, 0);
+	var acl = admission(w, slots.map(function (slot) {
+		return profile.wlans[slot].band === '5GHz' ? 2 : 1;
+	}), members);
+	advanced.push(acl.node);
 
 	function sync() {
 		var open = security.value === 'open', radius = security.value === 'radius';
@@ -106,7 +269,8 @@ function editor(profile, slots, legacy) {
 		panels: panels,
 		checkSupport: checkSupport,
 		read: function (changes) {
-			var patch = {};
+			var patch = codec.patch({}, w.encoding);
+			acl.patch(patch);
 			Object.keys(inputs).forEach(function (key) {
 				var node = inputs[key];
 				if (labels[key].hidden) return;
@@ -130,6 +294,9 @@ return baseclass.extend({
 		var groups = new Map(), choices = {}, editors = [], initial = 0;
 		var auto = check(Boolean(profile.builtin || profile.auto_bind));
 		auto.disabled = profile.builtin;
+		function members() {
+			return devices.filter(function (d) { return auto.checked || (d.profiles || []).includes(profile.name); });
+		}
 		function unsupported(d) {
 			return d.radio_admin_only || !/^TL-(X|7)/i.test(d.model || '');
 		}
@@ -146,7 +313,7 @@ return baseclass.extend({
 			choices[editors.length] = ssid + ' · ' + slots.map(function (slot) {
 				return profile.wlans[slot].band.replace('GHz', ' GHz');
 			}).join(' / ');
-			editors.push(editor(profile, slots, legacy));
+			editors.push(editor(profile, slots, legacy, members));
 		});
 		auto.addEventListener('change', function () {
 			var blocked = devices.some(function (d) {
@@ -160,7 +327,8 @@ return baseclass.extend({
 		var mlo = check(false);
 		mlo.disabled = true;
 		var common = E('div', { 'class': 'tp-fields tp-common' }, [
-			field(_('Automatically assign to all APs'), auto), field(_('MLO requires Wi-Fi 7 controller support'), mlo)
+			field(_('Automatically assign to all APs'), auto), field(_('MLO requires Wi-Fi 7 controller support'), mlo),
+			igmpPanel()
 		]);
 		var active = selectedSlot ? 0 : 1;
 		var tabs = [_('General'), _('Advanced')].map(function (text, i) {
@@ -178,7 +346,16 @@ return baseclass.extend({
 		var error = E('div', { role: 'alert' });
 		var save = E('button', { 'class': 'btn cbi-button-positive', click: ui.createHandlerFn(view, function () {
 			var options = { wlans: {} }, opening = false;
-			editors.forEach(function (edit) { if (edit.read(options.wlans)) opening = true; });
+			try {
+				for (var i = 0; i < editors.length; i++)
+					if (editors[i].read(options.wlans)) opening = true;
+			} catch (err) {
+				pick.value = String(i);
+				active = 1;
+				sync();
+				error.textContent = err.message;
+				return;
+			}
 			if (opening && !confirm(_('Allow connections without a password?'))) return;
 			if (!profile.builtin && auto.checked !== Boolean(profile.auto_bind)) {
 				if (auto.checked && !confirm(_('Assign this profile to all current and future APs?'))) return;
@@ -197,5 +374,6 @@ return baseclass.extend({
 			}, []).concat(common)), error,
 			E('div', { 'class': 'tp-row tp-modal-actions' }, [E('button', { 'class': 'btn', click: ui.hideModal }, _('Cancel')), save])
 		])]);
-	}
+	},
+	ssidField: ssidField
 });

@@ -8,7 +8,8 @@ from pathlib import Path
 import time
 import uuid
 
-from . import diagnostics, fleet, floorplans, jobs, planning, radio, tuning, wifi_profile as wp
+from . import diagnostics, fleet, floorplans, jobs, planning, radio, rf_guard, tuning, wifi_profile as wp
+from . import maintenance as ap_maintenance
 from .fleet import require
 from .planning import STALE
 from .radio_manager import BUSY
@@ -25,8 +26,8 @@ def clock_ready():
 
 
 def blank():
-    return dict(schema=SCHEMA, revision=0, config=fleet.blank(), jobs=[], tracking={}, blocked={},
-                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={},
+    return dict(schema=SCHEMA, revision=0, config=fleet.blank(), jobs=[], tracking={}, blocked={}, ap_maintenance={},
+                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={}, witnesses={},
                 floorplans={}, floorplan_seq=0)
 
 
@@ -40,6 +41,7 @@ class Operations:
         self.samples = {}
         self.stations = diagnostics.StationReadings()
         self.windows = {}
+        self.probes = rf_guard.Witnesses(self)
         self.generation = 0
         self.due = {}
         self.next_tick = 0
@@ -74,10 +76,16 @@ class Operations:
                 raw = dict(raw, floorplans={}, floorplan_seq=0)
             for k, default in blank().items():
                 require(type(raw.get(k, default)) is type(default))
+            for key, value in raw.get("ap_maintenance", {}).items():
+                require(key in self.c._adopted)
+                ap_maintenance.validate(value)
+            rf_guard.validate_bindings(raw.get("witnesses", {}), self.c._adopted)
             fleet.validate(raw["config"], self.c._adopted, self.names())
             self.state = {**blank(), **raw}
             for job in self.state["jobs"]:
                 if job["state"] not in jobs.CLOSED:
+                    if job.get("private", {}).get("unattended"):
+                        self.state["paused"] = True
                     job.update(state="interrupted", reason="Controller restarted, verify AP state")
                     for row in job["rows"]:
                         if row["state"] in ("sent", "sending"):
@@ -149,11 +157,12 @@ class Operations:
             if schedule.get("ap") == key:
                 del self.cfg["schedules"][sid]
         self.cfg["overrides"].pop(key, None)
-        for k in ("tracking", "enroll", "timers", "blocked", "manual", "attempts"):
+        for k in ("tracking", "enroll", "timers", "blocked", "manual", "attempts", "ap_maintenance", "witnesses"):
             self.state[k].pop(key, None)
         for n in (1, 2):
             self.samples.pop((key, n), None)
             self.windows.pop((key, n), None)
+        self.probes.forget(key)
         if key not in self.state["removed"]:
             self.state["removed"] = (self.state["removed"] + [key])[-512:]
         self.state["revision"] += 1
@@ -275,37 +284,65 @@ class Operations:
         rows = []
         devices = self.devices()
         policies = planning.policy_map(self.cfg, devices)
+        peers = {(str(d.get("base_mac") or d.get("mac") or k).lower(), r["radio_id"]):
+                 dict(identity=k, channel=r["observed"]["channel"], width=r["desired"]["width"])
+                 for k, d in devices.items() for r in d.get("radio_status", ())
+                 if d.get("connected") and r.get("observed") and r.get("desired") and self.c.radios.supported(k)
+                 and r.get("observed_at") and 0 <= now-r["observed_at"] < radio.MAX_AGE
+                 and r["observed"].get("channel") == r["desired"].get("channel")}
         for key, device in devices.items():
             link = self.c.radios._link(key)
-            last = getattr(link, "last_seen", None)
-            elapsed = max(0, int(time.monotonic()-last)) if isinstance(last, (float, int)) else None
-            report = device.get("last_report")
-            last_contact = int(now-elapsed) if elapsed is not None else int(report) if report else None
+            connection = device.get("ap_maintenance", {})
             row = dict(identity=key, connected=bool(link), capabilities=tuning.capabilities(self.c.radios.supported(key)),
-                       last_contact=last_contact, idle=int(now-last_contact) if last_contact else None,
-                       keepalive_writable=False, offline_management=None, radios=[])
+                       last_contact=connection.get("last_contact"), idle=connection.get("since_contact"),
+                       keepalive_writable=connection.get("supported", False), ap_maintenance=connection,
+                       offline_management=connection.get("offline_management"), radios=[])
             for r in device.get("radio_status", ()):
                 n = r["radio_id"]
                 survey = self.samples.get((key, n))
-                maintenance = policies.get((key, n), {}).get("maintenance")
-                active = bool(maintenance and self._clock_ready() and
-                              fleet.active(dict(maintenance, enabled=True), datetime.now()))
-                windows = self.windows.get((key, n), [])
-                times = [ts for ts, _ in windows] if windows and 0 <= now-windows[-1][0] < tuning.MAX_AGE else []
-                guard = tuning.guard(now, self.state["attempts"].get(key, {}).get(str(n), []), times,
-                                     in_window=active)
-                guard.update(maintenance=maintenance, in_window=active, paused=self.state["paused"])
+                guard = self.probes.inspect(key, n, device, policies.get((key, n), {}))
                 reported = device.get("stations", ()) if link else ()
-                row["radios"].append(dict(number=n, metrics=tuning.metrics(r, survey, now, reported), guard=guard))
+                monitor = getattr(getattr(link, "radio", None), "rf", None)
+                channel = (r.get("observed") or {}).get("channel")
+                native = monitor.snapshot(n, channel, peers) if monitor else {}
+                metrics = tuning.metrics(r, survey, now, reported)
+                meta = self.probes.surveys.get((key, n), {})
+                for item in metrics:
+                    field = item["field"]
+                    if item["source"] == "client_probe" and meta:
+                        item["source"] = meta["origin"]
+                    source = None
+                    if field in ("busy", "noise", "retry"):
+                        # Never fill holes in a scanner's window from another source.
+                        if field in native.get("current", {}):
+                            source = native["current"]
+                            value = source[field] if field == "retry" else {str(channel): source[field]}
+                    elif field == "neighbors" and native.get("neighbors"):
+                        source = native["neighbors"]
+                        value = source["values"]
+                    if source:
+                        row["capabilities"][field].update(parsed=True, upload=True)
+                        if item["state"] != "fresh" or item["value"] in (None, {}):
+                            item.update(value=value, state="fresh", at=source["at"], age=source["age"],
+                                        source="ap_report", window=None, expires=source["at"]+tuning.MAX_AGE, count=1)
+                row["radios"].append(dict(number=n, metrics=metrics, guard=guard, native=native,
+                    survey={k: meta[k] for k in ("origin", "at", "anonymous") if k in meta}))
             rows.append(row)
         return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
 
-    def ingest(self, data):
+    def ingest(self, data, witness=None):
         item = tuning.sample(data, time.time(), self.c._adopted)
         pair = item["identity"], item["number"]
         previous = self.samples.get(pair)
         if item != previous:
             require(not previous or item["at"] > previous["at"], tuning.STALE)
+            previous_source = self.probes.surveys.pop(pair, None)
+            if previous_source:
+                previous_source.pop("at", None)
+            if previous_source != witness:
+                self.windows.pop(pair, None)
+            if witness:
+                self.probes.surveys[pair] = dict(witness, at=item["at"])
             self.samples[pair] = item
             self.generation += 1
             devices = self.devices()
@@ -664,7 +701,28 @@ class Operations:
     def _scheduled_preview(self, now):
         if self.state["paused"] or not self._clock_ready() or self.queue.active():
             return
-        policies = planning.policy_map(self.cfg, self.devices())
+        devices = self.devices()
+        policies = planning.policy_map(self.cfg, devices)
+        # A new full set of proven windows can arm the first trial in a
+        # maintenance period, even if a suggestion ran before probes arrived.
+        for pair, policy in sorted(policies.items()):
+            key, n = pair
+            if (not rf_guard.authorized(policy) or len(self.windows.get(pair, ())) < tuning.MIN_WINDOWS
+                    or now < self.probes.last_evaluated.get(pair, 0)):
+                continue
+            if not self.probes.inspect(key, n, devices[key], policy)["eligible"]:
+                continue
+            try:
+                plan = self.preview(dict(revision=self.rev, targets=[key]), "optimize", due={pair})
+                if self.probes.start(key, n, policy, plan):
+                    self.probes.last_evaluated[pair] = now + policy["interval"]*60
+                    return
+                self.previews.pop(plan["id"], None)
+            except (ValueError, OSError):
+                LOG.warning("Scheduled optimization preflight failed")
+                self.windows.pop(pair, None)
+                if self.queue.active():
+                    return
         due = set()
         targets = set()
         for pair, policy in policies.items():
@@ -719,6 +777,12 @@ class Operations:
                 self._scheduled_preview(now)
 
     def request(self, action, data=None, source="isapi"):
+        if action in ("probe_begin", "probe_finish"):
+            network = rf_guard.inspect_network(self.c)
+            with self.c._lock:
+                require(not self._error and isinstance(data, dict), rf_guard.BAD)
+                fn = self.probes.begin if action == "probe_begin" else self.probes.finish
+                return fn(data, network)
         with self.c._lock:
             return copy.deepcopy(self._request(action, data or {}, source))
 
@@ -742,6 +806,17 @@ class Operations:
             return floorplans.update(self, data, source)
         if action == "floorplan_preview":
             return floorplans.advice(self, data)
+        if action == "ap_maintenance":
+            return ap_maintenance.apply(self, data, source)
+        if action == "unpair_probes":
+            fleet.fields(data, ("identity",))
+            key = data.get("identity")
+            require(isinstance(key, str) and key in self.c._adopted and not self.queue.active(), rf_guard.BAD)
+            self._save_control(action, source, witnesses={k: v for k, v in self.state["witnesses"].items() if k != key})
+            self.probes.forget(key)
+            for n in (1, 2):
+                self.windows.pop((key, n), None)
+            return dict(ok=True)
         if action == "ingest":
             return self.ingest(data)
         if action == "station_reading":

@@ -93,7 +93,7 @@ function settingsEditor(data, layer, targets) {
 				if (k in copy) write(k,copy[k],out);
 			});
 		});
-		['frozen','allow_width'].forEach(function (key) {
+		['frozen','allow_width','unattended'].forEach(function (key) {
 			control(policyNodes,f.names[key],f.select([inherit,['true',_('Enabled')],['false',_('Disabled')]],policy[key] ?? ''),
 				function (out,v) { write(key,v === 'true',out); });
 		});
