@@ -21,6 +21,7 @@ KEY_REUSED = "Idempotency key already used"
 NOT_RUNNING = "Task is not waiting for this action"
 ROLLBACK = "Check restoration on the access point"
 TIMEOUT = "AP confirmation timed out"
+PROBE_TIMEOUT = "Dual-band verification timed out. Previous radio settings restored."
 CLOSED = ("completed", "partial", "cancelled", "paused", "interrupted", "recovery_failed")
 RETRY = ("offline", "conflict", "unsupported", "failed", "skipped", "rolled_back")
 MAX_HISTORY = 12
@@ -413,6 +414,9 @@ class Queue:
                 if job.pop("inverse", False):
                     self._block(job, row)
                 else:
+                    if (last.get("reason") == "timeout" and job.get("checking_probes") and
+                            not job.get("cancel") and not row.get("reason")):
+                        row["reason"] = PROBE_TIMEOUT
                     self._previous(job, row, row.get("reason") or "Radio trial rolled back")
             else:
                 self._block(job, row)

@@ -181,6 +181,7 @@ return baseclass.extend({
 		case 'radio_applying': return _('Sending radio settings');
 		case 'radio_committing': return _('Saving verified settings');
 		case 'radio_confirmed': return _('Radio settings saved');
+		case 'radio_local_channel': return _('AP selected a new channel');
 		case 'radio_rolling_back': return _('Restoring previous settings');
 		case 'radio_restoring_tag': return _('Saving restored settings');
 		case 'radio_rolled_back': return _('Previous settings restored');

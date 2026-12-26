@@ -71,8 +71,11 @@ def sample(payload, now, known_ids):
         # An external BSS can overlap a permitted controller channel without
         # itself being a selectable channel on this model.
         observed_channels = range(1, 14) if rid == 1 and peer is None else radio.CHANNELS[rid]
-        require(number(neighbor.get("channel"), 1, 196, True) in observed_channels and
-                number(neighbor.get("width"), 20, 80, True) in radio.WIDTHS[rid], BAD_SAMPLE)
+        ch = number(neighbor.get("channel"), 1, 196, True)
+        width = number(neighbor.get("width"), 20, 160, True)
+        # Observer-only 160 MHz spans 36–64. Do not enlarge writable radio choices.
+        external_wide = rid == 2 and peer is None and width == 160 and ch in range(36, 65, 4)
+        require(external_wide or (ch in observed_channels and width in radio.WIDTHS[rid]), BAD_SAMPLE)
     if "coverage" in payload:
         coverage = payload["coverage"]
         fields(coverage, ("edge", "uplink", "minimum", "power", "points", "channel"))
@@ -156,6 +159,9 @@ def choose(row, policy, data, now, peers, prediction=None):
     allowed = row.get("allowed") or {}
     ch_auto = policy.get("channel") == "auto"
     pw_auto = policy.get("power") == "auto"
+    if old.get("channel") == 0:
+        reasons.append("ap_local_channel")
+        return result
     if not ch_auto and not pw_auto:
         reasons.append("manual")
         return result
@@ -291,7 +297,8 @@ def solve(devices, policies, samples, targets, now, predictions=None, due=None):
         for key, row in rows.items():
             read = row.get("observed") or {}
             if (row.get("observed_at") and 0 <= now-row["observed_at"] < radio.MAX_AGE and
-                    read.get("channel") == row["desired"]["channel"]):
+                    radio.matches_phy(rid, (read.get("mode"), read.get("channel")),
+                                      (row["desired"].get("mode"), row["desired"]["channel"]))):
                 current = (read["channel"], row["desired"]["width"])
                 peers[key] = dict(current=current, target=current)
         def priority(key):
@@ -316,7 +323,7 @@ def solve(devices, policies, samples, targets, now, predictions=None, due=None):
                     result["deferred"] = True
                     result["reasons"].append("recalculate_after_trial")
             output[key].append(result)
-            if key in peers:
+            if key in peers and result["proposal"]["channel"]:
                 prop = result["proposal"]
                 peers[key]["target"] = prop["channel"], prop["width"]
     for results in output.values():

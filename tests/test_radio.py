@@ -430,6 +430,47 @@ class RadioTrials(unittest.TestCase):
         self.assertFalse(accepted(list(range(0xa0, 0xf0)) * 2))
         self.assertTrue(accepted(next(self.c._txid_stream(self.key)) for _ in range(1024)))
 
+    def test_local_channel_needs_join_and_real_readback(self):
+        manager = self.c.radios
+        self.assertNotIn(0, manager._options(self.key, 1)["channel"])
+        with self.assertRaises(ValueError):
+            manager._check_options(self.key, 1, dict(channel=0))
+        self.s.radio.rf.advertised = dict(dcs=True)
+        self.assertEqual(manager._options(self.key, 1)["channel"][0], 0)
+        res = self.apply(channel=0)
+        ds = dict(cc.elements(self.answer()))[1028]
+        self.assertEqual(ds[2], 0)
+        self.assertEqual(ds[8:], bytes.fromhex("0100000800320064001400"))
+        self.readback(9)
+        self.assertEqual(self.phase(), "confirming")
+        self.rpc("confirm", token=res["token"])
+        self.answer()
+        self.assertEqual(self.phase(), "confirmed")
+        manager._watch_channels()
+        self.readback(11)
+        manager._watch_channels()
+        manager._watch_channels()
+        self.s.radio.rf.epoch = object()
+        self.readback(6)
+        manager._watch_channels()
+        changes = [e["data"] for e in self.c.events()["events"] if e["event"] == "radio_local_channel"]
+        self.assertEqual(changes, [dict(radio=1, previous=9, channel=11)])
+        self.assertEqual(manager.config(self.key)[1]["channel"], 0)
+        self.assertEqual(self.state_of_ap()["radio_status"][0]["observed"]["channel"], 6)
+        # The next join has to opt in itself, even on the same IP / MAC.
+        self.assertEqual(manager.for_join(self.key, object())[0][1]["channel"], 1)
+        self.assertEqual(manager.for_join(self.key, self.s)[0][1]["channel"], 0)
+        self.s.radio.rf.advertised.clear()
+        self.assertEqual(manager.config(self.key)[1]["channel"], 1)
+        self.assertEqual(manager.good[self.key][1]["channel"], 0)
+        for v in (False, 0.0, "0", -1):
+            with self.assertRaises(ValueError):
+                radio.validate(1, dict(channel=v), local_auto=True)
+        self.assertTrue(radio.matches({2:(9,149)}, {2:(9,0)}))
+        for number, actual in ((1, (6,0)), (1, (6,14)), (1, (6,36)), (1, (5,6)),
+                               (2, (9,1)), (2, (9,0)), (2, (9,146)), (2, (7,149))):
+            self.assertFalse(radio.matches({number:actual}, {number:(6 if number == 1 else 9,0)}))
+
     def test_restore_all_bsses_on_changed_radio_only(self):
         res = self.apply()
         self.answer(replay=False)

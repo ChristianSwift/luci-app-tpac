@@ -34,10 +34,10 @@ def _number(n):
     return n
 
 
-def _same(sample, cfg):
+def _same(n, sample, cfg):
     # Power can be clamped by hardware. Enforce it during a power trial, not
     # as proof of radiated power or a reason to disrupt a working legacy AP.
-    return sample and all(sample[k] == cfg[k] for k in ("mode", "channel"))
+    return sample and radio.matches_phy(n, (sample["mode"], sample["channel"]), (cfg["mode"], cfg["channel"]))
 
 
 class RadioManager:
@@ -50,9 +50,11 @@ class RadioManager:
         self.templates = {}
         self.active = {}
         self.last = {}
+        self._local_channels = {}
+        self._watch_at = 0
 
     def forget(self, key):
-        for d in (self.good, self.templates, self.active, self.last):
+        for d in (self.good, self.templates, self.active, self.last, self._local_channels):
             d.pop(key, None)
 
     def dump(self):
@@ -68,7 +70,7 @@ class RadioManager:
                 stored = raw.get("good", {}).get(key, {})
                 for n in radio.BASE:
                     diff = stored.get(str(n), {})
-                    cfg = radio.validate(n, diff, writable=True)
+                    cfg = radio.validate(n, diff, writable=True, local_auto=True)
                     radio.combination(cfg)
                     if diff:
                         self.good.setdefault(key, {})[n] = diff
@@ -102,9 +104,23 @@ class RadioManager:
     def supported(self, key):
         return radio.supported(self.c._devices.get(key, {}), self.c._device_country.get(key))
 
-    def config(self, key):
+    def config(self, key, session=None):
         saved = self.good.get(key, {}) if self.supported(key) else {}
-        return {n: dict(radio.defaults(n), **saved.get(n, {})) for n in radio.BASE}
+        result = {n: dict(radio.defaults(n), **saved.get(n, {})) for n in radio.BASE}
+        # Never replay local ACS on a new connection without its own DCS
+        # flag. Keep the saved preference for a subsequent capable join.
+        if any(cfg["channel"] == 0 for cfg in result.values()):
+            link = session if session is not None else self._link(key)
+            if link and not self._dcs(link):
+                for n, cfg in result.items():
+                    if cfg["channel"] == 0:
+                        cfg["channel"] = radio.defaults(n)["channel"]
+        return result
+
+    @staticmethod
+    def _dcs(link):
+        monitor = getattr(getattr(link, "radio", None), "rf", None)
+        return getattr(monitor, "advertised", {}).get("dcs") is True
 
     def _restore_snapshot(self):
         # Directory sync can fail *after* rename made the new file visible.
@@ -133,7 +149,7 @@ class RadioManager:
                     self._restore_snapshot()
                     raise
             force = trial["phase"] == "rejoining"
-        return self.config(key), force
+        return self.config(key, session), force
 
     def _link(self, key):
         s = self.c._sessions.get(self.c._remote_for(key))
@@ -158,7 +174,7 @@ class RadioManager:
             if n == skip:
                 continue
             if cfg["enabled"]:
-                if not _same(readings.read(n), cfg) or readings.complete(n, networks) is not True:
+                if not _same(n, readings.read(n), cfg) or readings.complete(n, networks) is not True:
                     return False
             elif readings.slots(n) != {}:
                 # A missing or non-empty inventory conflicts with admin-off.
@@ -205,10 +221,13 @@ class RadioManager:
                 allowed["channel"] = [v for v in allowed["channel"] if v in hardware["mutex_channel"]]
         if channels:
             allowed["channel"] = [v for v in allowed["channel"] if v in channels]
-        return radio.restrict(allowed, radio.BANDS[n].split()[0], spec, limits)
+        allowed = radio.restrict(allowed, radio.BANDS[n].split()[0], spec, limits)
+        if self.supported(key) and allowed.get("channel") and self._dcs(self._link(key)):
+            allowed["channel"] = [0] + allowed["channel"]
+        return allowed
 
     def _check_options(self, key, n, patch, allowed=None):
-        radio.validate(n, patch, writable=True)
+        radio.validate(n, patch, writable=True, local_auto=True)
         if allowed is None:
             allowed = self._options(key, n)
         for field, value in patch.items():
@@ -267,7 +286,7 @@ class RadioManager:
                 reason = "waiting"
             elif not observed:
                 reason = "stale" if sample else "unreported"
-            elif cfg and not _same(observed, cfg):
+            elif cfg and not _same(n, observed, cfg):
                 reason = "mismatch"
             inventory = readings.inventory if readings else None
             counts = readings.slots(n, after) if readings and cfg else None
@@ -316,7 +335,7 @@ class RadioManager:
                               can_repair=bool(idle and cfg and cfg["enabled"]
                                               and (delivered or self._repairable_join(key, session))
                                               and current[3-n]["enabled"] and "enabled" in radio.VERIFIED[n]
-                                              and _same(readings.read(3-n), current[3-n])
+                                              and _same(3-n, readings.read(3-n), current[3-n])
                                               and readings.complete(3-n, networks) is True)))
         return dict(radio_status=items, radio_transaction=copy.deepcopy(state),
                     radio_templates=copy.deepcopy(self.templates.get(key, {})) if known else {})
@@ -544,7 +563,7 @@ class RadioManager:
             if not row or slots is None:
                 pending = True
                 continue
-            if not _same(row, cfg) or (number == n and "power" in trial["diff"] and row["power"] != cfg["power"]):
+            if not _same(number, row, cfg) or (number == n and "power" in trial["diff"] and row["power"] != cfg["power"]):
                 return False
         return None if pending else True
 
@@ -647,8 +666,36 @@ class RadioManager:
         self.last[key] = dict(number=n, phase=phase, reason=None if phase == "repaired" else t.get("reason"))
         self.c.record(key, "radio_" + self.last[key]["phase"], "Radio configuration", self.last[key])
 
+    def _watch_channels(self):
+        """Record confirmed local channel changes, without a scan or controller write."""
+        current = {}
+        for key, bands in self.good.items():
+            if key in self.active or not any(s.get("channel") == 0 for s in bands.values()):
+                continue
+            link = self._link(key)
+            if (not self._dcs(link) or not self.supported(key) or key in self.c._joining
+                    or self.c._apply_status_locked(key) != "confirmed"):
+                continue
+            epoch = link.radio.rf.epoch
+            for n, cfg in self.config(key, link).items():
+                if not cfg["enabled"] or cfg["channel"] != 0:
+                    continue
+                reading = link.radio.read(n)
+                if not _same(n, reading, cfg):
+                    continue
+                channel = reading["channel"]
+                current.setdefault(key, {})[n] = (epoch, channel)
+                previous = self._local_channels.get(key, {}).get(n)
+                if previous and previous[0] is epoch and previous[1] != channel:
+                    self.c.record(key, "radio_local_channel", "AP selected a new channel",
+                                  dict(radio=n, previous=previous[1], channel=channel))
+        self._local_channels = current
+
     def tick(self):
         now = time.monotonic()
+        if now >= self._watch_at:
+            self._watch_at = now + 5
+            self._watch_channels()
         for key, t in list(self.active.items()):
             phase = t["phase"]
             if phase in ("recovering", "recovery_failed"):

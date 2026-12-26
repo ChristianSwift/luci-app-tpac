@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const source = fs.readFileSync(__dirname + '/../luci-app-tpac/htdocs/luci-static/resources/tpac_tuning.js', 'utf8');
 const E = (tag, attrs, children = []) => ({
-	tag, children, append(...values) { this.children.push(...values); }
+	tag, children, style:{}, append(...values) { this.children.push(...values); }
 });
 const box = (tag, values) => E(tag, {}, values);
 const text = n => Array.isArray(n) ? n.map(text).join(' ') :
@@ -14,12 +14,12 @@ const cards = {
 };
 const fleet = {
 	more: (label, rows) => box('details', [label, ...rows]), when: String, band: String,
-	format: (k, v) => v, button: name => name, reason: key => key
+	format: (k, v) => v, button: name => name, link: (page, label) => label, reason: key => key
 };
 String.prototype.format = function(...args) { return this.replace(/%d/g, () => args.shift()); };
 const render = new Function('rpc','cards','f','E','_',source.slice(0,source.indexOf('function policyFor')) +
-	source.slice(source.indexOf('function readMetric'),source.indexOf('function spectrum')) +
-	'return {guardPanel,neighborList,measurements,remainingTime};')({declare() {}},cards,fleet,E,v => v);
+	source.slice(source.indexOf('function readMetric'),source.indexOf('function matrix')) +
+	'return {guardPanel,neighborList,measurements,remainingTime,spectrum,localReports};')({declare() {}},cards,fleet,E,v => v);
 
 const measurement = (origin, state = 'fresh', count = 2) => ({
 	survey: {anonymous: true}, metrics: [{source:origin, state, field:'neighbors', at:123,
@@ -43,4 +43,26 @@ assert.match(display,/Probe online.*Untagged.*Matching windows 2 \/ 3/);
 assert.match(display,/Attempts in 24 h 4 Automatic trials left 0 \/ 2/);
 assert.match(display,/Cooldown · 1 h 1 min.*daily_limit/);
 assert.doesNotMatch(display,/4 \/ 2|-2 \/ 2/);
-console.log('Survey labels, source, expiry and trial allowance passed');
+const channel = {radio_id:1,allowed:{channel:[0,1,6,11]},desired:{channel:0,width:20},observed:{channel:9}};
+const scope = text(render.spectrum(channel,{metrics:[]}));
+assert.doesNotMatch(scope,/\b0\b/);
+assert.match(scope,/1 .*6 .*9 .*11/);
+const d = {identity:'ap',radios:[channel]};
+const info = {advertised:{rrm:false,dcs:true}};
+const stats = text(render.localReports(d,info));
+assert.match(stats,/Automatic \(AP\).*Not advertised by AP/);
+assert.match(stats,/Coordinated power \(TPC\).*Skipped/);
+assert.doesNotMatch(stats,/%|Channel utilization/);
+const tpc = state => text(render.localReports(d,{advertised:{rrm:true},radios:[
+	{number:1,native:{tpc:{state,power:17}}}
+]}));
+assert.match(tpc('estimate'),/Estimated power · 17 dBm/);
+assert.match(tpc('incomplete'),/Incomplete AP reports/);
+assert.doesNotMatch(tpc('no_report'),/17 dBm/);
+const standalone = text(render.guardPanel(d,{radios:[{number:1,guard:{
+	...guard,probe:{},reasons:['ap_local_channel','missing_probes']
+}}]}));
+assert.match(standalone,/Automatic \(AP\).*inactive/);
+assert.doesNotMatch(standalone,/Pair a probe|missing_probes|No paired probe|probe\.py/);
+assert.equal(render.localReports(d,null),'');
+console.log('Survey sources, expiry, trial allowance, local channels and TPC status passed');

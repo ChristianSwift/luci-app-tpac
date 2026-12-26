@@ -31,6 +31,7 @@ var conditions = {missing_ssid:_('SSID missing from AP report'), waiting:_('Awai
 
 function format(key,value) {
 	if (value == null) return _('Not reported');
+	if (key === 'channel' && value === 0) return _('Automatic (AP)');
 	if (typeof value === 'boolean') return value ? _('Enabled') : _('Disabled');
 	if (key === 'mode' && modes[value]) return '802.11' + modes[value];
 	if (key === 'max_clients' && value === 256) return _('AP default');
@@ -448,12 +449,14 @@ function panel(dev) {
 		}
 		function syncField(k,r,opts,name) {
 			var field = fields[k], desired = (r.desired || {})[k], value = selected(k), actual = (r.observed || {})[k];
-			var changed = k in dirty, differs = actual != null && actual !== value;
+			var local = k === 'channel' && value === 0;
+			var changed = k in dirty, differs = actual != null && actual !== value && !local;
 			field.actual.textContent = format(k,actual);
 			field.desired.textContent = desired == null ? '—' : format(k,desired);
 			field.actual.className = actual == null ? 'tp-muted' : '';
 			field.readback.hidden = desired == null && actual == null && !['mode','channel','power'].includes(k);
-			field.readback.classList.toggle('tp-rf-changed',actual != null && desired != null && desired !== actual);
+			field.readback.classList.toggle('tp-rf-changed',actual != null && desired != null && desired !== actual &&
+				!(k === 'channel' && desired === 0));
 			if (k === 'enabled') return;
 			var modeSwitch = k === 'wmm' || k === 'short_gi';
 			var signal = k === 'reject' || k === 'kick';
@@ -557,8 +560,10 @@ function panel(dev) {
 				var idx = field.values.indexOf(value);
 				if (field.select.selectedIndex !== idx) field.select.selectedIndex = idx;
 			} else field.cell.textContent = format(k,desired == null ? actual : value);
-			field.delta.hidden = !(changed || differs) || desired == null;
-			field.delta.textContent = field.delta.hidden ? '' : (differs ? _('Current %s').format(format(k,actual)) :
+			field.delta.hidden = !(changed || differs || local) || desired == null;
+			field.delta.textContent = field.delta.hidden ? '' : local && changed ?
+				_('The AP selects a channel locally. Applying this setting briefly interrupts this band.') :
+				(differs || local ? _('Current %s').format(format(k,actual)) :
 				_('Was %s').format(format(k,desired)));
 			field.line.classList.toggle('tp-rf-changed',changed);
 			field.line.classList.toggle('tp-rf-mismatch',!changed && differs);

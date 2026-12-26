@@ -41,6 +41,7 @@ var reasons = {
 	missing_coverage:_('No matching coverage measurements'), not_authorized:_('Not authorized'),
 	unverified_firmware:_('Not verified for this AP and firmware'), outside_window:_('Outside the maintenance window'),
 	more_windows_needed:_('Three comparable windows required'), missing_probes:_('No independent client probes'),
+	ap_local_channel:_('The AP manages this channel locally'),
 	cooldown:_('Cooling down'), daily_limit:_('Daily limit reached'), network_mismatch:_('Network settings differ'),
 	window_ending:_('Too little time remains in the window'), active_clients:_('Waiting for an idle band or a paired probe'),
 	live_survey_required:_('Waiting for a fresh probe survey'), trial_active:_('Another trial is in progress'),
@@ -128,8 +129,7 @@ function maintenance(value) {
 	var start = E('input',{type:'time',value:value?.start || '01:00'});
 	var stop = E('input',{type:'time',value:value?.stop || '04:00'});
 	var days = week.map(function (label,i) { return check(label,!value || value.days.includes(i)); });
-	var fields = box('column',[box('row',days),box('op-grid',[field(_('Start'),start),field(_('End'),stop)]),
-		box('muted',[_('Unattended changes require automatic channel or power, a schedule, and a paired probe on each band.')])]);
+	var fields = box('column',[box('row',days),box('op-grid',[field(_('Start'),start),field(_('End'),stop)])]);
 	function sync() { fields.hidden = !active.input.checked; }
 	active.input.addEventListener('change',sync);
 	sync();
@@ -153,6 +153,7 @@ function badge(state) {
 function band(n) { return Number(n) === 1 ? '2.4 GHz' : Number(n) === 2 ? '5 GHz' : _('Unknown'); }
 function format(key,v) {
 	if (v == null || v === '') return '—';
+	if (key === 'channel' && v === 0) return _('Automatic (AP)');
 	if (key === 'channels' || key === 'powers')
 		return v.length ? v.map(function (n) { return format(key.slice(0,-1),n); }).join(', ') : _('All permitted values');
 	if (key === 'maintenance') return v.days.map(function (n) { return week[n]; }).join(' ')+' · '+v.start+' – '+v.stop;

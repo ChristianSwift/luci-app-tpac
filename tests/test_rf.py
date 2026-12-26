@@ -12,7 +12,7 @@ from unittest.mock import patch
 import test_operations
 import test_radio
 from test_regressions import make_controller
-from tpac import capwap_control as cc, radio, rf_reports as rf, rf_guard, stations, wifi_profile as wp
+from tpac import capwap_control as cc, control, radio, rf_reports as rf, rf_guard, rrm, stations, tuning, wifi_profile as wp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"/"rf-probe"))
 import probe
@@ -36,6 +36,27 @@ class Reports(unittest.TestCase):
         self.monitor.observe(packet(code, data), self.current)
         self.monitor.observe(packet(code, data), self.current)
         self.assertEqual(self.monitor.seen[code], len(rf.decode(packet(code, data), self.current)))
+
+    def test_join_flags_do_not_inherit_the_controller_or_another_ap(self):
+        def join(w0, w2=0):
+            return cc.build(cc.JOIN_REQUEST, 1, wp._tlv(50, struct.pack(">4I", w0, 0, w2, 0)))
+        old = join(0x7eaff)
+        self.assertEqual(rf.advertised(old), dict(dcs=True, statistics=False, roaming=False, rrm=False, scan=False))
+        modern = rf.advertised(join(0xef47eaff))
+        self.assertEqual(modern, dict(dcs=True, statistics=True, roaming=True, rrm=True, scan=False))
+        self.assertTrue(rf.advertised(join(0, 0x100))["scan"])
+        for bad in (cc.JOIN_RESPONSE_TEMPLATE, old[:-1], old+b"x",
+                    cc.build(cc.JOIN_REQUEST, 1, old[16:]*2), cc.build(cc.JOIN_REQUEST, 1, wp._tlv(50, bytes(12)))):
+            self.assertEqual(rf.advertised(bad), {})
+        sequence = control.ConfigSequence("192.0.2.1")
+        original = list(sequence._pending)
+        sequence.filter_measurements(modern)
+        self.assertEqual(sequence._pending, original)
+        sequence.filter_measurements(rf.advertised(old))
+        self.assertEqual([m[12] for m in original if m not in sequence._pending], [15, 25])
+        unknown = control.ConfigSequence("192.0.2.1")
+        unknown.filter_measurements({})
+        self.assertEqual(sequence._pending, unknown._pending)
 
     def test_current_channels_and_expiry(self):
         body = bytes([0, 89])+bytes(6)+bytes([166, 165])+bytes(6)+struct.pack(">I", 1)+bytes(14)
@@ -119,6 +140,29 @@ class Reports(unittest.TestCase):
         self.assertEqual(probe.mac_counters(mac, "en1"),dict(uploaded=6555, downloaded=3210))
         self.assertFalse(probe.mac_counters(mac, "en0"))
 
+    def test_wide_neighbor_never_becomes_a_radio_setting(self):
+        for ch in (40, 44, 52, 64):
+            self.assertTrue(probe.overlaps_pool(2, ch, 160))
+            item = dict(identity="test", number=2, at=1000, source="client_probe", window=15, count=2,
+                        neighbors=[dict(channel=ch, width=160, rssi=-46)])
+            self.assertEqual(tuning.sample(item, 1000, {"test"}), item)
+            self.assertEqual(tuning.overlap(2, tuning.block(2, 36, 80), tuning.block(2, ch, 160)), 1)
+        self.assertNotIn(160, radio.WIDTHS[2])
+        self.assertNotIn(64, radio.CHANNELS[2])
+        for band, ch, width in ((1, 6, 160), (2, 52, 80), (2, 100, 160), (2, 40, 320)):
+            self.assertFalse(probe.overlaps_pool(band, ch, width))
+            item.update(number=band, neighbors=[dict(channel=ch, width=width, rssi=-46)])
+            with self.assertRaises(ValueError):
+                tuning.sample(item, 1000, {"test"})
+
+    def test_iw_contiguous_wide_neighbors(self):
+        record = "BSS example\nfreq: 5220\nsignal: -51.2 dBm\nchannel width: 2 ({} MHz)\n"
+        centers = "center freq segment 1: 42\ncenter freq segment 2: {}\n"
+        for raw in (record.format(160), record.format(80) + centers.format(50)):
+            self.assertEqual(probe.linux_scan(raw, 36), [dict(channel=44, width=160, rssi=-51)])
+        for raw in (record.format("80+80"), record.format(320), record.format(80) + centers.format(106)):
+            self.assertFalse(probe.linux_scan(raw, 36))
+
     def test_iw_delta_and_counter_reset(self):
         raw = "frequency: 2412 MHz\nnoise: -93 dBm\nchannel active time: 500 ms\nchannel busy time: 50 ms"
         old = probe.counters(raw)
@@ -128,6 +172,61 @@ class Reports(unittest.TestCase):
         self.assertEqual(probe.fresh({1: 15, 6: 25}, {1: 15, 6: 0, 11: 80}, 1, True), ({"6": 0}, {}))
         scanned = probe.linux_scan("BSS a\nfreq: 2412\nsignal: -77.00 dBm\nBSS b\nfreq: 2437\nsignal: -51.2 dBm", 1)
         self.assertEqual(scanned, [dict(channel=6, width=20, rssi=-51)])
+
+
+class NativePower(unittest.TestCase):
+    def test_ten_levels_and_threshold_edges(self):
+        self.assertEqual(rrm.limits(5, 22), (11, 22))
+        self.assertEqual(rrm.limits(5, 20, 11, 19), (12, 18))
+        self.assertEqual(rrm.limits(10, 10), (10, 10))
+        for current, levels, expected in (
+                (17, [], 18), (17, [-81], 20), (17, [-48], 17), (17, [-59, -60], 17),
+                (17, [-62, -56, -58], 13), (20, [-62, -56, -58], 17),
+                (20, [-40, -49, -57, -66], 12), (20, [-54, -55, -65], 20),
+                (20, [-70, -72, -76], 20)):
+            self.assertEqual(rrm.power_round(levels, current, (10, 20), (5, 20)), expected)
+        for levels in (None, [0], [-126], [True]):
+            with self.assertRaises(ValueError):
+                rrm.power_round(levels, 20, (10, 20), (5, 20))
+
+    def survey(self, reports, capable=True, age=0, power=20):
+        rows, devices = [], {}
+        now = int(time.time())
+        mac = lambda n: bytes([2, 0, 0, 0, 0, n])
+        peers = {(mac(n).hex(":"), 1): dict(identity=n, channel=6, width=20) for n in reports}
+        for key, listeners in reports.items():
+            monitor = rf.Monitor()
+            reading = dict(channel=6, mode=6, power=power)
+            if listeners is not None:
+                body = struct.pack(">BBH", 1, 0, len(listeners))
+                for peer, signal in listeners.items():
+                    body += struct.pack(">6sBBBBb", mac(peer), 0, 1, 1, 0, signal)
+                with patch("time.time", return_value=now-age):
+                    monitor.observe(packet(rf.NEIGHBORS, body), {1: reading})
+            item = dict(number=1, native=monitor.snapshot(1, 6, peers))
+            rows.append(dict(identity=key, connected=True, advertised=dict(rrm=capable), radios=[item]))
+            devices[key] = dict(radio_status=[dict(radio_id=1, desired=dict(reading, enabled=True),
+                observed=reading, observed_at=now, can_apply=True, allowed=dict(power=list(range(5, 21))))])
+        rrm.assess(rows, devices, now)
+        return {d["identity"]: d["radios"][0]["native"]["tpc"] for d in rows}
+
+    def test_rssi_is_evidence_for_transmitter(self):
+        results = self.survey({1: {}, 2: {1: -58}, 3: {1: -62}, 4: {1: -56}})
+        self.assertEqual(results[1]["reference"], -62)
+        self.assertEqual(results[1]["power"], 17)
+        self.assertEqual(results[2]["power"], 20)
+        self.assertEqual(results[2]["listeners"], 0)
+        self.assertFalse(any(r["actionable"] for r in results.values()))
+
+    def test_no_report_not_zero_neighbors(self):
+        self.assertEqual(self.survey({1: {}}, False)[1]["state"], "not_advertised")
+        self.assertEqual(self.survey({1: {}}, None)[1]["state"], "unknown")
+        self.assertEqual(self.survey({1: {}}, power=17)[1]["power"], 18)
+        for reports, age in (({1: None}, 0), ({1: {}}, 90), ({1: {2: -60}}, 0),
+                             ({1: {}, 2: None}, 0), ({1: {1: -59}}, 0), ({1: {2: 0}, 2: {}}, 0)):
+            result = self.survey(reports, age=age)[1]
+            self.assertIn(result["state"], ("no_report", "incomplete"))
+            self.assertNotIn("power", result)
 
 
 class Scheduled(unittest.TestCase):
@@ -328,6 +427,23 @@ class Scheduled(unittest.TestCase):
         self.assertEqual(job["state"], "completed")
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 6)
         self.assertFalse(self.ops.windows)
+
+    def test_silent_secondary_times_out_and_reports_the_reason(self):
+        job = self.launch()
+        self.proof(1)
+        self.ops.tick()
+        self.c.radios.active[self.key]["deadline"] = time.monotonic()-1
+        self.c.radios.tick()
+        self.ops.tick()
+        self.fixture.answer()
+        self.fixture.readback()
+        self.fixture.answer()
+        self.ops.tick()
+        self.assertEqual(job["state"], "paused")
+        self.assertEqual(job["rows"][0]["state"], "rolled_back")
+        self.assertIn("Dual-band verification timed out", job["rows"][0]["reason"])
+        self.assertTrue(self.ops.state["paused"])
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
 
     def test_failed_probe_restores_and_pauses(self):
         job = self.launch()

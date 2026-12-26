@@ -143,8 +143,14 @@ function remainingTime(seconds) {
 function guardPanel(d,info) {
 	if (!info?.radios.length) return '';
 	var paired = info.radios.some(function (r) { return r.guard?.probe?.registered; });
+	var coordinated = info.radios.some(function (r) {
+		return !(r.guard?.reasons || []).includes('ap_local_channel');
+	});
 	var bands = info.radios.map(function (radio) {
 		var g = radio.guard, p = g.probe || {};
+		if (g.reasons.includes('ap_local_channel'))
+			return box('rf-guard',[box('row tp-between',[E('strong',{},[f.band(radio.number)]),
+				cards.badge(_('Automatic (AP)'),'blue')]),box('muted',[_('AC coordination is inactive on this band.')])]);
 		var state = !g.enabled ? (g.requested ? _('Needs setup') : _('Disabled')) : g.eligible ? _('Ready') : _('Observing');
 		var node = box('rf-guard',[box('row tp-between',[box('row',[E('strong',{},[f.band(radio.number)]),
 			cards.badge(state,g.eligible ? 'good' : g.enabled ? 'blue' : 'neutral')]),
@@ -165,10 +171,11 @@ function guardPanel(d,info) {
 		}).map(f.reason).join(' · ')]));
 		return node;
 	});
-	var controls = [box('op-bands',bands),box('muted',[
+	var controls = [box('op-bands',bands)];
+	if (coordinated) controls.push(box('muted',[
 		_('Manual trials also count toward the automatic limit for each band.'),
-		' ',_('A trial changes one band. Both probes must pass within 120 seconds or the controller rolls back.')])];
-	controls.push(f.more(_('Pair a probe'),[
+		' ',_('A trial changes one band. Both probes must pass within 120 seconds or the controller rolls back.')]));
+	if (coordinated) controls.push(f.more(_('Pair a probe'),[
 		box('muted',[_('Run the probe on a Wi-Fi client on each band. Use the SSH host configured for this OpenWrt router.')]),
 		E('code',{'class':'tp-rf-command'},['python3 probe.py --controller root@openwrt --ap '+d.identity+' --interface wlan0 --register --survey --watch']),
 		box('muted',[_('See tools/rf-probe for Linux and macOS setup. Imported surveys cannot authorize a trial.')])
@@ -180,7 +187,9 @@ function guardPanel(d,info) {
 	return f.more(_('Unattended changes'),controls);
 }
 function spectrum(r, survey) {
-	var channels = r.allowed?.channel || [];
+	var channels = (r.allowed?.channel || []).filter(function (v) { return v > 0; });
+	if (r.desired?.channel === 0 && r.observed?.channel && !channels.includes(r.observed.channel))
+		channels = channels.concat(r.observed.channel).sort(function (a,b) { return a-b; });
 	if (!channels.length) return '';
 	var sample = survey?.metrics.find(function (m) { return m.field === 'busy' && m.state === 'fresh'; });
 	var busy = sample?.value || {};
@@ -197,6 +206,31 @@ function spectrum(r, survey) {
 	return box('stack',[lane,box('row tp-between',[box('muted',[detail]),sample ?
 		box('muted',[sensorName(sample.source)+' · '+f.when(sample.at)]) : ''])]);
 }
+function localReports(d,info) {
+	var flags = info?.advertised;
+	if (!flags || !Object.keys(flags).length) return '';
+	var details = [], local = d.radios.some(function (r) {
+		return r.desired?.channel === 0 || (r.allowed?.channel || []).includes(0);
+	});
+	if (local) details.push(box('row tp-between',[
+		box('stack',[box('name',[_('Automatic (AP)')]),box('muted',[
+			_('The AP selects a channel without a client probe. Set Channel under Access points.')])]),
+		f.link('aps',_('Radio settings'),'ap-'+encodeURIComponent(d.identity))]));
+	if ('rrm' in flags) {
+		details.push(box('row tp-between',[_('Coordinated neighbor measurement'),
+			box('muted',[flags.rrm ? _('Advertised by AP') : _('Not advertised by AP')])]));
+		if (!flags.rrm) details.push(box('row tp-between',[_('Coordinated power (TPC)'),
+			box('muted',[_('Skipped. This AP cannot report peer measurements.')])]));
+		else (info.radios || []).forEach(function (r) {
+			var t = r.native?.tpc, state = t?.state;
+			var value = state === 'estimate' ? _('Estimated power')+' · '+t.power+' dBm' :
+				state === 'incomplete' ? _('Incomplete AP reports') :
+				state === 'unverified_radio' ? _('Waiting for current AP radio reports') : _('No AP measurement report');
+			details.push(box('row tp-between',[f.band(r.number)+' · TPC',box('muted',[value])]));
+		});
+	}
+	return details.length ? f.more(_('AP measurements'),details) : '';
+}
 function matrix(info) {
 	function flag(value) {
 		return E('span',{'class':value ? 'tp-op-yes' : 'tp-muted'},[value ? _('Yes') : _('Unknown')]);
@@ -211,9 +245,13 @@ function matrix(info) {
 function radioCard(data,d,r,info) {
 	var n = r.radio_id, policy = policyFor(d,n), live = r.observed || {}, measure = info?.radios.find(function (x) { return x.number === n; });
 	var modes = ['channel','power'].map(function (k) { return f.names[k]+' · '+f.format(k,policy[k] || 'manual'); });
+	var local = r.desired?.channel === 0;
+	if (local) modes = [_('Automatic (AP)'),_('Transmit power')+' · '+f.format('power','manual')];
+	var hasPolicy = Object.keys(policy).length > 0;
 	return box('op-band '+(n === 1 ? 'tp-green' : 'tp-blue'),[
 		box('row tp-between',[box('row tp-band-label',[cards.icon('wifi'),f.band(n)]),
-			r.desired ? btn(_('AC coordination'),function () { policyEditor(data,d,n); },'tp-rf-tool') : f.badge('unsupported')]),
+			local && !hasPolicy ? f.link('aps',_('Radio settings'),'ap-'+encodeURIComponent(d.identity)) :
+				r.desired ? btn(_('AC coordination'),function () { policyEditor(data,d,n); },'tp-rf-tool') : f.badge('unsupported')]),
 		box('op-facts',[cards.fact(_('Current channel'),String(live.channel || '—')),
 			cards.fact(_('Configured width'),f.format('width',r.desired?.width)),cards.fact(_('Reported power'),f.format('power',live.power))]),
 		spectrum(r,measure),box('row',[box('muted',[modes.join('   /   ')]),policy.frozen ? cards.badge(_('Frozen'),'warn') : '']),
@@ -327,7 +365,7 @@ return baseclass.extend({
 					box('row',[box('muted',[_('Last contact')+' · '+f.when(info?.last_contact)]),
 					cards.badge(d.connected ? _('Online') : _('Offline'),d.connected ? 'good' : 'neutral')])]),
 					box('op-bands',d.radios.map(function (r) { return radioCard(data,d,r,info); })),
-					info ? matrix(info) : '',guardPanel(d,info)]);
+					localReports(d,info),info ? matrix(info) : '',guardPanel(d,info)]);
 				card.dataset.rfId = d.identity;
 				card.querySelectorAll('.tp-op-band').forEach(function (band,i) { band.dataset.rfBand = d.radios[i].radio_id; });
 				return card;
@@ -338,13 +376,24 @@ return baseclass.extend({
 		scope.addEventListener('change',draw);
 		var run = btn(_('Calculate'),calculate,'cbi-button-action');
 		mapSelect.addEventListener('change',function () { stale = false; draw(); });
+		function allLocal(snapshot) {
+			var active = snapshot.devices.filter(function (d) { return d.connected; }).flatMap(function (d) {
+				return d.radios.filter(function (r) { return r.desired?.enabled; });
+			});
+			return active.length && active.every(function (r) { return r.desired.channel === 0; });
+		}
+		var localStatus = _('The AP selects channels locally. AC power settings stay unchanged.');
 		var status = E('div',{'class':'tp-muted',role:'status'},[
-			data.paused ? _('Optimization paused') : _('Automatically select channel and power for idle radios')]);
+			data.paused ? _('Optimization paused') : allLocal(data) ? localStatus : _('Automatically select channel and power for idle radios')]);
 		async function automatic() {
 			var changed = 0, missing = false;
 			status.textContent = _('Analyzing wireless conditions…');
 			try {
 				var snapshot = await f.load();
+				if (allLocal(snapshot)) {
+					status.textContent = localStatus;
+					return;
+				}
 				if (!snapshot.devices.some(function (d) {
 					return d.connected && d.radios.some(function (r) { return r.can_apply; });
 				})) {
@@ -402,7 +451,7 @@ return baseclass.extend({
 				box('stack',[box('name',[_('Automatic optimization')]),status])]),
 				data.paused ? btn(_('Resume calculations'),function () {
 					return f.action('pause',{paused:false}).then(function () { location.reload(); });
-				}) : go]));
+				}) : allLocal(data) ? f.link('aps',_('Radio settings')) : go]));
 		if (data.planning_available) root.append(box('card tp-quick',[
 			box('row',[cards.icon('edit'),box('name',[_('Wireless planning')])]),f.link('floorplan',_('Open floor plan'))]));
 		var refreshing = false;

@@ -11,6 +11,7 @@ from . import capwap_control
 from . import config_file
 from . import control
 from . import radio
+from . import rf_reports
 from . import led
 from . import maintenance
 from . import stations
@@ -183,6 +184,8 @@ class DtlsSession:
                 self._admission_log.clear()
                 self.led_reports = {}
                 self.join_button = led.join_button(message)
+                self.radio.rf = rf_reports.Monitor()
+                self.radio.rf.advertised = rf_reports.advertised(message)
             self.led_reports.update(led.reports(message))
         if mtype == capwap_control.JOIN_REQUEST:
             model = re.search(rb"TL-[A-Za-z0-9.-]{3,48}", message)
@@ -204,6 +207,9 @@ class DtlsSession:
                         self._expected = radio.expected(settings) if settings else control.LEGACY_EXPECTED
                         self._config.use_legacy_radio(settings, force_rebuild=recover)
                     self._sync = self._config.sync
+                    # Optional subscriptions belong to this link, not the persisted
+                    # radio/WLAN tag used by subsequent joins and incremental edits.
+                    self._config.filter_measurements(self.radio.rf.advertised)
                     self._verify_pair = self._sync is not None
         if self._sync and mtype == capwap_control.CONFIG_STATUS_REQUEST and not self._config.started:
             self._sync.inventory(message)

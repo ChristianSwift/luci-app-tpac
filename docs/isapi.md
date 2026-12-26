@@ -187,6 +187,10 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 {"identity":"02:00:00:00:00:01","alias":"会议室"}
 ```
 
+## AP 自主测量
+
+`GET /radio/measurements` 和 `GET /radio/capabilities` 返回当前会话的 `devices[].advertised`。其中 `dcs` 表示本地自动选频能力，`rrm` 表示协同邻居测量能力。缺少字段时能力未知。各频段的 `radios[].native.tpc` 提供[只读状态和估算字段](rf-survey.md)，不触发测量或改动功率。未声明互测能力时返回 `{"state":"not_advertised","actionable":false}`。
+
 ## 单 AP 射频管理
 
 从 0.3.0 起，`GET /aps` 与 `GET /aps/{identity}` 在设备对象中增加以下可选字段。旧客户端原有的 `apply_status` 仍表示无线配置下发状态。射频试用单独查询 `radio_transaction`。查看这些数据不会触发写入。未安装识别包时也能使用。
@@ -195,6 +199,7 @@ curl -sS -X PUT -H 'Content-Type: application/json' -d '{"brand":null}' "$BASE/c
 | --- | --- |
 | `radio_status[]` | 每行按 `radio_id` 关联。仅在核心确认型号绑定时给出 `band` 和 `desired`。未知型号可能只有射频编号，频段为 `null` |
 | `desired` | 已保存的期望配置。试写时为候选值，恢复时为上次确认值 |
+| `desired.channel` | `allowed.channel` 含整数 0 时可在单 AP 射频试用中以 `{"channel":0}` 请求 AP 本地自动选频。保留设置后该字段保持为 0，`observed.channel` 为实际主信道。0 不可用作测量样本、手动候选或有效回读 |
 | `ack` | 本控制会话的射频指令应答，含 `scope`、`code` 和 Unix 秒 `at`。范围为 `join`、`applying` 或 `rolling_back`。零表示指令被接受。未发送时为空 |
 | `observed`、`source`、`observed_at` | 私有资源回报中的模式、信道及功率。有效时来源为 `ap_resource`。超过 100 秒后值和来源为空，保留本次会话最后回报时间。断线或切换连接后清空。无法回读的字段不填默认值 |
 | `condition` | `offline`、`disabled`、`unreported`、`waiting`、`stale`、`mismatch`、`missing_ssid` 或 `null`。分别表示离线、已关闭且上报空清单、未上报、等待新回报、回报过期、参数不符、缺少槽位和未发现异常 |

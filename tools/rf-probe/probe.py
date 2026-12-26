@@ -100,10 +100,18 @@ def linux_scan(raw, own_channel):
         ch = channel(int(f[1]))
         if ch == own_channel:
             continue
-        if re.search(r"channel width:.*(?:160|320) MHz", part):
+        if re.search(r"channel width:.*(?:80\s*\+\s*80|320) MHz", part):
             continue
-        width = 80 if re.search(r"channel width:.*80 MHz", part) else (
+        width = 80 if re.search(r"channel width:.*\b80 MHz", part) else (
             40 if re.search(r"secondary channel offset:\s*(?:above|below)", part) else 20)
+        # VHT may encode contiguous 160 as 80 plus two centres 8 channels apart.
+        centers = re.findall(r"center freq segment [012]:\s*(\d+)", part)
+        if re.search(r"channel width:.*\b160 MHz", part):
+            width = 160
+        elif width == 80 and len(centers) >= 2 and int(centers[1]):
+            if abs(int(centers[0])-int(centers[1])) != 8:
+                continue
+            width = 160
         result.append(dict(channel=ch, width=width, rssi=int(signal[1])))
     return result
 
@@ -189,9 +197,8 @@ def scan_window(opts, band, ch):
     # Each scan returns a whole BSS snapshot. Never count a BSS again on
     # every pass. Exclude the serving channel if individual BSSIDs may be
     # hidden or belong to this AP's other WLANs.
-    allowed = range(1, 14) if band == 1 else POOL[2]
-    items = [r for r in results[-1]["neighbors"] if r["channel"] in allowed and r["channel"] != ch
-             and -125 <= r["rssi"] < 0 and r["width"] in ((20, 40) if band == 1 else (20, 40, 80))]
+    items = [r for r in results[-1]["neighbors"] if r["channel"] != ch and -125 <= r["rssi"] < 0
+             and overlaps_pool(band, r["channel"], r["width"])]
     if len(items) > 128 or scan_ms > opts.window*1000:
         raise RuntimeError("Incomplete or overlong scan")
     out = dict(origin="mac_cca" if MAC else "linux_survey", busy=busy, noise=noise, neighbors=items,
@@ -199,6 +206,14 @@ def scan_window(opts, band, ch):
     if opts.edge:
         out["coverage"] = dict(edge=min(r["signal"] for r in results), minimum=opts.edge, points=1)
     return out
+
+
+def overlaps_pool(band, channel, width):
+    if band == 1:
+        return channel in range(1, 14) and width in (20, 40)
+    # A DFS primary can still cover 36–48 as part of a 160 MHz BSS.
+    return (channel in POOL[2] and width in (20, 40, 80)
+            or channel in range(36, 65, 4) and width == 160)
 
 
 def rpc(opts, action, payload):

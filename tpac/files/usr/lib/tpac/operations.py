@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import diagnostics, fleet, floorplans, jobs, planning, radio, rf_guard, tuning, wifi_profile as wp
+from . import diagnostics, fleet, floorplans, jobs, planning, radio, rf_guard, rrm, tuning, wifi_profile as wp
 from . import maintenance as ap_maintenance
 from .fleet import require
 from .planning import STALE
@@ -289,11 +289,14 @@ class Operations:
                  for k, d in devices.items() for r in d.get("radio_status", ())
                  if d.get("connected") and r.get("observed") and r.get("desired") and self.c.radios.supported(k)
                  and r.get("observed_at") and 0 <= now-r["observed_at"] < radio.MAX_AGE
-                 and r["observed"].get("channel") == r["desired"].get("channel")}
+                 and radio.matches_phy(r["radio_id"], (r["observed"].get("mode"), r["observed"].get("channel")),
+                                       (r["desired"].get("mode"), r["desired"].get("channel")))}
         for key, device in devices.items():
             link = self.c.radios._link(key)
             connection = device.get("ap_maintenance", {})
+            monitor = getattr(getattr(link, "radio", None), "rf", None)
             row = dict(identity=key, connected=bool(link), capabilities=tuning.capabilities(self.c.radios.supported(key)),
+                       advertised=dict(getattr(monitor, "advertised", {})),
                        last_contact=connection.get("last_contact"), idle=connection.get("since_contact"),
                        keepalive_writable=connection.get("supported", False), ap_maintenance=connection,
                        offline_management=connection.get("offline_management"), radios=[])
@@ -302,7 +305,6 @@ class Operations:
                 survey = self.samples.get((key, n))
                 guard = self.probes.inspect(key, n, device, policies.get((key, n), {}))
                 reported = device.get("stations", ()) if link else ()
-                monitor = getattr(getattr(link, "radio", None), "rf", None)
                 channel = (r.get("observed") or {}).get("channel")
                 native = monitor.snapshot(n, channel, peers) if monitor else {}
                 metrics = tuning.metrics(r, survey, now, reported)
@@ -328,6 +330,7 @@ class Operations:
                 row["radios"].append(dict(number=n, metrics=metrics, guard=guard, native=native,
                     survey={k: meta[k] for k in ("origin", "at", "anonymous") if k in meta}))
             rows.append(row)
+        rrm.assess(rows, devices, now)
         return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
 
     def ingest(self, data, witness=None):

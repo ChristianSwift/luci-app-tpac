@@ -14,6 +14,21 @@ RSSI, AP_STATS, TRIGGER, NEIGHBORS, ACS = 0x53, 0x54, 0x58, 0x5D, 0x9C
 TTL = 300
 
 
+def advertised(message):
+    """AP Join Request element 50, not the flags in our AC Join Response."""
+    if (len(message) < cc.CONTROL_HEADER or cc.message_type(message) != cc.JOIN_REQUEST
+            or int.from_bytes(message[13:15], "big") != len(message)-13):
+        return {}
+    fields = cc.elements(message)
+    flags = [data for kind, data in fields if kind == 50]
+    if (len(flags) != 1 or len(flags[0]) != 16 or
+            sum(len(data)+4 for _, data in fields) != len(message)-cc.CONTROL_HEADER):
+        return {}
+    words = struct.unpack(">4I", flags[0])
+    bits = dict(dcs=9, statistics=0x18, roaming=0x19, rrm=0x1b, scan=0x48)
+    return {key: bool(words[i >> 5] & (1 << (i & 31))) for key, i in bits.items()}
+
+
 def _check(ok):
     if not ok:
         raise ValueError("Invalid radio report")
@@ -141,6 +156,7 @@ class Monitor:
     def __init__(self):
         # Callers retain only this opaque marker, never a DTLS session.
         self.epoch = object()
+        self.advertised = {}
         self.data = {}
         self.recent = {}
         self.seen = {}

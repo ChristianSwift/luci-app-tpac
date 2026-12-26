@@ -309,6 +309,22 @@ class ConfigSequence:
         self.sent = 0
         self._answered: set[int] = set()
 
+    def filter_measurements(self, flags) -> None:
+        """Send standalone survey controls only when explicitly advertised."""
+        if self._started:
+            return
+        flags = flags or {}
+        def allowed(message):
+            elements = cc.elements(message)
+            if cc.message_type(message) != cc.CONFIG_UPDATE_REQUEST or len(elements) != 1:
+                return True
+            kind, data = elements[0]
+            if kind != cc.VENDOR_ELEMENT or len(data) < 10:
+                return True
+            feature = {0x55: "statistics", 0x57: "roaming"}.get(int.from_bytes(data[6:8], "big"))
+            return not feature or flags.get(feature) is True
+        self._pending = [m for m in self._pending if allowed(m)]
+
     def use_legacy_radio(self, settings=None, *, force_rebuild=False) -> None:
         if not self._started and not self._legacy_wlan:
             self._legacy_wlan = True
@@ -443,7 +459,8 @@ class LegacyUpdate:
                 self.reports[number] = (row["mode"], row["channel"])
 
     def verified(self) -> bool:
-        return all(self.reports.get(r) == self.expected[r] for r in self.radios if r in self.expected)
+        return all(radio.matches_phy(r, self.reports.get(r), self.expected[r])
+                   for r in self.radios if r in self.expected)
 
 
 def live_changes(

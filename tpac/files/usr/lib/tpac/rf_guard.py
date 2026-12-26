@@ -315,6 +315,8 @@ class Witnesses:
                 or now-meta.get("at", 0) >= tuning.MAX_AGE):
             reasons.append("live_survey_required")
         row = _row(device, n)
+        if (row.get("desired") or {}).get("channel") == 0:
+            reasons.append("ap_local_channel")
         clients = [s for s in device.get("stations", ()) if s.get("radio") in (None, n)]
         allowed = ops.state["witnesses"].get(key, {}).get(str(n))
         if (not row.get("counts_stable") or len(clients) != row.get("reported_clients")

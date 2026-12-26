@@ -230,6 +230,7 @@ function networks(dev) {
 		var channel = '';
 		if (rf && rf.condition === 'disabled') channel = _('Disabled');
 		else if (rf && rf.observed && rf.observed.channel) channel = _('Current channel %s').format(rf.observed.channel);
+		else if (rf && rf.desired && rf.desired.channel === 0) channel = _('Automatic (AP)');
 		else if (rf && rf.desired && rf.desired.channel) channel = _('Configured channel %s').format(rf.desired.channel);
 		return box('radio ' + (high ? 'tp-blue' : 'tp-green'), [
 			box('row tp-between tp-radio-head', [box('row tp-band-label', [icon('wifi'),band]),box('muted',[channel])])
@@ -280,6 +281,8 @@ function eventInfo(ev) {
 	var who = client ? [ev.client_name || ev.identity, d.ssid, d.ip, from && ap ? from + ' → ' + ap : ap]
 		: [ev.ap_alias || ev.identity, d.model, d.ssid];
 	if (client && (d.radio === 1 || d.radio === 2)) who.push(d.radio === 1 ? '2.4 GHz' : '5 GHz');
+	if (code === 'radio_local_channel')
+		who.push(d.radio === 1 ? '2.4 GHz' : '5 GHz',d.previous+' → '+d.channel);
 	if (d.slot) {
 		var radio = /^radio([12])_wlan(\d+)$/.exec(d.slot);
 		if (radio) who.push((radio[1] === '1' ? '2.4 GHz' : '5 GHz') + ' / WLAN ' + radio[2]);

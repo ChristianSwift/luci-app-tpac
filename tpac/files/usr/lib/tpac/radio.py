@@ -20,6 +20,9 @@ RESCAN_SECONDS = 60
 # Narrower than the AC's general syntax. Values outside this binding may
 # describe another AP, another regulatory domain, or a different wire format.
 CHANNELS = {1: [1, 6, 11], 2: [36, 40, 44, 48]}
+# Receive-only channel set for the CN binding. Channel 0 requests local ACS,
+# but it can never confirm a working radio. Never offer all these as writes.
+AUTO_REPORTS = {1: tuple(range(1, 14)), 2: (36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161, 165)}
 MODES = {1: [6, 5], 2: [9, 7]}
 WIDTHS = {1: [20, 40], 2: [20, 40, 80]}
 # Persistence/codec envelope for this binding, even before the catalog loads.
@@ -148,13 +151,15 @@ def defaults(number):
                 short_gi=True, reject=0, kick=0)
 
 
-def validate(number, values, *, writable=False):
+def validate(number, values, *, writable=False, local_auto=False):
     base = defaults(number)
     if not isinstance(values, dict) or values.keys() - base.keys():
         raise ValueError("Invalid radio fields")
     for key, value in values.items():
         if type(value) is not type(base[key]):
             raise ValueError("Invalid radio value")
+        if key == "channel" and value == 0 and local_auto:
+            continue
         if key == "power":
             low, high = POWER_BOUNDS[number]
             if not low <= value <= high:
@@ -180,7 +185,7 @@ def combination(cfg):
 
 
 def template(number, patch):
-    validate(number, patch, writable=True)
+    validate(number, patch, writable=True, local_auto=True)
     if not patch or "enabled" in patch and len(patch) != 1:
         raise ValueError("Invalid radio fields")
     combination(patch)
@@ -190,8 +195,16 @@ def expected(config):
     return {n: (row["mode"], row["channel"]) for n, row in config.items() if row["enabled"]}
 
 
+def matches_phy(n, actual, target):
+    if not actual or not target or actual[0] != target[0]:
+        return False
+    if target[1] == 0:
+        return type(actual[1]) is int and actual[1] in AUTO_REPORTS.get(n, ())
+    return actual[1] == target[1]
+
+
 def matches(pairs, target):
-    return all(pairs.get(n) == pair for n, pair in target.items())
+    return all(matches_phy(n, pairs.get(n), pair) for n, pair in target.items())
 
 
 def request(number, cfg, txid, *, preserve=False):
@@ -206,7 +219,12 @@ def request(number, cfg, txid, *, preserve=False):
             value[1] = 1 if cfg["enabled"] else 2
         elif kind == 1028:
             value[2] = cfg["channel"]
-            value.extend(bytes.fromhex("000000080032001e001400"))
+            # AC100 DS control extension. In automatic mode, decline online
+            # switching and leave the one-shot reselect bit clear.
+            if cfg["channel"] == 0:
+                value.extend(struct.pack(">BBHHHHB", 1, 0, 8, 50, 100, 20, 0))
+            else:
+                value.extend(bytes.fromhex("000000080032001e001400"))
         elif kind == 1030:
             struct.pack_into(">H", value, 2, cfg["rts"])
         elif kind == 1041:
@@ -354,7 +372,7 @@ class Readings:
                 return False
             if n in expected:
                 row = self.read(n, after)
-                if not row or (row["mode"], row["channel"]) != expected[n]:
+                if not row or not matches_phy(n, (row["mode"], row["channel"]), expected[n]):
                     return False
         return True
 
