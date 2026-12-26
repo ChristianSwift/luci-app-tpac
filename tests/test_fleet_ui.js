@@ -107,6 +107,36 @@ assert.match(entries[0].search,/hall.*task0.*a1/);
 assert.equal(entries[1].active,true);
 assert.equal(entries[2].issue,true);
 
+// A timer always returns to its original setting on success. Only AP
+// confirmation counts, including in a partially completed multi-AP job.
+const ledTasks = new Function('baseclass','cards','f','E','tr','_',fs.readFileSync(
+    base+'htdocs/luci-static/resources/tpac_tasks.js','utf8'))(
+    {extend:o=>o},{...cards,section:(header,rows)=>({header,rows}),fact:(label,value)=>[label,value]},
+    {...f,link:()=>E('a'),impact:()=>'',button:x=>x,badge:state=>({textContent:state})},E,{message:s=>s},s=>s);
+function ledResult(state, rowStates, wasOn = true) {
+    return ledTasks.records({devices:[],audit:[],jobs:[{
+        state,mode:'timer',id:'abcdef012345',source:'luci',operator:'admin',created:100,
+        rows:rowStates.map((s,i)=>({identity:'ap'+i,name:'Lobby',state:s,
+            steps:[{kind:'led',before:wasOn,after:!wasOn}]}))
+    }]},()=>{})[0];
+}
+for (const wasOn of [true,false]) {
+    const done = ledResult('completed',['succeeded'],wasOn);
+    assert.equal(done.title,'LED trial · Restored');
+    const panel=done.card();
+    assert.deepEqual(panel.header.children.slice(2,4).map(n=>n.children),[['LuCI · admin'],['#abcdef01']]);
+    assert.deepEqual(panel.rows[0].children[2].children,
+        [['Before trial',wasOn?'On':'Off'],['During trial',wasOn?'Off':'On'],['After restore',wasOn?'On':'Off']]);
+}
+for (const state of ['sent','led_trial','rolling_back','cancelled','recovery_failed']) {
+    const item=ledResult(state,[state]);
+    assert.doesNotMatch(item.title+JSON.stringify(item.card()),/Restored|After restore/);
+}
+const mixed=ledResult('partial',['succeeded','recovery_failed']);
+assert.equal(mixed.title,'LED trial · partial');
+assert.match(JSON.stringify(mixed.card().rows[0]),/After restore/);
+assert.doesNotMatch(JSON.stringify(mixed.card().rows[1]),/After restore/);
+
 // Evaluate exactly the schedule cards used by settings, with the old AP-wide
 // timer present as a decoy. No additional methods are exported to LuCI.
 const internals = new Function('baseclass','cards','f','_',fs.readFileSync(

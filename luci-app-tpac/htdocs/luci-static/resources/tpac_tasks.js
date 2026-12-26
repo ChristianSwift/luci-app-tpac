@@ -81,9 +81,22 @@ function operator(entry) {
 		luci:'LuCI',isapi:'ISAPI'}[entry.source] || _('Unknown');
 	return entry.operator && entry.operator !== entry.source ? source+' · '+entry.operator : source;
 }
+function taskTitle(job) {
+	if (job.source === 'scheduler') return _('Unattended changes');
+	return {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED trial'),
+		rollback:_('Rollback')}[job.mode] || _('Tasks');
+}
+
+// Timer rows only succeed after the AP has confirmed the original value.
+// A sent command, elapsed countdown or cancelled trial is not confirmation.
+function restoredLED(job,row) {
+	if (job.mode !== 'timer' || row.state !== 'succeeded' || row.steps?.length !== 1) return null;
+	var step = row.steps[0];
+	return step.kind === 'led' && typeof step.before === 'boolean' && typeof step.after === 'boolean' ? step : null;
+}
+
 function jobCard(job,data,refresh) {
 	var current = !ended.includes(job.state);
-	var mode = {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED schedule'),rollback:_('Rollback')};
 	function act(verb, checked, key) {
 		if (checked && !window.confirm(_('Have you verified both bands, client association, DHCP, gateway access and the relevant VLANs?'))) return;
 		if (verb === 'cancel' && !window.confirm(_('Stop this task and roll back the active trial?'))) return;
@@ -115,14 +128,20 @@ function jobCard(job,data,refresh) {
 			location.reload();
 		});
 		actions.push(events);
+		var led = restoredLED(job,row);
 		return box('op-entry',[box('row tp-between',[box('row',[E('strong',{},[d?.name || row.name]),
-			row.identity === job.pilot ? cards.badge(_('Pilot AP'),'blue') : '', f.badge(row.state)]),box('row',actions)]),
+			row.identity === job.pilot ? cards.badge(_('Pilot AP'),'blue') : '',
+			led ? cards.badge(_('Restored'),'good') : f.badge(row.state)]),box('row',actions)]),
 			row.reason ? box('problem',[tr.message(row.reason)]) : '',
-			box('stack',row.steps.map(f.change)),f.impact(row)]);
+			led ? box('op-facts',[
+				cards.fact(_('Before trial'),led.before ? _('On') : _('Off')),
+				cards.fact(_('During trial'),led.after ? _('On') : _('Off')),
+				cards.fact(_('After restore'),led.before ? _('On') : _('Off'))
+			]) : box('stack',row.steps.map(f.change)),f.impact(row)]);
 	});
 	var status = box('row',[f.badge(job.state),job.remaining != null ? box('number',[_('%s s remaining').format(job.remaining)]) : '']);
-	var header = box('row',[job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode],
-		box('number',[f.when(job.created)]),operator(job),'#'+job.id.slice(0,8),status,job.checking_probes && job.state === 'sent' ?
+	var header = box('row',[taskTitle(job),
+		box('number',[f.when(job.created)]),...f.parts([operator(job),'#'+job.id.slice(0,8)]),status,job.checking_probes && job.state === 'sent' ?
 		cards.badge(_('Verifying both bands'),'blue') : '']);
 	var el = cards.section(header,rows);
 	if (job.reason) el.append(box('muted',[tr.message(job.reason)]));
@@ -132,13 +151,14 @@ function jobCard(job,data,refresh) {
 
 function records(data, refresh) {
 	var names = new Map(data.devices.map(function (d) { return [d.identity,d.name]; }));
-	var mode = {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED schedule'),rollback:_('Rollback')};
 	var rows = data.jobs.map(function (job) {
-		var at = job.updated || job.created, title = job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode] || _('Tasks');
+		var at = job.updated || job.created, title = taskTitle(job);
 		var issue = ['partial','paused','interrupted','recovery_failed'].includes(job.state);
 		var details = job.rows.map(function (row) { return names.get(row.identity) || row.name || row.identity; }).join(' · ');
 		details = [details,operator(job),'#'+job.id.slice(0,8)].filter(Boolean).join(' · ');
-		var status = f.badge(job.state).textContent;
+		var restored = job.mode === 'timer' && job.state === 'completed' && job.rows.length &&
+			job.rows.every(function (row) { return restoredLED(job,row); });
+		var status = restored ? _('Restored') : f.badge(job.state).textContent;
 		var item = {category:'tasks', timestamp:at, time:f.when(at), issue:issue,
 			title:title+' · '+status, details:details, icon:'pulse', tone:issue ? 'bad' : 'blue',
 			task:job.id, active:!ended.includes(job.state),
