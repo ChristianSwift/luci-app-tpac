@@ -1866,8 +1866,17 @@ class Controller:
                     self._roam_until[mac] = now + ROAM_ADDRESS_WINDOW
             link = self._sessions.get(self._remote_for(identity))
             epoch = getattr(link, "station_epoch", None)
-            changes = self._stations.apply(identity, events, epoch)
+            rejoined = []
+            changes = self._stations.apply(identity, events, epoch, rejoined=rejoined)
             self.disconnects.observe(identity, epoch, events)
+            for mac, number, wlan in rejoined:
+                if self._client_ap.get(mac) != identity or self._presence.get(mac) != identity:
+                    continue
+                network = networks.get(f"radio{number}_wlan{wlan}")
+                if network:
+                    self.record(mac, "client_transition", "Client reconnected",
+                                dict(ap=identity, previous_ap=identity, previous_radio=number, radio=number,
+                                     previous_ssid=network.ssid, ssid=network.ssid, reconnected=1))
         for change in changes:
             mac = change["mac"].lower()
             with self._lock:

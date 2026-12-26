@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require ui';
+'require poll';
 'require tpac_i18n as tr';
 'require tpac_ui as cards';
 'require tpac_fleet as f';
@@ -34,7 +35,7 @@ function schedule(data, sid, refresh) {
 		}).then(function () { ui.hideModal(); return refresh(); }).catch(function (err) { error.textContent = err.message; });
 	}
 	var body = box('op-modal tpac',[box('op-grid',[f.field(_('Name'),name),f.field(_('Target'),target)]),
-		box('row',days),box('op-grid',[f.field(_('Start'),start),f.field(_('End'),stop),f.field(_('LED'),on)]),
+		box('row',days),box('op-grid',[f.field(_('Start time'),start),f.field(_('End time'),stop),f.field(_('LED'),on)]),
 		box('row tp-between',[enabled,box('muted',[_('Controller time')+' · '+data.local_time])]),
 		box('muted',[_('An earlier end time means the next day. The previous LED setting returns when the window ends.')]),
 		error,box('row tp-modal-actions',[old ? btn(_('Delete'),function () { return submit(true); },'cbi-button-negative') : '',
@@ -48,7 +49,7 @@ function timers(data, refresh) {
 		var targets = data.devices.filter(function (d) { return s.ap === d.identity || group?.members.includes(d.identity); });
 		var scope = group?.name || targets[0]?.name || s.ap;
 		return box('op-entry',[box('row tp-between',[
-			box('row',[box('name',[s.name]),cards.badge(!s.enabled ? _('Disabled') : state.active ? _('Active') : _('Scheduled'),
+			box('row',[box('name',[s.name]),cards.badge(!s.enabled ? _('Disabled') : state.active ? _('Active now') : _('Scheduled'),
 				!s.enabled ? 'neutral' : state.active ? 'good' : 'blue')]),
 			box('row',[btn(_('Try now'),function () {
 				return f.action('timer',{revision:data.revision,schedule:sid,targets:targets.map(function (d) { return d.identity; })})
@@ -59,8 +60,9 @@ function timers(data, refresh) {
 			state.next ? box('muted',[_('Next change')+' · '+f.when(state.next)]) : '',
 			box('column',targets.map(function (d) {
 				var r = state.results?.[d.identity];
-				if (!r) return box('row',[d.name,box('muted',[_('Not run yet')])]);
-				return box('row',[d.name,r.restoring ? _('Restore LED') : '',f.badge(r.state),
+				var label = group ? box('name',[d.name]) : '';
+				if (!r) return box('row',[label,box('muted',[_('Not run yet')])]);
+				return box('row',[label,r.restoring ? box('muted',[_('Restore LED')]) : '',f.badge(r.state),
 					r.at ? box('muted',[f.when(r.at)]) : '',
 					r.last_success && (r.state !== 'confirmed' || r.restoring) ?
 						box('muted',[_('Last applied')+' · '+f.when(r.last_success)]) : '']);
@@ -183,6 +185,7 @@ function compatibility(info) {
 		slot8:_('WLAN slot 8 is unavailable on 0.3.1.'),
 		local_channel:_('AP automatic channel selection requires 0.4.')};
 	var issues = (info.review || []).map(function (id) { return messages[id] || _('Unknown'); });
+	if (info.rewrite_required) issues.push(_('Save with this version before reading these WLAN settings on 0.3.'));
 	if (info.pending) issues.unshift(_('Finish active trials, recovery and LED schedules before switching versions.'));
 	return box('column',[box('row',f.parts([_('Wireless profiles')+' · '+info.profiles,_('AP assignments')+' · '+info.bindings,
 		_('AP groups')+' · '+info.groups,_('LED schedules')+' · '+info.schedules])),
@@ -192,24 +195,49 @@ function compatibility(info) {
 }
 
 function mount() {
-	var root = cards.root('schedules'), body = box('column'), busy;
+	var root = cards.root('schedules'), body = box('column'), busy, previous, polling;
 	var panel = f.more(_('LED schedules'),[body]);
 	panel.id = 'led-schedules';
 	var report = box('column'), migration = f.more(_('Upgrade and rollback check'),[report]);
 	root.append(panel,migration);
+	function afterSave() {
+		// A pending poll may still contain the pre-save revision.
+		return (busy || Promise.resolve()).then(refresh);
+	}
 	function refresh() {
 		if (busy) return busy;
 		busy = f.load().then(function (data) {
-			body.replaceChildren(timers(data,refresh));
+			var stamp = JSON.stringify([data.revision,data.clock_ready,data.local_time,data.timers,data.migration,
+				data.devices.map(function (d) { return [d.identity,d.name,d.source_ip]; })]);
+			if (stamp === previous) return;
+			body.replaceChildren(timers(data,afterSave));
 			report.replaceChildren(compatibility(data.migration));
+			previous = stamp;
 		}).catch(function (err) {
+			previous = null;
 			body.replaceChildren(box('problem',[err.message]));
 			report.replaceChildren(box('problem',[err.message]));
 		}).finally(function () { busy = null; });
 		return busy;
 	}
-	panel.addEventListener('toggle',function () { if (panel.open) refresh(); });
-	migration.addEventListener('toggle',function () { if (migration.open) refresh(); });
+	function stop() {
+		if (polling) poll.remove(tick);
+		polling = false;
+	}
+	function tick() {
+		if (!root.isConnected || (!panel.open && !migration.open)) return stop();
+		if (!document.hidden) return refresh();
+	}
+	function toggle() {
+		if (!panel.open && !migration.open) return stop();
+		if (!polling) {
+			poll.add(tick,10);
+			polling = true;
+		}
+		return refresh();
+	}
+	panel.addEventListener('toggle',toggle);
+	migration.addEventListener('toggle',toggle);
 	return root;
 }
 return baseclass.extend({mount:mount,load:f.load,records:records});

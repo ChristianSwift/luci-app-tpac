@@ -273,6 +273,41 @@ class DisconnectTests(unittest.TestCase):
         self.assertEqual([r["data"]["state"] for r in logs], ["sent", "left", "reconnected"])
         self.assertNotIn(self.session, json.dumps(logs))
 
+    def test_short_reconnect_keeps_presence_and_takes_terminal_evidence(self):
+        from test_regressions import make_controller
+        events = [dict(self.event, op="disassoc"), self.event]
+        self.c._client_events(self.key, events)
+        self.c._confirm_departures()
+        self.c._update_presence()
+        current = self.read()
+        self.assertTrue(current["online"])
+        self.assertNotEqual(current["session"], self.session)
+        timeline = self.call("GET", "/sessions")["events"]
+        self.assertEqual([e["event"] for e in timeline], ["joined", "reconnected"])
+        last = timeline[-1]
+        self.assertEqual((last["previous_ap"], last["ap"]), (self.key, self.key))
+        self.assertIsNone(last["interruption_ms"])
+        now = int(time.time())
+        self.c.operations.request("station_reading", dict(mac=self.mac, ap=self.key, session=current["session"],
+                                  at=now, source="station_monitor", transition_at=last["timestamp"],
+                                  interruption_ms=0, probe_interval_ms=250))
+        stored = make_controller(self.fixture.state).history(50)["events"]
+        entry = diag.timeline(stored, self.mac)[-1]
+        self.assertEqual((entry["event"], entry["interruption_ms"], entry["probe_interval_ms"]),
+                         ("reconnected", 0, 250))
+        self.assertNotIn(current["session"], json.dumps(stored))
+
+    def test_replayed_assoc_stale_departure_and_other_band_are_not_quick_reconnects(self):
+        self.c._client_events(self.key, [self.event, dict(self.event, op="disassoc", radio=2), self.event])
+        self.c._update_presence()
+        self.c._client_events(self.key, [dict(self.event, op="disassoc")])
+        self.c._client_events(self.key, [dict(self.event, radio=2, wlan=1)])
+        self.c._update_presence()
+        events = self.call("GET", "/sessions")["events"]
+        self.assertFalse(any(e["event"] == "reconnected" for e in events))
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[-1]["radio"], 2)
+
     def test_revalidate_before_send_on_roam_rejoin_and_same_ap_band_change(self):
         for action in ("roam", "band", "rejoin", "leave", "admitting", "busy", "stale"):
             with self.subTest(action=action):
@@ -325,6 +360,7 @@ class DisconnectTests(unittest.TestCase):
         self.assertEqual(self.read()["disconnect"]["state"], "reconnected")
         self.assertNotEqual(self.read()["session"], self.session)
         self.assertEqual(sum(a.args[0][11] == 25 for a in self.s._send_control.call_args_list), 1)
+        self.assertEqual(self.call("GET", "/sessions")["events"][-1]["event"], "reconnected")
 
     def test_a_quiet_client_cannot_refresh_an_old_request_with_ip_alone(self):
         self.send()

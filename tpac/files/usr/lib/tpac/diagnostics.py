@@ -148,7 +148,8 @@ def timeline(events, mac):
         ssid, band = data.get("ssid"), data.get("radio")
         bssid = data.get("bssid")
         key = (at, kind, ap, ssid, band, bssid, data.get("previous_ap"),
-               data.get("previous_radio"), data.get("previous_ssid"), data.get("previous_bssid"))
+               data.get("previous_radio"), data.get("previous_ssid"), data.get("previous_bssid"),
+               data.get("reconnected"))
         if key in seen:
             continue
         seen.add(key)
@@ -170,6 +171,8 @@ def timeline(events, mac):
             category = "roam"
         elif band and previous_band and band != previous_band:
             category = "band_change"
+        elif kind == "client_transition" and data.get("reconnected") == 1:
+            category = "reconnected"
         elif previous_bssid and bssid and previous_bssid != bssid:
             category = "roam"
         else:

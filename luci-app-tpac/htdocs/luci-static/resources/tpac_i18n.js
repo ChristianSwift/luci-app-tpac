@@ -143,7 +143,12 @@ return baseclass.extend({
 			unconfirmed:_('Disconnect unconfirmed. No retry was sent.')
 		})[d.state] || _('Force disconnect');
 		case 'sta_disassoc': return _('Client disconnected');
-		case 'client_transition': return d.previous_ssid !== d.ssid ? _('Client changed wireless network') : _('Client changed band');
+		case 'client_transition':
+			if (d.reconnected === 1) return _('Client reconnected');
+			if (d.previous_ssid !== d.ssid) return _('Client changed wireless network');
+			if (d.previous_radio !== d.radio) return _('Client changed band');
+			if (d.previous_bssid && d.bssid && d.previous_bssid !== d.bssid) return _('Client switched BSSID');
+			return _('Client connection changed');
 		case 'fleet_timer': return d.to === 'off' ? _('Scheduled LED off') : _('Scheduled LED on');
 		case 'fleet_job': return ({sent:_('Task sent to AP'),sending:_('Sending task'),confirming:_('Confirm trial'),
 			committing:_('Saving on AP'),completed:_('Task completed'),verify:_('Check connectivity'),

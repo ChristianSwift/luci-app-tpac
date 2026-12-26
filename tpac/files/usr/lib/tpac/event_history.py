@@ -12,7 +12,7 @@ LINK_EVENTS = ("client_connect", "client_transition", "client_roam", "sta_disass
 LINK_METRICS = ("bssid", "previous_bssid", "interruption_ms", "probe_interval_ms")
 _FIELDS = {
     "ap_model": ("model",),
-    "client_transition": ("ap", "previous_radio", "radio", "previous_ssid", "ssid"),
+    "client_transition": ("ap", "previous_ap", "previous_radio", "radio", "previous_ssid", "ssid", "reconnected"),
     "client_disconnect": ("ap", "ssid", "radio", "state", "code"),
     "fleet_job": ("job", "state", "source"),
     "fleet_timer": ("schedule", "to"),

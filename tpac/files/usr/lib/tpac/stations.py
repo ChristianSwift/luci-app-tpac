@@ -223,9 +223,9 @@ class StationTable:
         self._last_ip: dict[str, str] = {}
         self._lock = threading.Lock()
 
-    def apply(self, identity: str, events: list[dict], epoch=None) -> list[dict]:
+    def apply(self, identity: str, events: list[dict], epoch=None, *, rejoined=None) -> list[dict]:
         with self._lock:
-            return self._apply(identity, events, epoch)
+            return self._apply(identity, events, epoch, rejoined)
 
     def association(self, identity, mac, epoch):
         """Only a live AP observation can authorize a command. Ignore the departure grace period."""
@@ -241,7 +241,7 @@ class StationTable:
         with self._lock:
             return self._by_ap.get(identity, {}).get(mac, {}).get("session") == session
 
-    def _apply(self, identity: str, events: list[dict], epoch=None) -> list[dict]:
+    def _apply(self, identity: str, events: list[dict], epoch=None, rejoined=None) -> list[dict]:
         table = self._by_ap.setdefault(identity, {})
         now = self._clock()
         changes: list[dict] = []
@@ -278,6 +278,14 @@ class StationTable:
             if entry is None:
                 entry = table[mac] = {"mac": mac, "radio": None, "wlan": None, "rssi": None,
                                       "ip": None, "since": None, "first_seen": int(self._wall())}
+            # Preserve positive evidence even when the client returns before
+            # the departure grace period elapses. A poll, an epoch change
+            # or a repeated association alone does not prove a reconnect.
+            if (rejoined is not None and op == "assoc" and epoch is not None
+                    and entry.get("_epoch") is epoch and entry.get("session") and entry.get("left")
+                    and not entry["left"].get("silent") and event.get("radio") and event.get("wlan")
+                    and (entry["radio"], entry["wlan"]) == (event["radio"], event["wlan"])):
+                rejoined.append((mac, event["radio"], event["wlan"]))
             if op in ("assoc", "seen") and event.get("radio"):
                 # A fresh confirmed association can reuse the same slot without
                 # a preceding leave. Periodic signal/statistics reports cannot.

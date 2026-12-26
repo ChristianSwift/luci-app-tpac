@@ -131,3 +131,58 @@ const audited = taskModule.records({devices:[{identity:'aa',name:'Lobby'}],jobs:
     audit:[{at:200,source:'luci',operator:'admin',revision:12,targets:['aa'],action:'confirm',job:'abcd1234',outcome:'accepted'}]},()=>{});
 assert.match(audited[0].details,/LuCI.*admin.*r12.*abcd1234.*Lobby.*Accepted/);
 assert.ok(audited[0].search.includes('admin'));
+
+// The settings page must follow command, confirmation and restoration
+// without polling while both panels are closed or replacing unchanged rows.
+async function schedulePolling() {
+    const panels = [], timers = new Set(), visibility = {hidden:false};
+    let reads = 0, paints = 0, result = null;
+    const clock = {
+        add(fn, seconds) { assert.equal(seconds,10);timers.add(fn); },
+        remove(fn) { timers.delete(fn); }
+    };
+    const views = { ...cards, root:()=>({isConnected:true,append:(...parts)=>panels.push(...parts)}),
+        box:(css,children)=>({css,children,replaceChildren(x) { this.children=[x];paints++; }}) };
+    const loader = {
+        ...f, more:(label,contents)=>E('details',{open:false},contents),
+        load: async function () {
+            reads++;
+            return {config:{groups:{},schedules:{test:{...schedule,group:undefined,ap:'a1',name:'Test'}}},
+                devices:[{identity:'a1',name:'Hall'}],clock_ready:true,revision:1,
+                timers:{test:{active:true,results:result ? {a1:result} : {}}},migration:{review:[]}};
+        }
+    };
+    const view=new Function('baseclass','cards','f','_','poll','document','E',fs.readFileSync(
+        base+'htdocs/luci-static/resources/tpac_tasks.js','utf8'))(
+        {extend:o=>o},views,loader,s=>s,clock,visibility,E);
+    const mounted=view.mount(), [led,preflight]=panels;
+    assert.equal(reads,0);
+    led.open=true;
+    await led.toggle();
+    assert.match(JSON.stringify(led),/Not run yet/);
+    const tick=[...timers][0];
+    await tick();
+    assert.equal(paints,2);
+    visibility.hidden=true;
+    await tick();
+    assert.equal(reads,2);
+    visibility.hidden=false;
+    result={state:'confirmed',restoring:true,last_success:99};
+    await tick();
+    assert.match(JSON.stringify(led),/Restore LED/);
+    assert.doesNotMatch(JSON.stringify(led),/Not run yet/);
+    preflight.open=true;
+    await preflight.toggle();
+    led.open=false;
+    await led.toggle();
+    assert.equal(timers.size,1);
+    preflight.open=false;
+    await preflight.toggle();
+    assert.equal(timers.size,0);
+    led.open=true;
+    await led.toggle();
+    mounted.isConnected=false;
+    await tick();
+    assert.equal(timers.size,0);
+}
+schedulePolling().catch(e=>{console.error(e);process.exitCode=1;});
