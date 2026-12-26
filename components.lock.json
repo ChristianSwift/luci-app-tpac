@@ -10,9 +10,9 @@
     "version": "0.3.4-8"
   },
   "luci-i18n-tpac-zh-cn": {
-    "commit": "eacb8ddfa5f8f6601710d665c497ca45faec9377",
-    "sha256": "88d3eecd0aa029f4bae67ec634f11e9ef4e08d2e0bfcce9b286b5530012deee6",
-    "version": "0.4.0~alpha1-12"
+    "commit": "730dfdc009d7686afcccecdf016b05782016ad00",
+    "sha256": "c4b783909dcadb1f19f165d66857916d408a43c100364a8d88f7aed307621411",
+    "version": "0.4.0~alpha1-13"
   },
   "tpac-device-identification": {
     "commit": "0ceebfbd23ff1a50e7c592bcd14a1f2dd0b8d10e",

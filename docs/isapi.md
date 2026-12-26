@@ -495,3 +495,36 @@ for ap in get("/aps")["devices"]:
 启用配套识别包后，单设备详情的 `client.identification.profile` 为档案名，空字符串表示未关联，缺少该字段表示不支持。通过原有 `PUT /clients/{mac}/identity` 单独提交 `{"fields":{"profile":"Lab-A"}}`。使用相同的档案名关联其他 MAC，提交空字符串解除当前地址的关联。名称区分大小写，最多 48 个字符，不能含控制字符或多余空白。不支持将档案名和识别覆盖项混在一次写入中。
 
 `GET /clients/{mac}` 对已关联设备附加 `profile_macs` 和 `profile_history`。只包含仍在本地历史缓存中的成员，合并历史按时间倒序最多 64 条。原始 `history`、客户端数、手动修正、DHCP 绑定按 MAC 保持独立。恢复自动识别不解除档案关联。关联文件位于识别包状态目录的 `profiles.json`，清理缓存不会删除手工关联。使用同名档案会把两台设备的历史放在一起，建议使用唯一名称。
+
+## 升级检查、首次收养和操作记录
+
+`GET /operations` 中的 `migration` 为[兼容性摘要](operations.md#从-03-升级和回退)。`timers[计划ID].results[AP标识]` 独立记录 `state,at,on,restoring,last_success,last_restore`。无记录表示尚未执行。`at` 在时钟失步时可为空，`last_success` 只记录进入计划的确认，恢复记录在 `last_restore`。旧的 `devices[].timer` 仅代表设备最近一次动作。
+
+`POST /adopt/preview` 返回 `profiles,ssids,group,review,deferred,first_led,preview`。`first_led` 为布尔值时表示确认 WLAN 后的目标灯态，空值表示跳过自动灯态。组字段 `bind_on_adopt` 和 `led_on_adopt` 分别授权，均默认关闭。提交时保留预览令牌。其余变更走单台差异预览及试用。
+
+`audit[]` 按时间保留最近的操作摘要。`operator` 来自 rpcd 认证会话的账号，无法确认个人身份时仅显示服务来源。`source` 区分 LuCI、ISAPI、调度器及探针。`action,revision,at,outcome` 表示动作、修订号、Unix 秒和结果。`targets` 保存受影响的 AP 标识，`resources` 列出改动对象（最多 64 个），`job` 关联任务，`parent_job` 关联原任务。任务发起人与确认、取消者分别记录。日志不保存登录票据、请求幂等键、名单内容或无线密码。直接使用共享 ISAPI 令牌时不能追溯个人。
+
+## 客户端切换与中断测量
+
+`GET /clients/{mac}/sessions` 返回 `now`、`current`、`events`。在线设备的 `current.mobility` 包含过去 600 秒的 `transitions` 与 `returns`，以及剩余冷却秒数 `cooldown`。A → B → A 算一次往返，跨频同理。断开、换 SSID、未知跳转会切断计数。事件的 `interval` 是相邻记录的时间差（秒）。`previous_bssid` 和 `bssid` 仅在有可信上报时填写。默认脱敏导出会替换两者。
+
+外部监测器可在 `POST /clients/measurements` 中提交以下字段，或使用 `ubus call tpac fleet` 的 `station_reading`。必须使用当前 AP、MAC、会话和最近一次切换的时间。下例的标识与时间均为示意。
+
+```json
+{
+  "source": "station_monitor", "mac": "02:00:00:00:00:01",
+  "ap": "02:00:00:00:00:02", "session": "<current.session>",
+  "at": 1800000010, "transition_at": 1800000005,
+  "interruption_ms": 750, "probe_interval_ms": 250
+}
+```
+
+三个测量字段需同时提供。`transition_at` 是 `events` 中切换事件的 Unix 秒，限最近 120 秒。`interruption_ms` 范围为 0–120000，`probe_interval_ms` 为 1–5000。空值表示缺测，0 表示采样未发现丢包。会话已更换、事件不匹配和重复上报都会被拒绝。单独上报中断不会覆盖先前的速率或字节计数。
+
+已关联的 macOS 或 Linux 终端可使用仓库脚本。将接口和 SSH 别名改为本机实际值。默认仅在终端显示结果，增加 `--submit` 才会写入控制器。系统隐藏网卡地址时可加 `--mac` 指定当前 Wi-Fi 私有地址。
+
+```sh
+python3 tools/rf-probe/roam.py --interface wlan0 --controller openwrt --seconds 30
+```
+
+脚本按 250 毫秒间隔从指定无线接口探测 DHCP 网关。测量时长支持 5 至 90 秒。仅在时钟和地址一致、单次切换、丢包连续且前后有响应的情况下估算首个丢包至恢复响应的间隔。多次切换或采样有缺口时保持缺测。该值反映客户端到网关的可达性，不能代表所有应用的停顿时间。

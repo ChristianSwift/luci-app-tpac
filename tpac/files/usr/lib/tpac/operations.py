@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import diagnostics, fleet, floorplans, jobs, planning, radio, rf_guard, rrm, tuning, wifi_profile as wp
+from . import audit, diagnostics, fleet, floorplans, jobs, migration, planning, radio, rf_guard, rrm, tuning, wifi_profile as wp
 from . import maintenance as ap_maintenance
 from .fleet import require
 from .planning import STALE
@@ -27,7 +27,7 @@ def clock_ready():
 
 def blank():
     return dict(schema=SCHEMA, revision=0, config=fleet.blank(), jobs=[], tracking={}, blocked={}, ap_maintenance={},
-                removed=[], enroll={}, timers={}, paused=False, history=[], audit=[], manual={}, attempts={}, witnesses={},
+                removed=[], enroll={}, timers={}, schedule_results={}, paused=False, history=[], audit=[], manual={}, attempts={}, witnesses={},
                 floorplans={}, floorplan_seq=0)
 
 
@@ -39,7 +39,7 @@ class Operations:
         self.previews = {}
         self.admissions = {}
         self.samples = {}
-        self.stations = diagnostics.StationReadings()
+        self.stations = diagnostics.StationReadings(controller.observe_link)
         self.windows = {}
         self.probes = rf_guard.Witnesses(self)
         self.generation = 0
@@ -47,6 +47,7 @@ class Operations:
         self.next_tick = 0
         self._led_seen = {}
         self._last_led = {}
+        self._first_led = {}
         self._clock_ready = clock_ready
         self._error = False
         self.map_error = None
@@ -86,6 +87,7 @@ class Operations:
                 if job["state"] not in jobs.CLOSED:
                     if job.get("private", {}).get("unattended"):
                         self.state["paused"] = True
+                    self._outcome(job["id"], "interrupted")
                     job.update(state="interrupted", reason="Controller restarted, verify AP state")
                     for row in job["rows"]:
                         if row["state"] in ("sent", "sending"):
@@ -97,6 +99,10 @@ class Operations:
             # replayed. Evaluate the current local window on the next tick.
             for key, item in self.state["timers"].items():
                 require(key in self.c._adopted and isinstance(item, dict) and type(item.get("base")) is bool)
+            self._prune_timers()
+            self._last_led.clear()
+            self._first_led.clear()
+            self._led_seen.clear()
             # Earlier previews could leave a neutral AC marker behind after
             # a policy was removed. Reconcile it before the first preview,
             # using the persisted device binding only. Do not contact APs.
@@ -143,7 +149,7 @@ class Operations:
                    for bucket in ("defaults", "groups", "templates", "overrides")
                    for item in self.cfg[bucket].values())
 
-    def forget(self, key):
+    def forget(self, key, source="controller"):
         for record in self.state["floorplans"].values():
             if any(r["identity"] == key for r in record["matrix"]):
                 record["scheduled"] = False
@@ -159,6 +165,10 @@ class Operations:
         self.cfg["overrides"].pop(key, None)
         for k in ("tracking", "enroll", "timers", "blocked", "manual", "attempts", "ap_maintenance", "witnesses"):
             self.state[k].pop(key, None)
+        self._prune_timers()
+        self._last_led.pop(key, None)
+        self._first_led.pop(key, None)
+        self._led_seen.pop(key, None)
         for n in (1, 2):
             self.samples.pop((key, n), None)
             self.windows.pop((key, n), None)
@@ -166,6 +176,7 @@ class Operations:
         if key not in self.state["removed"]:
             self.state["removed"] = (self.state["removed"] + [key])[-512:]
         self.state["revision"] += 1
+        self._audit("forget", source, targets=[key])
 
     def initial(self, key, selected=None):
         """Resolve the very first WLAN bundle. Never change a discovered AP."""
@@ -184,15 +195,20 @@ class Operations:
                 else:
                     review = True
         names = [wp.DEFAULT_PROFILE, *sorted(self.c._auto_bind)]
-        tracked, deferred = {}, {}
+        tracked, deferred, first_led = {}, {}, None
         if group:
             require(len(choices[group]["members"]) < 512, fleet.LIMIT)
             proposal = copy.deepcopy(self.cfg)
             proposal["groups"][group]["members"].append(key)
-            values, _ = fleet.resolved(proposal, key, device)
-            bind = choices[group].get("bind_on_adopt") and self.c.radios.supported(key)
+            values, sources = fleet.resolved(proposal, key, device)
+            first = self.c.radios.supported(key) and key not in self.state["removed"]
+            bind = choices[group].get("bind_on_adopt") and first
+            policy = self.c._policies.get(key, {})
             for path, target in values.items():
-                if bind and path.startswith("profile/"):
+                if (first and path == "led" and sources[path] == "group/" + group and choices[group].get("led_on_adopt")
+                        and not policy.get("sync") and not policy.get("timer") and key not in self.c._led_desired):
+                    first_led = target
+                elif bind and path.startswith("profile/"):
                     name = path[8:]
                     require(target or name not in self.c._auto_bind, fleet.AUTO)
                     if target and name not in names:
@@ -205,7 +221,7 @@ class Operations:
         keys = {(wp.SLOT_BY_NAME[k].radio_id, w.ssid) for k, w in networks.items()}
         require(len(keys) == len(networks), "Duplicate SSID on the same band")
         summary = dict(ok=True, identity=key, group=group, review=review, revision=self.rev,
-                       profiles=names, ssids=planning.wlans(networks), deferred=deferred)
+                       profiles=names, ssids=planning.wlans(networks), deferred=deferred, first_led=first_led)
         return summary, networks, tracked
 
     def enrollment_preview(self, data):
@@ -220,7 +236,7 @@ class Operations:
     def _device_traits(self, key):
         return tuple(self.c._devices[key].get(field) for field in ("model", "hardware", "firmware", "max_radios"))
 
-    def enroll(self, key, selected=None, token=None):
+    def enroll(self, key, selected=None, token=None, source="controller"):
         summary, networks, tracked = self.initial(key, selected)
         if token:
             require(isinstance(token, str) and token in self.admissions, jobs.EXPIRED)
@@ -231,12 +247,51 @@ class Operations:
         group = summary["group"]
         if group:
             self.cfg["groups"][group]["members"].append(key)
-            self.state["enroll"][key] = "preview" if summary["deferred"] else "assigned"
+            # Persist the need for review first. A restart never replays an
+            # unconfirmed command. RF settings always use preview and trial.
+            if summary["first_led"] is not None:
+                self._first_led[key] = dict(group=group, on=summary["first_led"], more=bool(summary["deferred"]),
+                                            deadline=time.monotonic() + jobs.PREVIEW_TTL)
+            self.state["enroll"][key] = "preview" if summary["deferred"] or key in self._first_led else "assigned"
             self.state["revision"] += 1
             self.track(key, tracked)
         elif summary["review"]:
             self.state["enroll"][key] = "review"
+        self._audit("adopt", source, targets=[key], resources=["groups/" + group] if group else [])
         return summary["profiles"], networks
+
+    def _apply_first_led(self):
+        c = self.c
+        for key, item in list(self._first_led.items()):
+            group, on = item["group"], item["on"]
+            scope = self.cfg["groups"].get(group, {})
+            policy = c._policies.get(key, {})
+            now = time.monotonic()
+            if (key not in c._adopted or key not in scope.get("members", []) or not scope.get("led_on_adopt")
+                    or scope.get("settings", {}).get("led") is not on or not c.radios.supported(key)
+                    or "led" in self.cfg["overrides"].get(key, {}) or key in c._led_desired
+                    or key in self.state["blocked"] or key in c.radios.active or self.queue.locked(key)
+                    or policy.get("timer") or policy.get("sync") or self.timer_active(key)
+                    or now >= item["deadline"] or self.state["enroll"].get(key) != "preview"):
+                del self._first_led[key]
+                continue
+            if (not c.radios._link(key) or key in c._joining or key in c._links or key in c._port_pending
+                    or c._upgrades.get(key, {}).get("phase") in ("uploading", "installing")
+                    or c._apply_status_locked(key) != "confirmed" or planning.led_state(c, key) is None):
+                continue
+            actual = planning.led_state(c, key)
+            if actual != on:
+                if "base" not in item and c._send_led(key, on):
+                    item.update(base=actual, deadline=min(item["deadline"], now + 75))
+                continue
+            del self._first_led[key]
+            if "base" in item:
+                self.state["tracking"].setdefault(key, {})["led"] = dict(base=item["base"], value=on)
+            c._led_desired[key] = on
+            if not item["more"]:
+                self.state["enroll"][key] = "assigned"
+            self._audit("first_led", "scheduler", targets=[key], outcome="confirmed")
+            self.save()
 
     def devices(self):
         return {d["identity"]: d for d in self.c.devices(enrich=False) if d["identity"] in self.c._adopted}
@@ -265,18 +320,21 @@ class Operations:
             except ValueError as exc:
                 row["reason"] = str(exc)
             row["blocked"] = self.state["blocked"].get(key)
-            row["enrollment"] = self.state["enroll"].get(key)
+            row["enrollment"] = "led_pending" if key in self._first_led else self.state["enroll"].get(key)
             row["timer"] = self._last_led.get(key)
             records.append(row)
         return dict(ok=True, schema=SCHEMA, revision=self.rev, config=self.cfg, devices=records,
                     clock_ready=self._clock_ready(), local_time=now.strftime("%Y-%m-%d %H:%M"),
-                    timers={key: dict(active=fleet.active(r, now), next=fleet.next_change(r, now))
+                    timers={key: dict(active=self._clock_ready() and fleet.active(r, now), next=fleet.next_change(r, now),
+                                      results=self.state["schedule_results"].get(key, {}))
                             for key, r in self.cfg["schedules"].items()},
                     profiles=sorted(self.names()), auto_bind=sorted(self.c._auto_bind),
                     paused=self.state["paused"], audit=self.state["audit"][-20:],
                     manual=self.state["manual"], jobs=[jobs.public(x, self.c) for x in self.state["jobs"]],
                     planning_available=floorplans.installed(),
                     floorplans=floorplans.listing(self) if floorplans.installed() else [],
+                    migration=migration.report(self.c.profiles.all(), self.c._device_networks,
+                                               self.c.radios.dump(), self.state),
                     migrated=self.rev > 0, storage_error=self._error)
 
     def measurements(self):
@@ -327,7 +385,8 @@ class Operations:
                         if item["state"] != "fresh" or item["value"] in (None, {}):
                             item.update(value=value, state="fresh", at=source["at"], age=source["age"],
                                         source="ap_report", window=None, expires=source["at"]+tuning.MAX_AGE, count=1)
-                row["radios"].append(dict(number=n, metrics=metrics, guard=guard, native=native,
+                window = tuning.channel_window(r, policies.get((key, n), {}), survey, now, native)
+                row["radios"].append(dict(number=n, metrics=metrics, guard=guard, native=native, channel_window=window,
                     survey={k: meta[k] for k in ("origin", "at", "anonymous") if k in meta}))
             rows.append(row)
         rrm.assess(rows, devices, now)
@@ -486,18 +545,24 @@ class Operations:
                         self.c._apply_status_locked(key) == "confirmed", STALE)
         return preview
 
-    def _audit(self, action, source):
-        audit = self.state["audit"]
-        audit.append(dict(action=action, source=source, at=int(time.time()), revision=self.rev))
-        del audit[:-40]
+    def _audit(self, action, source, **details):
+        entries = self.state["audit"]
+        details.setdefault("outcome", "saved")
+        entries.append(dict(action=action, at=int(time.time()), revision=self.rev, **audit.fields(source), **details))
+        del entries[:-40]
 
-    def _save_control(self, action, source, **changes):
+    def _outcome(self, jid, outcome):
+        for entry in self.state["audit"]:
+            if entry.get("job") == jid and entry.get("action") in ("start", "retry", "rollback"):
+                entry["outcome"] = outcome
+
+    def _save_control(self, action, source, *, details=None, **changes):
         # Never release a recovery lock or resume calculations before a
         # successful journal write. Keep the old bounded audit list intact.
         prior = self.state
         self.state = dict(prior, audit=prior["audit"][:], **changes)
         try:
-            self._audit(action, source)
+            self._audit(action, source, **(details or {}))
             self.save()
         except Exception as exc:
             self.state = prior
@@ -543,13 +608,18 @@ class Operations:
         devices = self.devices()
         before = planning.policy_map(self.cfg, devices)
         self.state["config"] = copy.deepcopy(preview["config"])
+        self._prune_timers(old["config"])
         after = planning.policy_map(self.cfg, devices)
         for (key, n), policy in after.items():
             self._sync_policy_state(key, n, before.get((key, n), {}), policy)
         self.state["revision"] += 1
         self.due.clear()
         self.windows.clear()
-        self._audit("save", source)
+        resources = [bucket + "/" + name for bucket in fleet.BUCKETS
+                     for name in sorted(set(old["config"][bucket]) | set(self.cfg[bucket]))
+                     if old["config"][bucket].get(name) != self.cfg[bucket].get(name)]
+        self._audit("save", source, resources=resources[:64], resource_count=len(resources),
+                    targets=[r["identity"] for r in preview["result"]["rows"]])
         if not persist:
             return
         try:
@@ -596,9 +666,12 @@ class Operations:
         if undo:
             require(planning.profile_stamp(self.c) == job["private"]["profiles"], STALE)
             restore = {k: dict(job["private"]["devices"][k], steps=rows[k]["steps"]) for k in keys}
-            return self.preview(dict(data, targets=keys), "rollback", restore)
-        require(job["mode"] in ("apply", "optimize"), jobs.NOT_RUNNING)
-        return self.preview(dict(data, targets=keys), job["mode"])
+            plan = self.preview(dict(data, targets=keys), "rollback", restore)
+        else:
+            require(job["mode"] in ("apply", "optimize"), jobs.NOT_RUNNING)
+            plan = self.preview(dict(data, targets=keys), job["mode"])
+        self.previews[plan["id"]]["parent_job"] = job["id"]
+        return plan
 
     def copy_template(self, data):
         key = data.get("identity")
@@ -651,14 +724,63 @@ class Operations:
                     timers[key] = old
                 raise
 
+    def _prune_timers(self, previous=None):
+        results = self.state["schedule_results"]
+        schedules = self.cfg["schedules"]
+        for sid, reports in list(results.items()):
+            row = schedules.get(sid)
+            if not row or (previous and previous["schedules"].get(sid) != row):
+                del results[sid]
+                continue
+            require(isinstance(reports, dict))
+            targets = {row["ap"]} if "ap" in row else set(self.cfg["groups"][row["group"]]["members"])
+            for key in list(reports):
+                if key not in targets:
+                    del reports[key]
+                else:
+                    require(isinstance(reports[key], dict))
+        # Still restore the original baseline if a schedule is deleted or
+        # edited while it is active. Do not credit the replacement schedule.
+        for key, timer in self.state["timers"].items():
+            sid = timer.get("schedule")
+            if sid and key not in results.get(sid, {}):
+                timer.pop("schedule", None)
+
     def _timers(self, now):
         if not self.cfg["schedules"] and not self.state["timers"]:
             return
         c = self.c
         clock = self._clock_ready()
+        at = int(now.timestamp()) if clock else None
+        changed = False
+
+        def report(sid, key, state, on, restoring=False, force=False):
+            nonlocal changed
+            if not sid:
+                return
+            reports = self.state["schedule_results"].setdefault(sid, {})
+            previous = reports.get(key, {})
+            status = dict(state=state, on=on, restoring=restoring)
+            if not force and all(previous.get(k) == v for k, v in status.items()):
+                return
+            status["at"] = at
+            for field in ("last_success", "last_restore"):
+                if previous.get(field):
+                    status[field] = previous[field]
+            if state == "confirmed":
+                status["last_restore" if restoring else "last_success"] = at
+            reports[key] = status
+            changed = True
+
         for key in c._adopted:
             match = fleet.scheduled(self.cfg, key, now)
             existing = self.state["timers"].get(key)
+            group = fleet.member_of(self.cfg, key)
+            if clock:
+                for sid, r in self.cfg["schedules"].items():
+                    if ((not match or sid != match[0]) and (r.get("ap") == key or group and r.get("group") == group)
+                            and fleet.active(r, now)):
+                        report(sid, key, "overridden", r["on"])
             if not match and not existing:
                 continue
             link = c.radios._link(key)
@@ -679,27 +801,34 @@ class Operations:
                 reason = "busy"
             elif planning.led_state(c, key) is None:
                 reason = "missing_report"
+            sid, on = match if match else (existing.get("schedule"), c._led_desired.get(key, existing["base"]))
+            if not clock and existing:
+                sid = existing.get("schedule")
+                on = self.cfg["schedules"].get(sid, {}).get("on")
             if reason:
-                self._last_led[key] = dict(state=reason)
+                report(sid, key, reason, on, not match and clock)
+                self._last_led[key] = dict(self.state["schedule_results"].get(sid, {}).get(key, {}),
+                                           state=reason, schedule=sid)
                 self._led_seen.pop(key, None)
                 continue
-            if match:
-                sid, on = match
-                if not existing:
-                    self._baseline(key, dict(base=c._led_desired.get(key, planning.led_state(c, key))))
-            else:
-                sid, on = None, c._led_desired.get(key, existing["base"])
-            mark = sid, on, id(link)
+            if match and (not existing or existing.get("schedule") != sid):
+                base = existing["base"] if existing else c._led_desired.get(key, planning.led_state(c, key))
+                self._baseline(key, dict(base=base, schedule=sid))
+            mark = sid, on, id(link), bool(match)
             if planning.led_state(c, key) == on:
+                if self._led_seen.get(key) != mark or self._last_led.get(key, {}).get("state") != "confirmed":
+                    report(sid, key, "confirmed", on, not match, force=True)
+                    self._last_led[key] = dict(state="confirmed", at=at, schedule=sid, on=on, restoring=not match)
+                    self._led_seen[key] = mark
                 if not match:
                     self._baseline(key)
-                if self._led_seen.get(key) != mark or self._last_led.get(key, {}).get("state") != "confirmed":
-                    self._last_led[key] = dict(state="confirmed", at=int(time.time()), schedule=sid, on=on)
-                    self._led_seen[key] = mark
             elif self._led_seen.get(key) != mark and c._send_led(key, on):
-                self._last_led[key] = dict(state="sent", at=int(time.time()), schedule=sid, on=on)
+                report(sid, key, "sent", on, not match, force=True)
+                self._last_led[key] = dict(state="sent", at=at, schedule=sid, on=on, restoring=not match)
                 self._led_seen[key] = mark
                 c.record(key, "fleet_timer", "LED schedule", {"schedule": sid or "", "to": "on" if on else "off"})
+        if changed:
+            self.save()
 
     def _scheduled_preview(self, now):
         if self.state["paused"] or not self._clock_ready() or self.queue.active():
@@ -774,6 +903,7 @@ class Operations:
         if now >= self.next_tick:
             self.next_tick = now + 10
             self._timers(datetime.now())
+            self._apply_first_led()
             if self.rev and any(item.get("settings", item).get("policies")
                                 for bucket in ("groups", "templates", "overrides", "defaults")
                                 for item in self.cfg[bucket].values()):
@@ -815,7 +945,7 @@ class Operations:
             fleet.fields(data, ("identity",))
             key = data.get("identity")
             require(isinstance(key, str) and key in self.c._adopted and not self.queue.active(), rf_guard.BAD)
-            self._save_control(action, source, witnesses={k: v for k, v in self.state["witnesses"].items() if k != key})
+            self._save_control(action, source, details=dict(targets=[key]), witnesses={k: v for k, v in self.state["witnesses"].items() if k != key})
             self.probes.forget(key)
             for n in (1, 2):
                 self.windows.pop((key, n), None)
@@ -833,12 +963,13 @@ class Operations:
         if action in ("save", "start"):
             return self.commit(data, source, action == "start")
         if action in ("confirm", "continue", "cancel"):
-            return self.queue.action(data.get("job"), action, data)
+            return self.queue.action(data.get("job"), action, data, source)
         if action in ("retry", "rollback"):
             return self.retry(data, action == "rollback")
         if action == "pause":
             require(type(data.get("paused")) is bool)
-            self._save_control(action, source, paused=data["paused"])
+            self._save_control(action, source, details=dict(outcome="paused" if data["paused"] else "resumed"),
+                               paused=data["paused"])
             self.windows.clear()
             self.generation += 1
             return dict(ok=True, paused=self.state["paused"])
@@ -850,6 +981,6 @@ class Operations:
                     and self.c._apply_status_locked(key) == "confirmed", BUSY)
             remaining = self.state["blocked"].copy()
             del remaining[key]
-            self._save_control(action, source, blocked=remaining)
+            self._save_control(action, source, details=dict(targets=[key], job=data["job"]), blocked=remaining)
             return dict(ok=True)
         raise ValueError("Unknown fleet action")

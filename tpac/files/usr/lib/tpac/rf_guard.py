@@ -228,7 +228,7 @@ class Witnesses:
             all_bindings = dict(ops.state["witnesses"])
             all_bindings[key] = {**witnesses, str(n): binding}
             validate_bindings(all_bindings, ops.c._adopted)
-            ops._save_control("pair_probe", "probe", witnesses=all_bindings)
+            ops._save_control("pair_probe", "probe", details=dict(targets=[key]), witnesses=all_bindings)
             self.forget(key)
             for i in (1, 2):
                 ops.windows.pop((key, i), None)

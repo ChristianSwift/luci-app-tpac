@@ -73,8 +73,11 @@ return view.extend({
 						box('stack',res.ssids.map(function (wlan) { return box('row tp-between',[
 							box('name',[wlan.ssid]),box('meta',[wlan.number === 1 ? '2.4 GHz' : '5 GHz',
 								wlan.vlan ? 'VLAN '+wlan.vlan : _('Untagged')])]); })),
+						res.first_led != null ? box('row',[_('LED after WLAN confirmation'),cards.badge(res.first_led ? _('On') : _('Off'),'blue')]) : '',
 						res.review ? box('muted',[_('Review membership')]) : '',
 						Object.keys(res.deferred).length ? box('muted',[_('Review remaining settings in AP groups after adoption.')]) : '',
+						Object.keys(res.deferred).some(function (path) { return path.startsWith('radio/'); }) ?
+							box('muted',[_('Radio changes require a separate trial.')]) : '',
 						error,box('row tp-modal-actions',[
 							E('button',{type:'button','class':'btn cbi-button',click:ui.hideModal},[_('Cancel')]),
 							E('button',{type:'button','class':'btn cbi-button cbi-button-action',click:ui.createHandlerFn(self,function () {

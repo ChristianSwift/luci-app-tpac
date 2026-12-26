@@ -149,6 +149,19 @@ class WifiNetwork:
     mac_mode: str = "off"
     mac_list: tuple[str, ...] = ()
 
+    def stored(self) -> dict:
+        """Keep the 0.3 wire-independent JSON format for legacy WLANs.
+
+        Never discard a non-default codec, an active policy, or a list that
+        the user saved while admission was off. Old readers must reject them.
+        """
+        fields = vars(self).copy()
+        if self.encoding == "utf-8":
+            del fields["encoding"]
+        if self.mac_mode == "off" and not self.mac_list:
+            del fields["mac_mode"], fields["mac_list"]
+        return fields
+
     def ssid_bytes(self) -> bytes:
         return ssid_octets(self.ssid, self.encoding)
 
@@ -566,7 +579,7 @@ class ProfileStore:
     def _save(self) -> None:
         raw = {
             "profiles": {
-                name: {slot_name: vars(network) for slot_name, network in slots.items()}
+                name: {slot_name: network.stored() for slot_name, network in slots.items()}
                 for name, slots in self._profiles.items()
             },
         }

@@ -40,10 +40,22 @@ function session(d, events) {
 			return box('number',[e.address+(e.link_local ? ' · '+_('Link-local') : '')]);
 		}))));
 	});
+	if (d.mobility?.transitions) output.push(box('row',[cards.badge(_('Last 10 minutes'),'neutral'),
+		_('Transitions')+' · '+d.mobility.transitions,_('Round trips')+' · '+d.mobility.returns,
+		d.mobility.cooldown ? _('Cooldown')+' · '+value(d.mobility.cooldown,'s') : '']));
 	if (events?.length) output.push(cards.heading(_('Connection transitions')),box('column',events.slice(-20).reverse().map(function (ev) {
+		var move = ['roam','band_change','reconnected','network_change'].includes(ev.event);
+		var measured = ev.interruption_ms == null ? _('Not measured') : ev.interruption_ms === 0 ?
+			_('No loss observed') : value(ev.interruption_ms,'ms');
+		var band = ev.radio ? f.band(ev.radio) : '';
+		if (ev.previous_radio && ev.previous_radio !== ev.radio && band) band = f.band(ev.previous_radio)+' → '+band;
 		return box('stack',[box('row tp-between',[timeline[ev.event] || _('Unknown'),box('number',[f.when(ev.timestamp)])]),
 			box('muted',[[ev.previous_ap && ev.ap !== ev.previous_ap ? (ev.previous_alias || ev.previous_ap)+' → '+(ev.ap_alias || ev.ap) : ev.ap_alias || ev.ap,
-				ev.ssid,ev.radio ? f.band(ev.radio) : ''].filter(Boolean).join(' · ')])]);
+				ev.ssid,band].filter(Boolean).join(' · ')]),
+			move && ev.previous_bssid && ev.bssid ? box('meta',['BSSID · '+ev.previous_bssid+' → '+ev.bssid]) : '',
+			move ? box('row',[ev.interval != null ? box('muted',[_('Event interval')+' · '+value(ev.interval,'s')]) : '',
+				box('muted',[_('Measured interruption')+' · '+measured]),
+				ev.probe_interval_ms ? box('muted',[_('Sample interval')+' · '+value(ev.probe_interval_ms,'ms')]) : '']) : '']);
 	})));
 	if (d.online && !d.disconnect_supported) output.push(box('muted',[_('Forced disconnect is not verified for this AP.')]));
 	else if (d.online && !d.disconnect_available && !d.disconnect)

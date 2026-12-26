@@ -4,7 +4,9 @@ cd "$(dirname "$0")/.."
 python3 -B tests/test_regressions.py
 python3 -B tests/test_radio.py
 python3 -B tests/test_operations.py
+python3 -B tests/verify_upgrade.py
 python3 -B tests/test_diagnostics.py
+python3 -B tests/test_roam_probe.py
 python3 -B tests/test_rf.py
 python3 -B tests/test_maintenance.py
 python3 -B tests/test_wireless_services.py

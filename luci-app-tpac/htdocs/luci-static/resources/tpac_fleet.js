@@ -18,7 +18,7 @@ var states = {
 	cancelled:_('Cancelled'), rolled_back:_('Rolled back'), failed:_('Failed'), paused:_('Paused'),
 	interrupted:_('Interrupted'), skipped:_('Skipped'), clock:_('Waiting for clock synchronization'),
 	confirmed:_('Confirmed'), led_trial:_('Testing LED'), busy:_('Busy'), local_policy:_('Individual timer or radio link'),
-	missing_report:_('No AP report'), applying:_('Applying'), restoring_tag:_('Restoring configuration tag'),
+	overridden:_('Higher priority rule'), missing_report:_('No AP report'), applying:_('Applying'), restoring_tag:_('Restoring configuration tag'),
 	cancelling:_('Cancelling'), recovering:_('Recovering'), rejoining:_('Reconnecting'),
 	controller_only:_('Controller settings only')
 };

@@ -125,6 +125,14 @@ function measurements(r) {
 			E('strong',{},[readMetric(item)+(anonymous && item.state === 'fresh' ? ' BSS' : '')]),box('muted',[
 			[sensorName(item.source),item.at ? f.when(item.at) : '',item.window ? item.count+' · '+item.window+' s' : ''].filter(Boolean).join(' · ') || '—'])]);
 	});
+	var coverage = r.channel_window;
+	if (coverage) {
+		details.unshift(box('op-line',[_('Comparable channels'),E('strong',{},[coverage.covered+' / '+coverage.required]),
+			box('muted',[coverage.missing.length ? _('Missing channels')+' · '+coverage.missing.join(', ') :
+				coverage.neighbors ? _('Same survey window') : _('Neighbor scan missing')])]));
+		if (coverage.ap_current && coverage.missing.length)
+			details.splice(1,0,box('muted',[_('The AP reports its current channel. Comparing candidates requires one complete survey.')]));
+	}
 	if (scan?.channels?.length) details.push(f.more(_('AP scan report')+' · '+f.when(scan.at), [
 		box('muted',[_('The AP reports a raw load value without a confirmed unit.')])
 	].concat(scan.channels.map(function (item) {

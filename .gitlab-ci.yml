@@ -16,6 +16,9 @@ default:
 
 .build:
   stage: build
+  variables:
+    GIT_DEPTH: "0"  # Exercise the tagged 0.3 readers in the upgrade gate.
+    GIT_FETCH_EXTRA_FLAGS: "--prune --tags --quiet"
   image: node:22-bookworm
   interruptible: true
   timeout: 15m

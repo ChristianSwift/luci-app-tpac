@@ -147,6 +147,25 @@ def candidate_pool(row):
             for key in ("channel", "power")}
 
 
+def channel_window(row, policy, sample, now, native):
+    """Count comparable 20 MHz readings. Never fill survey holes from AP telemetry."""
+    desired = row.get("desired") or {}
+    current = desired.get("channel") or (row.get("observed") or {}).get("channel")
+    width = desired.get("width")
+    if not current or width not in (20, 40, 80, 160):
+        return None
+    options = candidate_pool(row)["channel"]
+    if policy.get("channels"):
+        options = [v for v in options if v in policy["channels"]]
+    required = {sub for ch in [current] + options if ch > 0 for sub in block(row["radio_id"], ch, width)}
+    fresh = bool(sample and 0 <= now - sample["at"] < MAX_AGE)
+    busy = sample.get("busy", {}) if fresh else {}
+    missing = sorted(ch for ch in required if str(ch) not in busy)
+    return dict(required=len(required), covered=len(required)-len(missing), missing=missing,
+                neighbors=fresh and sample.get("neighbors") is not None,
+                ap_current="busy" in native.get("current", {}), source=sample["source"] if fresh else None)
+
+
 def choose(row, policy, data, now, peers, prediction=None):
     """Rank observed costs and opt-in spatial risks without synthesizing a scan."""
     rid = row["radio_id"]

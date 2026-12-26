@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import uuid
 
-from . import fleet, floorplans, jobs, planning
+from . import audit, fleet, floorplans, jobs, planning
 from .fleet import require
 
 CONFLICTS = (planning.STALE, jobs.EXPIRED, jobs.NOT_RUNNING, jobs.KEY_REUSED, jobs.BUSY,
@@ -31,14 +31,16 @@ def dispatch(ops, method, suffix, data, query):
                 # rpcd appends session metadata to calls made through LuCI.
                 # Never send it to the planner, audit log or stored project.
                 payload = {k: v for k, v in data.items() if k != "ubus_rpc_session"}
-                return ops.request("floorplan_" + parts[2], payload, "luci")
+                return ops.request("floorplan_" + parts[2], payload, audit.origin(data) if parts[2] == "update" else "luci")
     if suffix == "operations":
         if method == "GET":
             return ops.request("status")
         if method == "POST":
             action, payload = data.get("action"), data.get("payload", {})
             require(isinstance(payload, dict) and isinstance(action, str) and not action.startswith("floorplan"))
-            return ops.request(action, payload, "luci")
+            source = audit.origin(data) if action in ("save", "start", "pause", "confirm", "continue", "cancel",
+                                                     "acknowledge", "unpair_probes", "ap_maintenance") else "luci"
+            return ops.request(action, payload, source)
     if suffix == "radio/measurements" and method == "POST":
         return ops.request("ingest", data)
     if suffix in ("radio/measurements", "radio/capabilities", "optimization/history") and method == "GET":

@@ -164,13 +164,13 @@ def validate(config, adopted, profiles):
                 validate_layer(item, profiles)
                 continue
             group = bucket == "groups"
-            fields(item, ("name", "settings", "members", "auto_model", "bind_on_adopt") if group else
+            fields(item, ("name", "settings", "members", "auto_model", "bind_on_adopt", "led_on_adopt") if group else
                    ("name", "settings", "model", "firmware"))
             name = label(item.get("name")).casefold()
             require(name not in names, "Duplicate group or template name")
             names.add(name)
             if group:
-                require(type(item.get("bind_on_adopt", False)) is bool)
+                require(all(type(item.get(flag, False)) is bool for flag in ("bind_on_adopt", "led_on_adopt")))
                 new = set(selection(item.setdefault("members", []), adopted, 512))
                 require(not members.intersection(new), "An access point may belong to only one group")
                 members.update(new)

@@ -219,6 +219,8 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(cap["slots"]["1"]["assigned"], [2,3])
         self.assertEqual(self.api("diagnostics", action="ssid_size",
                                   payload=dict(ssid="中"*16, encoding="gbk"))["bytes"], 32)
+        preview = self.api("diagnostics", action="ssid_size", payload=dict(ssid="访客", encoding="gbk"))
+        self.assertEqual((preview["hex"], preview["utf8_bytes"]), ("b7c3bfcd", 6))
         self.assertFalse(self.api("diagnostics", action="ssid_size",
                                   payload=dict(ssid="中"*17, encoding="gbk"))["valid"])
         with self.assertRaises(ApiError):

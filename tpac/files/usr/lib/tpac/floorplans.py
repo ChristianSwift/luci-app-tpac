@@ -224,7 +224,7 @@ def update(ops, data, source):
         candidate[key] = dict(copy.deepcopy(value), id=key, revision=seq, updated=int(time.time()))
         require(len(candidate) <= 8 and size(candidate) <= MAX_TOTAL, "Wireless plan storage is full")
     ops._save_control("floorplan_delete" if remove else "floorplan_sync", source,
-                      floorplans=candidate, floorplan_seq=seq)
+                      details=dict(resources=["floorplans/" + key]), floorplans=candidate, floorplan_seq=seq)
     ops.generation += 1
     ops.windows.clear()
     ops.due.clear()

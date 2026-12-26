@@ -64,4 +64,15 @@ const save = () => fields.find(n => n.children === 'Save and apply').click();
     await save();
     const rule = {encoding:'gbk',mac_mode:'deny',mac_list:[mac]};
     assert.deepEqual(calls.pop(),['profile_options','Lab',{wlans:{radio1_wlan1:rule,radio2_wlan2:rule}}]);
+    fields.length = 0;
+    const custom = {radio1_wlan1:{...wlans.radio1_wlan1,mac_mode:'allow',mac_list:[mac]},
+        radio2_wlan2:{...wlans.radio2_wlan2,mac_mode:'deny',mac_list:[mac]}};
+    moduleUI.open({}, {name:'Lab',wlans:custom}, [], () => {},'radio2_wlan2');
+    assert.equal(fields.find(n=>n['aria-label']==='Wireless network').value,'1');
+    const policies = fields.filter(n => n.name === 'mac_mode');
+    assert.equal(policies.length,2);
+    policies[1].value = 'off';
+    policies[1].change();
+    await save();
+    assert.deepEqual(calls.pop(),['profile_options','Lab',{wlans:{radio2_wlan2:{mac_mode:'off',mac_list:[mac]}}}]);
 })().catch(e => { console.error(e); process.exitCode = 1; });

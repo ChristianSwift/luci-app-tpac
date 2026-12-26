@@ -10,7 +10,7 @@ import copy
 import time
 import uuid
 
-from . import fleet, planning
+from . import audit, fleet, planning
 from .fleet import require
 from .planning import STALE, UNAVAILABLE
 from .radio_manager import BUSY
@@ -107,9 +107,14 @@ class Queue:
         rows.sort(key=lambda x: x["identity"] != pilot)
         stamp = int(time.time())
         job = dict(id=uuid.uuid4().hex, preview=plan["id"], key=request_id, pilot=pilot,
-                   created=stamp, updated=stamp, source=source, mode=plan["mode"],
+                   created=stamp, updated=stamp, mode=plan["mode"], **audit.fields(source),
                    revision=self.ops.rev, rows=rows, current=None, state="queued",
                    private=private, time_limit=plan["expires"])
+        parent = preview.get("parent_job")
+        if parent:
+            job["parent_job"] = parent
+        action = ("rollback" if plan["mode"] == "rollback" else "retry") if parent else "start"
+        self.ops._audit(action, source, targets=ready, job=job["id"], outcome="queued", parent_job=parent)
         self.jobs.insert(0, job)
         del self.jobs[MAX_HISTORY:]
         self.ops.save()
@@ -145,6 +150,7 @@ class Queue:
         for row in job["rows"]:
             if row["state"] == "ready":
                 row["state"] = "skipped"
+        self.ops._outcome(job["id"], state)
         self._event(job, state, reason)
 
     def _next(self, job):
@@ -320,13 +326,17 @@ class Queue:
         else:
             self.c._led_desired[key] = value
 
-    def action(self, jid, action, data):
+    def action(self, jid, action, data, source="isapi"):
         job = self.find(jid)
         require(job is self.active(), NOT_RUNNING)
         row = self._row(job)
         key = row["identity"]
         require(data.get("identity") == key and type(data.get("index")) is int and data["index"] == job["index"], STALE)
+        def accepted():
+            self.ops._audit(action, source, job=jid, targets=[key], outcome="accepted")
+
         if action == "cancel":
+            accepted()
             job["cancel"] = True
             if job["state"] == "pilot_check":
                 self._close(job, "cancelled")
@@ -335,6 +345,7 @@ class Queue:
         elif action == "continue":
             require(job["state"] == "pilot_check", NOT_RUNNING)
             require(data.get("checked") is True, VERIFY)
+            accepted()
             self._next(job)
         elif action == "confirm":
             require(job["state"] in ("confirming", "verify"), NOT_RUNNING)
@@ -345,8 +356,10 @@ class Queue:
                 require(trial and trial["phase"] == "confirming", NOT_RUNNING)
                 with self._writer(key):
                     self.c.radio_action(key, dict(action="confirm", token=trial["token"]))
+                accepted()
                 self._event(job, "committing")
             else:
+                accepted()
                 self._done(job, row)
         else:
             raise ValueError(NOT_RUNNING)

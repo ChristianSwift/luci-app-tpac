@@ -188,7 +188,8 @@ def apply(ops, data, source):
                 else:
                     policies.pop(key, None)
                 try:
-                    ops._save_control("ap_maintenance", source, ap_maintenance=policies)
+                    ops._save_control("ap_maintenance", source, details=dict(targets=[key], outcome=status),
+                                      ap_maintenance=policies)
                 except (OSError, ValueError):
                     status = "unsaved"
             title = {"confirmed": "AP accepted connection settings", "failed": "AP rejected connection settings",

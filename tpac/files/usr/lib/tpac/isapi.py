@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import event_history, firmware, product, fleet_api, diagnostics
+from . import audit, event_history, firmware, product, fleet_api, diagnostics
 from . import firmware_http
 from . import wifi_profile as wp
 from .client_names import ClientNameStore
@@ -230,9 +230,12 @@ class IsapiApp:
                 if detail:
                     client["identification"] = detail
                 histories = snapshot.get("history", {})
+                events = self.controller.history(500)["events"] if hasattr(self.controller, "history") else []
+                now = int(time.time())
+                session = diagnostics.detail(client, now, self.controller)
+                session["mobility"] = diagnostics.mobility_guard(events, mac, now)
                 result = {"client": client, "history": histories.get(mac, []),
-                          "diagnostics": diagnostics.detail(client, int(time.time()), self.controller),
-                          "timeline": diagnostics.timeline(self.controller.history(500)["events"], mac) if hasattr(self.controller, "history") else []}
+                          "diagnostics": session, "timeline": diagnostics.timeline(events, mac)}
                 if detail and detail.get("profile"):
                     members = sorted(key for key, row in snapshot["details"].items()
                                      if row.get("profile") == detail["profile"])
@@ -298,14 +301,14 @@ class IsapiApp:
             if not identity.strip():
                 raise ApiError(400, "bad_request", "AP identity is required")
             try:
-                self.controller.adopt_or_raise(identity, data.get("group") or None, data.get("preview"))
+                self.controller.adopt_or_raise(identity, data.get("group") or None, data.get("preview"), audit.origin(data))
             except ValueError as exc:
                 raise ApiError(400, "bad_request", str(exc)) from exc
             return 200, {"ok": True, "identity": identity}
         if route == f"{PREFIX}/forget" and method == "POST":
             identity = str(data.get("identity", "")).lower()
             try:
-                self.controller.forget_or_raise(identity)
+                self.controller.forget_or_raise(identity, audit.origin(data))
             except ValueError as exc:
                 raise ApiError(400, "bad_request", str(exc)) from exc
             return 200, {"ok": True, "identity": identity}

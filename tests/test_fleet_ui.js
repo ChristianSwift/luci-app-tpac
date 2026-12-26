@@ -106,3 +106,28 @@ assert.equal(entries[0].active,false);
 assert.match(entries[0].search,/hall.*task0.*a1/);
 assert.equal(entries[1].active,true);
 assert.equal(entries[2].issue,true);
+
+// Evaluate exactly the schedule cards used by settings, with the old AP-wide
+// timer present as a decoy. No additional methods are exported to LuCI.
+const internals = new Function('baseclass','cards','f','_',fs.readFileSync(
+    base+'htdocs/luci-static/resources/tpac_tasks.js','utf8').replace(
+    'return baseclass.extend({mount:', 'return baseclass.extend({timers,compatibility,mount:'))(
+    {extend:o=>o},cards,{when:String,badge:s=>'state/'+s,button:x=>x,parts:a=>a},s=>s);
+const schedule = {group:'g',days:[0],enabled:true,on:true};
+const rendered = internals.timers({
+    devices:[{identity:'a1',name:'Hall',timer:{state:'confirmed',at:99}}],
+    config:{groups:{g:{members:['a1']}},schedules:{am:{...schedule,name:'Morning'},pm:{...schedule,name:'Evening'}}},
+    timers:{am:{active:true,results:{a1:{state:'clock',last_success:72}}},pm:{active:false,results:{}}},clock_ready:false
+},()=>{});
+const cardsByTime = rendered.children[1].children;
+assert.match(JSON.stringify(cardsByTime[1]),/state\/clock.*Last applied.*72/);
+assert.match(JSON.stringify(cardsByTime[2]),/Not run yet/);
+assert.doesNotMatch(JSON.stringify(cardsByTime),/state\/confirmed/);
+const migration = JSON.stringify(internals.compatibility({review:['admission','encoding','slot8'],pending:true}));
+assert.match(migration,/MAC access rules/);
+assert.match(migration,/GBK/);
+assert.match(migration,/Finish active trials/);
+const audited = taskModule.records({devices:[{identity:'aa',name:'Lobby'}],jobs:[],
+    audit:[{at:200,source:'luci',operator:'admin',revision:12,targets:['aa'],action:'confirm',job:'abcd1234',outcome:'accepted'}]},()=>{});
+assert.match(audited[0].details,/LuCI.*admin.*r12.*abcd1234.*Lobby.*Accepted/);
+assert.ok(audited[0].search.includes('admin'));

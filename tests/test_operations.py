@@ -418,6 +418,109 @@ class Fleet(unittest.TestCase):
         self.assertEqual([len(s._push_queue) for s in c._sessions.values()], [1, 3, 1])
         self.assertEqual(self.ops.state["jobs"][0]["state"], "completed")
 
+    def test_schedule_history_is_per_window_and_ap(self):
+        def edit(sid, h):
+            return dict(kind="schedules", id=sid, value=dict(name=sid, group="west", enabled=True,
+                        days=[0], on=True, start=f"{h:02}:00", stop=f"{h+1:02}:00"))
+        self.save(self.group(), edit("am", 8), edit("pm", 18))
+        at = datetime(2026, 12, 21, 8, 15)
+        self.ops._timers(at)
+        with mock.patch.object(self.ops, "save") as save:
+            self.ops._timers(at)
+            save.assert_not_called()
+        data = self.ops.snapshot()["timers"]
+        self.assertEqual(data["am"]["results"][self.key]["last_success"], int(at.timestamp()))
+        self.assertFalse(data["pm"]["results"])
+        self.ops._clock_ready = lambda: False
+        self.ops._timers(at)
+        restored = make_controller(self.fixture.state).operations
+        result = restored.state["schedule_results"]["am"][self.key]
+        self.assertEqual((result["state"], result["last_success"]), ("clock", int(at.timestamp())))
+        self.ops._clock_ready = lambda: True
+        self.ops._timers(at.replace(hour=9))
+        result = self.ops.state["schedule_results"]["am"][self.key]
+        self.assertTrue(result["restoring"])
+        self.assertGreater(result["last_restore"], result["last_success"])
+        self.ops._timers(at.replace(hour=18))
+        self.assertIn(self.key, self.ops.state["schedule_results"]["pm"])
+        self.save(edit("am", 7))
+        self.assertNotIn("am", self.ops.state["schedule_results"])
+        self.save(dict(kind="schedules", id="pm", remove=True))
+        self.ops._timers(at)
+        self.assertFalse(self.ops.state["timers"])
+        self.assertFalse(self.ops.state["schedule_results"])
+
+    def test_enrollment_led_waits_once_and_preserves_radio_review(self):
+        group = self.group(led=False, radios={"1": {"channel": 6}})
+        group["value"].update(auto_model=radio.MODEL[0], members=[], led_on_adopt=True)
+        self.save(group)
+        self.c._adopted.discard(self.key)
+        dry = self.call("enrollment", identity=self.key)
+        self.assertIs(dry["first_led"], False)
+        self.assertNotIn("led", dry["deferred"])
+        self.c.adopt(self.key, preview=dry["preview"])
+        with mock.patch.object(self.c, "_send_led", return_value=True) as send:
+            with mock.patch.object(self.c, "_apply_status_locked", return_value="pending"):
+                self.ops._apply_first_led()
+                send.assert_not_called()
+            with mock.patch.object(self.c, "_apply_status_locked", return_value="confirmed"):
+                self.ops._apply_first_led()
+                self.ops._apply_first_led()
+                send.assert_called_once_with(self.key, False)
+                self.c._set_led(self.key, "off")
+                self.ops._apply_first_led()
+        self.assertFalse(self.ops._first_led)
+        self.assertIs(self.c._led_desired[self.key], False)
+        self.assertEqual(self.ops.state["enroll"][self.key], "preview")
+        self.assertEqual(self.ops.state["tracking"][self.key]["led"], dict(base=True, value=False))
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
+        self.c.forget(self.key)
+        self.assertIsNone(self.call("enrollment", identity=self.key, group="west")["first_led"])
+
+    def test_group_led_never_overrides_a_timer_or_manual_change(self):
+        group = self.group(led=False)
+        group["value"].update(auto_model=radio.MODEL[0], members=[], led_on_adopt=True)
+        self.save(group)
+        self.c._adopted.discard(self.key)
+        self.c._policies[self.key] = {"timer": True}
+        self.assertIsNone(self.call("enrollment", identity=self.key)["first_led"])
+        del self.c._policies[self.key]
+        self.c.adopt(self.key)
+        self.assertIn(self.key, self.ops._first_led)
+        self.c._led_desired[self.key] = True
+        with mock.patch.object(self.c, "_send_led") as send:
+            self.ops._apply_first_led()
+            send.assert_not_called()
+        self.assertFalse(self.ops._first_led)
+        self.assertEqual(self.ops.state["enroll"][self.key], "preview")
+
+    def test_authenticated_audit_tracks_job_and_never_client_claims(self):
+        sid = "b"*32
+        plan = self.preview(self.group(led=False))
+        output = mock.Mock(stdout=b'{"values":{"username":"tester"}}')
+        with mock.patch("tpac.audit.subprocess.run", return_value=output):
+            job = self.api("POST", "operations", action="start", ubus_rpc_session=sid, operator="forged",
+                           payload=dict(preview=plan["id"], key="do-not-log", operator="forged"))
+        self.assertEqual((job["source"], job["operator"]), ("luci", "tester"))
+        saved, started = self.ops.state["audit"][-2:]
+        self.assertEqual(saved["resources"], ["groups/west"])
+        self.assertEqual((saved["operator"], started["operator"]), ("tester", "tester"))
+        self.assertEqual(started["targets"], [self.key])
+        self.assertEqual(started["job"], job["id"])
+        self.c._set_led(self.key, "off")
+        self.ops.tick()
+        self.assertEqual(started["outcome"], "completed")
+        undo = self.call("rollback", revision=self.ops.rev, job=job["id"])
+        new = self.start(undo, "undo")
+        self.assertEqual(new["parent_job"], job["id"])
+        self.assertEqual(self.ops.state["audit"][-1]["action"], "rollback")
+        self.api("POST", "operations", action="pause", ubus_rpc_session="invalid", operator="forged",
+                 payload=dict(paused=True, operator="forged"))
+        self.assertEqual(self.ops.state["audit"][-1]["operator"], "isapi")
+        audit = json.dumps(self.ops.state["audit"])
+        for secret in (sid, "do-not-log", "forged"):
+            self.assertNotIn(secret, audit)
+
     def test_led_schedule_midnight_and_precedence(self):
         schedule = dict(name="Night", group="west", enabled=True, on=False, days=[6],
                         start="22:00", stop="07:00")
@@ -531,6 +634,22 @@ class Fleet(unittest.TestCase):
         self.c.adopt(other)
         self.assertNotIn("Lobby", self.c._device_profile[other])
         self.assertEqual(self.ops.state["enroll"][other], "review")
+
+    def test_channel_window_does_not_mix_sources(self):
+        row = dict(radio_id=1, desired=dict(channel=1, width=20), allowed=dict(channel=[1,6,11]))
+        native = dict(current=dict(busy=65))
+        data = dict(at=10, source="survey", neighbors=[], busy={"6":0, "11":25})
+        check = lambda: tuning.channel_window(row, {}, data, 15, native)
+        self.assertEqual(check()["missing"], [1])
+        self.assertTrue(check()["ap_current"])
+        data["busy"]["1"] = 0
+        self.assertEqual(check()["covered"], 2)
+        with mock.patch.dict(radio.VERIFIED[1], channel=[1,6,11]):
+            self.assertEqual(check()["covered"], 3)
+            self.assertEqual(tuning.channel_window(row, {"channels":[6]}, data, 15, native)["required"], 2)
+        self.assertEqual(tuning.channel_window(row, {}, data, 10+tuning.MAX_AGE, native)["covered"], 0)
+        row.update(radio_id=2, desired=dict(channel=36, width=80), allowed=dict(channel=[36,40,44,48]))
+        self.assertEqual(check()["missing"], [36,40,44,48])
 
     def test_editor_and_solver_share_verified_candidates(self):
         row = self.call("status")["devices"][0]["radios"][0]

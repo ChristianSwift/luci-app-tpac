@@ -8,6 +8,8 @@ import re
 LIMIT = 500
 # Read only the tail, even on devices with multi-megabyte rotated journals.
 TAIL_BYTES = 512 * 1024
+LINK_EVENTS = ("client_connect", "client_transition", "client_roam", "sta_disassoc")
+LINK_METRICS = ("bssid", "previous_bssid", "interruption_ms", "probe_interval_ms")
 _FIELDS = {
     "ap_model": ("model",),
     "client_transition": ("ap", "previous_radio", "radio", "previous_ssid", "ssid"),
@@ -16,7 +18,7 @@ _FIELDS = {
     "fleet_timer": ("schedule", "to"),
     "client_connect": ("ap", "ssid", "radio"),
     "client_admission_denied": ("ap", "ssid", "radio", "wlan"),
-    "client_roam": ("ap", "previous_ap", "ssid", "radio"),
+    "client_roam": ("ap", "previous_ap", "ssid", "radio", "previous_radio", "previous_ssid"),
     "client_ip": ("ap", "ip"),
     "sta_disassoc": ("ap", "ssid", "radio"),
     "led_changed": ("to",),
@@ -40,7 +42,10 @@ def entry(row):
         return None
     source = row.get("data")
     source = source if isinstance(source, dict) else {}
-    data = {k: source[k] for k in _FIELDS.get(kind, ())
+    fields = _FIELDS.get(kind, ())
+    if kind in LINK_EVENTS or kind == "client_evidence":
+        fields += LINK_METRICS
+    data = {k: source[k] for k in fields
             if type(source.get(k)) is int or isinstance(source.get(k), str) and len(source[k]) <= 128}
     if kind == "config_failed" and row.get("title") == "Dual-band radio verification failed":
         data["radio_check"] = True
@@ -53,13 +58,19 @@ def entry(row):
             epoch = int(wall.timestamp())
     except (ValueError, OSError, OverflowError):
         return None
-    return {"time": stamp, "timestamp": epoch, "identity": identity, "event": kind, "data": data}
+    clean = {"time": stamp, "timestamp": epoch, "identity": identity, "event": kind, "data": data}
+    if isinstance(row.get("_link"), str) and re.fullmatch("[0-9a-f]{32}", row["_link"]):
+        clean["_link"] = row["_link"]
+    return clean
 
 
 def restore(state: Path | None):
     rows = deque(maxlen=LIMIT)
     if state is None:
         return rows
+    # Late station measurements only enrich their matching transition. They
+    # do not consume an event slot or reveal the live association token.
+    pending = {}
     for name in ("tpac-events.jsonl", "tpac-events.jsonl.1"):
         try:
             with (state / name).open("rb") as stream:
@@ -78,6 +89,13 @@ def restore(state: Path | None):
             except (ValueError, RecursionError):
                 continue
             if event:
+                ref = (event["identity"], event.get("_link"))
+                if event["event"] == "client_evidence":
+                    if ref[1] and len(pending) < LIMIT:
+                        pending.setdefault(ref, event["data"])
+                    continue
+                if event["event"] in LINK_EVENTS and ref in pending:
+                    event["data"].update(pending.pop(ref))
                 rows.appendleft(event)
             if len(rows) == LIMIT:
                 return rows

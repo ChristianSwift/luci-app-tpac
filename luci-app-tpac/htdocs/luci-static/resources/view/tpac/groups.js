@@ -140,6 +140,7 @@ function edit(data, kind, target, selected, seed) {
 		models.map(function (m) { return [m,m]; })),group ? row.auto_model : row.model);
 	var firmware = E('input',{type:'text',maxlength:128,placeholder:_('Any firmware')});
 	var initial = f.check(_('Bind wireless profiles on first adoption'),row.bind_on_adopt);
+	var led = f.check(_('Apply group LED after the first WLAN confirmation'),row.led_on_adopt);
 	firmware.value = row.firmware || '';
 	var checks = [], content = [], assigned = new Map();
 	var targets = data.devices.filter(function (d) {
@@ -161,7 +162,8 @@ function edit(data, kind, target, selected, seed) {
 			assigned.forEach(function (el) { el.hidden = !el.textContent.toLowerCase().includes(find.value.toLowerCase()); });
 		});
 		content.push(f.more(_('Group members'),[find,box('op-choices',items)],true),
-			field(_('Newly adopted APs'),modelChoice), initial);
+			f.more(_('First adoption'),[field(_('Newly adopted APs'),modelChoice),initial,led,
+				box('muted',[_('Radio changes require a separate trial.')])],!!(row.auto_model || row.bind_on_adopt || row.led_on_adopt)));
 	}
 	if (model) content.push(box('op-grid',[field(_('Model'),modelChoice),field(_('Firmware'),firmware)]));
 	var editor = settingsEditor(data,group || model ? row.settings || {} : row,targets);
@@ -177,6 +179,7 @@ function edit(data, kind, target, selected, seed) {
 					.map(function (c) { return c[0]; }), settings:item};
 				if (modelChoice.value) item.auto_model = modelChoice.value;
 				if (initial.input.checked) item.bind_on_adopt = true;
+				if (led.input.checked) item.led_on_adopt = true;
 			}
 			if (model && !remove) {
 				item = {name:title.value.trim(),model:modelChoice.value,settings:item};
@@ -271,7 +274,10 @@ return view.extend({
 						box('row',[pick,cards.productImage(d),box('stack',[box('name',[d.name]),box('meta',[d.source_ip || d.identity])])]),
 						box('column',[box('row',[cards.badge(d.connected ? _('Online') : _('Offline'),d.connected ? 'good' : 'neutral'),
 							d.enrollment === 'review' ? cards.badge(_('Review membership'),'warn') : '',
-							d.enrollment === 'preview' ? cards.badge(_('Settings pending review'),'warn') : '',
+							d.enrollment === 'led_pending' ? cards.badge(_('Waiting for LED report'),'neutral') : '',
+							d.enrollment === 'preview' ? btn(_('Review settings'),function () {
+								return f.preview(data,[],[d.identity]);
+							},'cbi-button-action') : '',
 							d.blocked ? f.link('logs',_('Check recovery'),d.blocked) : '']),
 							box('muted',[d.profiles.map(function (p) { return p === 'default' ? _('Default profile') : p; }).join(' · ')]),
 							f.inheritance(d,cfg)]),

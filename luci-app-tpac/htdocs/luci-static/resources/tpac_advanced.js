@@ -31,6 +31,7 @@ function ssidField(input, caption, value) {
 	var count = E('small', { 'class': 'tp-muted tp-number', 'aria-live': 'polite' });
 	var note = E('small', { 'class': 'tp-muted tp-encoding-hint', role: 'status' },
 		[_('Some devices cannot find GBK networks. Use UTF-8 unless your clients require GBK.')]);
+	var wire = E('small', { 'class': 'tp-muted tp-number', style: 'overflow-wrap:anywhere' });
 	var timer, revision = 0;
 	input.maxLength = 32;
 	encoding.name = 'encoding';
@@ -42,6 +43,7 @@ function ssidField(input, caption, value) {
 	function update() {
 		var ssid = input.value, ticket = ++revision;
 		note.hidden = encoding.value !== 'gbk';
+		wire.hidden = true;
 		clearTimeout(timer);
 		if (!ssid || encoding.value === 'utf-8') return display(new TextEncoder().encode(ssid).length);
 		count.textContent = '…';
@@ -49,7 +51,13 @@ function ssidField(input, caption, value) {
 		// exact byte count, ignoring answers to superseded keystrokes.
 		timer = setTimeout(function () {
 			inspect('ssid_size', { ssid: ssid, encoding: 'gbk' }).then(function (res) {
-				if (ticket === revision) display(res.ok ? res.bytes : null);
+				if (ticket !== revision) return;
+				display(res.ok ? res.bytes : null);
+				if (res.ok && res.valid && res.hex) {
+					wire.textContent = _('Configured SSID bytes')+' · '+res.hex.match(/../g).join(' ').toUpperCase()+
+						' · UTF-8 '+_('%s bytes').format(res.utf8_bytes+' / 32');
+					wire.hidden = false;
+				}
 			}).catch(function () { if (ticket === revision) count.textContent = _('Unreachable'); });
 		}, 220);
 	}
@@ -60,7 +68,7 @@ function ssidField(input, caption, value) {
 		node: E('div', { 'class': 'tp-ssid-row' }, [
 			E('label', { 'class': 'tp-stack' }, [
 				E('span', { 'class': 'tp-row tp-between' }, [caption, count]), input
-			]), encoding, note
+			]), encoding, note, wire
 		]),
 		encoding: encoding,
 		patch: function (row, saved) {
@@ -82,9 +90,10 @@ function admission(w, radios, members) {
 	var status = E('div', { 'class': 'tp-muted', 'aria-live': 'polite' });
 	var warning = E('div', { role: 'alert', 'class': 'tp-problem' });
 	var editing = E('div', { 'class': 'tp-stack' }, [explanation, field(_('One MAC per line'), entries), status]);
+	var keep = check(true), saved = field(_('Keep the saved list when disabled'),keep);
 	var panel = E('details', { 'class': 'tp-access' }, [
 		E('summary', {}, [_('MAC admission'), title]),
-		E('div', { 'class': 'tp-stack' }, [field(_('Access policy'), mode), warning, editing])
+		E('div', { 'class': 'tp-stack' }, [field(_('Access policy'), mode), warning, saved, editing])
 	]);
 	function read() {
 		var setting = mode.value, addresses = entries.value.toLowerCase().split(/[,，\s]+/).filter(Boolean);
@@ -92,11 +101,12 @@ function admission(w, radios, members) {
 		var blocked = members().some(function (d) { return !d.wlan_features?.mac_acl; });
 		mode.disabled = blocked && setting === 'off';
 		editing.hidden = setting === 'off';
+		saved.hidden = !editing.hidden || !w.mac_list?.length;
 		title.textContent = modes[setting] + (editing.hidden ? '' : ' · ' + addresses.length);
 		if (editing.hidden) {
 			warning.className = 'tp-muted';
 			warning.textContent = blocked ? _('MAC admission is not verified for this AP') : '';
-			return { mac_mode: 'off', mac_list: [] };
+			return { mac_mode: 'off', mac_list: keep.checked ? (w.mac_list || []) : [] };
 		}
 		var allow = setting === 'allow';
 		explanation.textContent = (allow ? _('Only listed clients may join.') : _('Listed clients cannot join.')) +
@@ -134,7 +144,7 @@ function admission(w, radios, members) {
 			var result = read();
 			if (result.error) throw Error(result.error);
 			if (result.mac_mode !== (w.mac_mode || 'off') ||
-				(result.mac_mode !== 'off' && result.mac_list.join() !== (w.mac_list || []).join())) {
+				result.mac_list.join() !== (w.mac_list || []).join()) {
 				patch.mac_mode = result.mac_mode;
 				patch.mac_list = result.mac_list;
 			}
@@ -199,7 +209,9 @@ function editor(profile, slots, legacy, members) {
 		general.push(field(_('Enable %s').format(item.band.replace('GHz', ' GHz')), node));
 		return node;
 	});
-	if (slots.length === 1 && !profile.builtin)
+	if (slots.length === 1 && !profile.builtin && !Object.values(profile.wlans).some(function (other) {
+		return other.ssid === w.ssid && other.band !== w.band;
+	}))
 		general.push(field(_('Enable %s').format(w.band === '2.4GHz' ? '5 GHz' : '2.4 GHz'), extend));
 	initial.ssid = w.ssid;
 	inputs.ssid = E('input', { name: 'ssid', type: 'text', value: w.ssid, required: true });
@@ -305,10 +317,16 @@ return baseclass.extend({
 		});
 		Object.keys(profile.wlans).forEach(function (slot) {
 			var w = profile.wlans[slot];
-			if (!groups.has(w.ssid)) groups.set(w.ssid, []);
-			groups.get(w.ssid).push(slot);
+			// The same visible SSID can have distinct access policies or
+			// encodings. Only combine fields that can be safely edited together.
+			var signature = JSON.stringify(Object.keys(w).sort().filter(function (k) {
+				return !['band','enabled','ssid_bytes'].includes(k);
+			}).map(function (k) { return [k,w[k]]; }));
+			if (!groups.has(signature)) groups.set(signature, []);
+			groups.get(signature).push(slot);
 		});
-		groups.forEach(function (slots, ssid) {
+		groups.forEach(function (slots) {
+			var ssid = profile.wlans[slots[0]].ssid;
 			if (slots.includes(selectedSlot)) initial = editors.length;
 			choices[editors.length] = ssid + ' · ' + slots.map(function (slot) {
 				return profile.wlans[slot].band.replace('GHz', ' GHz');

@@ -14,7 +14,7 @@ import statistics
 import time
 from pathlib import Path
 
-from . import fleet, slot_limits, wifi_profile as wp
+from . import event_history, fleet, slot_limits, wifi_profile as wp
 from .client_disconnect import STALE_CLIENT, UNAVAILABLE, BUSY
 from .fleet import require
 from .tuning import number
@@ -22,9 +22,10 @@ from .tuning import number
 INVALID = "Invalid diagnostics request"
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 METRICS = ("rx_rate_mbps", "tx_rate_mbps", "rx_bytes", "tx_bytes", "bssid")
-EVENTS = ("client_connect", "client_roam", "client_transition", "sta_disassoc")
+EVENTS = event_history.LINK_EVENTS
 COLUMNS = ("timestamp", "event", "mac", "ap", "previous_ap", "ssid", "radio", "vlan", "ip", "ipv6",
-           "rssi", "signal_at", "online_seconds", "bssid", "rx_rate_mbps", "tx_rate_mbps", "rx_bytes", "tx_bytes")
+           "rssi", "signal_at", "online_seconds", "bssid", "rx_rate_mbps", "tx_rate_mbps", "rx_bytes", "tx_bytes",
+           "previous_radio", "previous_bssid", "interval", "interruption_ms", "probe_interval_ms")
 GATED = ("disconnect", "accounting", "gbk", "extra_slots", "igmp", "mac_acl", "802.11k", "802.11v",
          "802.11r", "steering", "balancing", "autonomous", "keepalive", "offline_mode")
 
@@ -69,11 +70,13 @@ def delta(previous, sample):
 
 class StationReadings:
     """An optional external observer. Never allocate shared uplink bytes to a station."""
-    def __init__(self):
+    def __init__(self, observe=None):
         self.latest = {}
+        self.observe = observe
 
     def add(self, sample, devices, now, *, probe=False):
-        fleet.fields(sample, ("mac", "ap", "session", "at", "source") + METRICS)
+        fleet.fields(sample, ("mac", "ap", "session", "at", "source", "interruption_ms",
+                              "transition_at", "probe_interval_ms") + METRICS)
         mac = address(sample.get("mac"))
         key = sample.get("ap")
         require(isinstance(key, str) and key in devices and devices[key].get("connected"), STALE_CLIENT)
@@ -84,7 +87,7 @@ class StationReadings:
         require(0 <= now-timestamp < 120 and timestamp >= (live.get("associated_at") or 0), STALE_CLIENT)
         row = dict(mac=mac, ap=key, timestamp=timestamp, session=live["session"])
         row["source"] = "wireless_probe" if probe else "station_monitor"
-        require(any(k in sample for k in METRICS), INVALID)
+        require(any(k in sample for k in METRICS) or "interruption_ms" in sample, INVALID)
         if "bssid" in sample:
             row["bssid"] = address(sample["bssid"])
         for direction in ("rx", "tx"):
@@ -93,12 +96,28 @@ class StationReadings:
                 row[rate] = number(sample[rate], 0, 1000000)
             if size in sample:
                 row[size] = number(sample[size], 0, 2**64-1, True)
+        if {"interruption_ms", "probe_interval_ms", "transition_at"}.intersection(sample):
+            require(not probe and self.observe is not None, INVALID)
+            row["transition_at"] = number(sample.get("transition_at"), 1, timestamp, True)
+            row["interruption_ms"] = number(sample.get("interruption_ms"), 0, 120000, True)
+            row["probe_interval_ms"] = number(sample.get("probe_interval_ms"), 1, 5000, True)
+        # A connectivity-only observation must not replace the PHY/counter
+        # sample or break the next delta, even when both arrive in one second.
+        if "interruption_ms" in row and not any(k in sample for k in METRICS):
+            self.observe(row, live)
+            return dict(ok=True, delta=None, expires=timestamp+120)
         previous = self.latest.get(mac)
         if previous and previous["session"] == row["session"] and previous["ap"] == key:
             require(previous["timestamp"] < timestamp, STALE_CLIENT)
+            if "bssid" not in row and "bssid" in previous and timestamp-previous["bssid_at"] < 120:
+                row.update(bssid=previous["bssid"], bssid_at=previous["bssid_at"])
             if (timestamp-previous["timestamp"] >= 120 or previous.get("bssid") != row.get("bssid")
                     or row["source"] != previous["source"]):
                 previous = None
+        if "bssid" in sample:
+            row["bssid_at"] = timestamp
+        if self.observe and ("bssid" in sample or "interruption_ms" in row):
+            self.observe(row, live)
         row["delta"] = delta(previous, row)
         self.latest.pop(mac, None)
         if len(self.latest) >= 256:
@@ -113,6 +132,8 @@ class StationReadings:
             return
         current["measurement"] = dict(at=row["timestamp"], source=row["source"], delta=row["delta"])
         for name in METRICS:
+            if name == "bssid" and not 0 <= now-row.get("bssid_at", 0) < 120:
+                continue
             if name in row and current.get(name) is None:
                 current[name] = row[name]
 
@@ -125,13 +146,16 @@ def timeline(events, mac):
         data = event.get("data", {})
         at, kind, ap = event["timestamp"], event["event"], data.get("ap")
         ssid, band = data.get("ssid"), data.get("radio")
-        key = (at, kind, ap, ssid, band)
+        bssid = data.get("bssid")
+        key = (at, kind, ap, ssid, band, bssid, data.get("previous_ap"),
+               data.get("previous_radio"), data.get("previous_ssid"), data.get("previous_bssid"))
         if key in seen:
             continue
         seen.add(key)
         previous_ap = data.get("previous_ap") or (previous or {}).get("ap")
         previous_ssid = data.get("previous_ssid") or (previous or {}).get("ssid")
         previous_band = data.get("previous_radio") or (previous or {}).get("radio")
+        previous_bssid = data.get("previous_bssid") or (previous or {}).get("bssid")
         if kind == "sta_disassoc":
             category = "left"
         elif kind == "client_connect":
@@ -142,16 +166,18 @@ def timeline(events, mac):
             category = "reconnected"
         elif ssid != previous_ssid:
             category = "network_change"
-        elif ap != previous_ap or (data.get("bssid") and previous and previous.get("bssid")
-                                   and data["bssid"] != previous["bssid"]):
+        elif ap != previous_ap:
             category = "roam"
         elif band and previous_band and band != previous_band:
             category = "band_change"
+        elif previous_bssid and bssid and previous_bssid != bssid:
+            category = "roam"
         else:
             category = "unknown"
         row = dict(timestamp=at, event=category, ap=ap, previous_ap=previous_ap, ssid=ssid, radio=band,
                    previous_radio=previous_band, interval=at-previous["timestamp"] if previous else None,
-                   interruption_ms=None, bssid=data.get("bssid"), mac=mac,
+                   interruption_ms=data.get("interruption_ms"), probe_interval_ms=data.get("probe_interval_ms"),
+                   bssid=bssid, previous_bssid=previous_bssid, mac=mac,
                    ap_alias=event.get("client_ap_alias"), previous_alias=event.get("previous_ap_alias"))
         rows.append(row)
         previous = row
@@ -187,7 +213,7 @@ def export(clients, history, params, now):
             item["ipv6"] = " ".join(r["address"] for r in item["ipv6"])
         if masked:
             for field, category in (("mac", "STA"), ("ap", "AP"), ("previous_ap", "AP"), ("ssid", "SSID"),
-                                    ("bssid", "BSS")):
+                                    ("bssid", "BSS"), ("previous_bssid", "BSS")):
                 if item[field]:
                     refs = aliases.setdefault(category, {})
                     item[field] = refs.setdefault(item[field], "%s-%03d" % (category, len(refs)+1))
@@ -325,11 +351,31 @@ def capabilities(c):
 
 
 def mobility_guard(history, mac, now):
-    recent = [(e["timestamp"], e["ap"], e["radio"]) for e in timeline(history, mac)
-              if e["event"] in ("roam", "band_change") and 0 <= now-e["timestamp"] < 600]
-    returns = sum(a[1:] == c[1:] and a[1:] != b[1:] for a, b, c in zip(recent, recent[1:], recent[2:]))
-    cooldown = max(0, int(180-(now-recent[-1][0]))) if recent else 0
-    return dict(cooldown=cooldown, returns=returns, transitions=len(recent))
+    # Count disjoint round trips, including the origin of the first move.
+    # Never stitch a move across a disconnect, a different SSID or an unknown hop.
+    leg, returns, transitions, last = None, 0, 0, None
+    for e in timeline(history, mac):
+        if not 0 <= now-e["timestamp"] < 600:
+            continue
+        if e["event"] not in ("roam", "band_change"):
+            leg = None
+            continue
+        last = e["timestamp"]
+        transitions += 1
+        if e["ap"] != e["previous_ap"]:
+            mode, start, end = "ap", e["previous_ap"], e["ap"]
+        elif e["event"] == "band_change":
+            mode, start, end = "band", e["previous_radio"], e["radio"]
+        else:
+            mode, start, end = "bssid", e["previous_bssid"], e["bssid"]
+        scope = (e["ssid"], mode, None if mode == "ap" else e["ap"])
+        if leg == (scope, end, start):
+            returns += 1
+            leg = None
+        else:
+            leg = (scope, start, end)
+    cooldown = max(0, int(180-(now-last))) if last is not None else 0
+    return dict(cooldown=cooldown, returns=returns, transitions=transitions)
 
 
 def mobility(c, clients, opts):
@@ -418,7 +464,7 @@ def dispatch(app, action, params):
         ssid, encoding = params.get("ssid"), params.get("encoding", "utf-8")
         require(isinstance(ssid, str) and len(ssid) <= 128, INVALID)
         raw = wp.ssid_octets(ssid, encoding, enforce_limit=False)
-        return dict(ok=True, bytes=len(raw), valid=len(raw) <= 32)
+        return dict(ok=True, bytes=len(raw), valid=len(raw) <= 32, hex=raw.hex(), utf8_bytes=len(ssid.encode()))
     if action == "igmp":
         fleet.fields(params, ())
         return dict(ok=True, bridges=multicast_bridges(), writable=False)
@@ -436,7 +482,10 @@ def dispatch(app, action, params):
     if action == "sessions":
         mac = address(params.get("mac"))
         current = next((r for r in clients if r.get("mac") == mac and r.get("online")), None)
-        return dict(ok=True, current=detail(current, now, c) if current else None,
+        current = detail(current, now, c) if current else None
+        if current is not None:
+            current["mobility"] = mobility_guard(history, mac, now)
+        return dict(ok=True, now=now, current=current,
                     disconnect=c.disconnects.latest(mac, current.get("session") if current else None),
                     events=timeline(history, mac))
     raise ValueError(INVALID)

@@ -119,6 +119,70 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual((guard["returns"], guard["cooldown"]), (1, 170))
         self.assertEqual(diag.mobility_guard(events, self.mac, 800)["returns"], 0)
 
+    def test_first_return_and_separate_connections(self):
+        def hop(t, ap, n, kind="client_roam", ssid="s", **extra):
+            return dict(event=kind, timestamp=t, identity=self.mac,
+                        data=dict(ap=ap, ssid=ssid, radio=n, **extra))
+        start = hop(1, "a", 1, "client_connect")
+        out = hop(2, "b", 1)
+        back = hop(3, "a", 1)
+        self.assertEqual(diag.mobility_guard([start, out, back], self.mac, 184),
+                         dict(cooldown=0, transitions=2, returns=1))
+        cross = [start, hop(2, "a", 2, "client_transition"), hop(3, "a", 1, "client_transition")]
+        self.assertEqual(diag.mobility_guard(cross[::-1]+cross, self.mac, 4)["returns"], 1)
+        for middle in ([hop(2, "b", 1, "sta_disassoc"),hop(2, "b", 1, "client_connect")],
+                       [hop(2, "b", 1, ssid="guest")]):
+            self.assertEqual(diag.mobility_guard([start,out]+middle+[back], self.mac, 5)["returns"], 0)
+        self.assertEqual(diag.mobility_guard([start,out,back], self.mac, 602)["returns"], 0)
+        self.assertEqual(diag.mobility_guard([start,out,back,hop(4,"b",1),hop(5,"a",1)], self.mac, 7)["returns"], 2)
+        b1, b2 = "02:11:22:33:44:01", "02:11:22:33:44:02"
+        same = [hop(1,"a",1,"client_connect",bssid=b1),hop(2,"a",1,"client_transition",bssid=b2),
+                hop(2,"a",1,"client_transition",bssid=b1)]
+        self.assertEqual(diag.mobility_guard(same, self.mac, 5)["returns"],1)
+        contents = json.dumps(diag.export([],same,{},10))
+        for b in (b1,b2):
+            self.assertNotIn(b,contents)
+        self.assertEqual(diag.timeline([same[0],hop(2,"a",2,"client_transition",bssid=b2)],self.mac)[-1]["event"],"band_change")
+
+    def test_link_evidence_survives_restart_and_stays_in_session(self):
+        from test_regressions import make_controller
+        from unittest.mock import patch
+        fixture = test_radio.RadioTrials()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        c, key = fixture.c, fixture.key
+        c._client_events(key, [dict(op="assoc", radio=1, wlan=2, mac=self.mac, rssi=-55)])
+        c._update_presence()
+        def call(action, **params):
+            return fixture.api.handle("POST", "/ISAPI/TPAC/V1/clients/measurements",
+                                       json.dumps(dict(action,**params)).encode(), {})[1]
+        stamp = c.history(1)["events"][-1]["timestamp"]
+        station = c.operations.devices()[key]["stations"][0]
+        ref = dict(ap=key, mac=self.mac, session=station["session"], source="station_monitor")
+        first, second = "02:00:00:00:00:21", "02:00:00:00:00:22"
+        with patch("tpac.operations.time.time", return_value=stamp+10):
+            call(ref, at=stamp, bssid=first)
+            with self.assertRaises(ApiError):
+                call(ref, at=stamp, transition_at=stamp, interruption_ms=0, probe_interval_ms=250)
+            call(ref, at=stamp+1, bssid=second, rx_bytes=200)
+            extras = dict(transition_at=stamp+1, interruption_ms=414, probe_interval_ms=200)
+            for bad in ({"transition_at":stamp},{"probe_interval_ms":0},{"session":"wrong"},
+                        {"interruption_ms":-2},{"bssid":first}):
+                with self.assertRaises(ApiError):
+                    call(ref, at=stamp+2, **{**extras, **bad})
+            call(ref, at=stamp+3, **extras)
+            self.assertEqual(c.operations.stations.latest[self.mac]["rx_bytes"], 200)
+            with self.assertRaises(ApiError):
+                call(ref, at=stamp+4, **extras)
+        result = diag.timeline(c.history(500)["events"], self.mac)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[1]["previous_bssid"], first)
+        self.assertEqual(result[1]["bssid"], second)
+        self.assertEqual((result[1]["interval"], result[1]["interruption_ms"]), (1,414))
+        self.assertNotIn(station["session"], (fixture.state / "tpac-events.jsonl").read_text())
+        again = make_controller(fixture.state)
+        self.assertEqual(diag.timeline(again.history(500)["events"],self.mac), result)
+
     def test_api_refuses_unverified_link_and_never_guesses_bssid(self):
         fixture = test_radio.RadioTrials()
         fixture.setUp()

@@ -57,8 +57,13 @@ function timers(data, refresh) {
 			box('row',f.parts([scope,_('LED')+' · '+(s.on ? _('On') : _('Off')),s.start+' – '+s.stop,
 				s.days.map(function (d) { return week[d]; }).join(' ')])),
 			state.next ? box('muted',[_('Next change')+' · '+f.when(state.next)]) : '',
-			box('row',targets.filter(function (d) { return d.timer; }).map(function (d) {
-				return box('row',[d.name,f.badge(d.timer.state),box('muted',[f.when(d.timer.at)])]);
+			box('column',targets.map(function (d) {
+				var r = state.results?.[d.identity];
+				if (!r) return box('row',[d.name,box('muted',[_('Not run yet')])]);
+				return box('row',[d.name,r.restoring ? _('Restore LED') : '',f.badge(r.state),
+					r.at ? box('muted',[f.when(r.at)]) : '',
+					r.last_success && (r.state !== 'confirmed' || r.restoring) ?
+						box('muted',[_('Last applied')+' · '+f.when(r.last_success)]) : '']);
 			}))]);
 	});
 	if (!data.clock_ready) list.unshift(box('problem',[_('Schedules paused until the controller clock is synchronized.')]));
@@ -69,6 +74,11 @@ function timers(data, refresh) {
 }
 
 
+function operator(entry) {
+	var source = {scheduler:_('Scheduler'),controller:_('Controller'),probe:_('Client probe'),
+		luci:'LuCI',isapi:'ISAPI'}[entry.source] || _('Unknown');
+	return entry.operator && entry.operator !== entry.source ? source+' · '+entry.operator : source;
+}
 function jobCard(job,data,refresh) {
 	var current = !ended.includes(job.state);
 	var mode = {apply:_('Group settings'),optimize:_('Radio optimization'),timer:_('LED schedule'),rollback:_('Rollback')};
@@ -110,7 +120,7 @@ function jobCard(job,data,refresh) {
 	});
 	var status = box('row',[f.badge(job.state),job.remaining != null ? box('number',[_('%s s remaining').format(job.remaining)]) : '']);
 	var header = box('row',[job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode],
-		box('number',[f.when(job.created)]),status,job.checking_probes && job.state === 'sent' ?
+		box('number',[f.when(job.created)]),operator(job),'#'+job.id.slice(0,8),status,job.checking_probes && job.state === 'sent' ?
 		cards.badge(_('Verifying both bands'),'blue') : '']);
 	var el = cards.section(header,rows);
 	if (job.reason) el.append(box('muted',[tr.message(job.reason)]));
@@ -125,11 +135,12 @@ function records(data, refresh) {
 		var at = job.updated || job.created, title = job.source === 'scheduler' ? _('Unattended changes') : mode[job.mode] || _('Tasks');
 		var issue = ['partial','paused','interrupted','recovery_failed'].includes(job.state);
 		var details = job.rows.map(function (row) { return names.get(row.identity) || row.name || row.identity; }).join(' · ');
+		details = [details,operator(job),'#'+job.id.slice(0,8)].filter(Boolean).join(' · ');
 		var status = f.badge(job.state).textContent;
 		var item = {category:'tasks', timestamp:at, time:f.when(at), issue:issue,
 			title:title+' · '+status, details:details, icon:'pulse', tone:issue ? 'bad' : 'blue',
 			task:job.id, active:!ended.includes(job.state),
-			search:[title,status,details,job.id,job.state,f.when(at),job.source,
+			search:[title,status,details,job.id,job.parent_job,job.state,f.when(at),job.source,job.operator,
 				job.rows.map(function (row) { return row.identity; }).join(' ')].join(' ').toLowerCase()};
 		item.card = function () { return jobCard(job,data,refresh); };
 		item.open = function () {
@@ -139,28 +150,66 @@ function records(data, refresh) {
 		return item;
 	});
 	return rows.concat(data.audit.map(function (entry) {
-		var title = {pair_probe:_('Probe paired'),unpair_probes:_('Probes unpaired'),pause:_('Radio optimization'),save:_('Save settings'),acknowledge:_('Acknowledge recovery')}[entry.action] || _('Change log');
-		var details = [entry.source === 'probe' ? _('Client probe') : entry.source === 'luci' ? 'LuCI' : 'ISAPI','#'+entry.revision].join(' · ');
-		return {category:'config',timestamp:entry.at,time:f.when(entry.at),icon:'edit',tone:'green',title:title,
-			details:details,search:[title,details,f.when(entry.at)].join(' ').toLowerCase()};
+		var title = {pair_probe:_('Probe paired'),unpair_probes:_('Probes unpaired'),pause:_('Radio optimization'),
+			save:_('Save settings'),acknowledge:_('Acknowledge recovery'),first_led:_('First LED setting'),
+			adopt:_('Adopt'),forget:_('Remove access point'),ap_maintenance:_('AP connection settings'),
+			start:_('Start task'),confirm:_('Confirm trial'),continue:_('Continue task'),cancel:_('Cancel task'),
+			retry:_('Retry task'),rollback:_('Rollback'),floorplan_sync:_('Sync floor plan'),
+			floorplan_delete:_('Delete floor plan')}[entry.action] || _('Change log');
+		var task = data.jobs.find(function (job) { return job.id === entry.job; });
+		var state = task && ['start','rollback','retry'].includes(entry.action) ? task.state : entry.outcome;
+		var result = {saved:_('Saved'),accepted:_('Accepted'),resumed:_('Resumed')}[state] || (state ? f.badge(state).textContent : '');
+		var scopes = {groups:_('AP group'),overrides:_('Individual override'),schedules:_('LED schedule'),
+			templates:_('Model template'),defaults:_('Global defaults'),floorplans:_('Floor plan')};
+		var objects = (entry.resources || []).map(function (path) {
+			var pair = path.split('/'), id = pair[1];
+			return [scopes[pair[0]],data.config?.[pair[0]]?.[id]?.name || names.get(id) || id].filter(Boolean).join(' ');
+		});
+		var targets = (entry.targets || []).map(function (id) { return names.get(id) || id; });
+		var labels = Array.from(new Set(objects.concat(targets)));
+		var details = [operator(entry),'r'+entry.revision,entry.job ? '#'+entry.job.slice(0,8) : '',
+			labels.slice(0,3).join(' · ')+(labels.length > 3 ? ' +'+(labels.length-3) : ''),result].filter(Boolean).join(' · ');
+		var issue = ['partial','interrupted','recovery_failed','failed'].includes(state);
+		return {category:'config',timestamp:entry.at,time:f.when(entry.at),icon:'edit',tone:issue ? 'bad' : 'green',issue:issue,title:title,
+			details:details,search:[title,details,entry.job,entry.parent_job,entry.operator,(entry.targets || []).join(' '),
+				(entry.resources || []).join(' '),labels.join(' '),f.when(entry.at)].join(' ').toLowerCase()};
 	}));
+}
+
+function compatibility(info) {
+	if (!info) return box('muted',[_('Unavailable')]);
+	var messages = {encoding:_('GBK network names require 0.4.'),
+		admission:_('MAC access rules and saved lists require 0.4.'),
+		slot8:_('WLAN slot 8 is unavailable on 0.3.1.'),
+		local_channel:_('AP automatic channel selection requires 0.4.')};
+	var issues = (info.review || []).map(function (id) { return messages[id] || _('Unknown'); });
+	if (info.pending) issues.unshift(_('Finish active trials, recovery and LED schedules before switching versions.'));
+	return box('column',[box('row',f.parts([_('Wireless profiles')+' · '+info.profiles,_('AP assignments')+' · '+info.bindings,
+		_('AP groups')+' · '+info.groups,_('LED schedules')+' · '+info.schedules])),
+		issues.length ? box('stack',issues.map(function (text) { return box('problem',[text]); })) :
+			cards.badge(_('No incompatible WLAN or radio fields detected'),'good'),
+		box('muted',[_('Back up /etc/config/tpac and /etc/tpac/ together. Restore the matching snapshot when rolling back to 0.3.')])]);
 }
 
 function mount() {
 	var root = cards.root('schedules'), body = box('column'), busy;
 	var panel = f.more(_('LED schedules'),[body]);
 	panel.id = 'led-schedules';
-	root.append(panel);
+	var report = box('column'), migration = f.more(_('Upgrade and rollback check'),[report]);
+	root.append(panel,migration);
 	function refresh() {
 		if (busy) return busy;
 		busy = f.load().then(function (data) {
 			body.replaceChildren(timers(data,refresh));
+			report.replaceChildren(compatibility(data.migration));
 		}).catch(function (err) {
 			body.replaceChildren(box('problem',[err.message]));
+			report.replaceChildren(box('problem',[err.message]));
 		}).finally(function () { busy = null; });
 		return busy;
 	}
 	panel.addEventListener('toggle',function () { if (panel.open) refresh(); });
+	migration.addEventListener('toggle',function () { if (migration.open) refresh(); });
 	return root;
 }
 return baseclass.extend({mount:mount,load:f.load,records:records});

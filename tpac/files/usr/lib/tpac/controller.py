@@ -9,11 +9,12 @@ import logging
 import socket
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import capwap
-from . import event_history
+from . import diagnostics, event_history
 from . import maintenance
 from . import capwap_control as cc
 from . import control, radio, led
@@ -280,7 +281,7 @@ class Controller:
                 "auto_bind": sorted(self._auto_bind),
                 "device_profile": self._device_profile,
                 "device_networks": {
-                    identity: {slot: vars(net) for slot, net in slots.items()}
+                    identity: {slot: net.stored() for slot, net in slots.items()}
                     for identity, slots in self._device_networks.items()
                 },
                 "device_country": self._device_country,
@@ -299,12 +300,12 @@ class Controller:
             # Keep snapshots ordered with concurrent discovery and UI changes.
             atomic_write_json(self._state_path, raw)
 
-    def adopt(self, identity: str, group=None, preview=None) -> bool:
+    def adopt(self, identity: str, group=None, preview=None, source="controller") -> bool:
         with self._lock:
             if identity not in self._devices:
                 return False
             if identity not in self._adopted:
-                names, planned = self.operations.enroll(identity, group, preview)
+                names, planned = self.operations.enroll(identity, group, preview, source)
                 self._device_profile[identity] = names
                 self._device_networks[identity] = planned
                 self._devices[identity]["profiles"] = names
@@ -328,12 +329,12 @@ class Controller:
             return
         self._device_info[identity] = {key: device.get(key, "") for key in self._INFO_FIELDS}
 
-    def adopt_or_raise(self, identity: str, group=None, preview=None) -> None:
+    def adopt_or_raise(self, identity: str, group=None, preview=None, source="controller") -> None:
         with self._lock:
             discovered = identity in self._devices
         if not discovered:
             raise ValueError(f"no discovered access point {identity}")
-        if not self.adopt(identity, group, preview):
+        if not self.adopt(identity, group, preview, source):
             raise ValueError(f"could not adopt {identity}")
 
     def set_ap_alias(self, identity: str, alias: str) -> str:
@@ -368,11 +369,11 @@ class Controller:
                 raise
         return alias
 
-    def forget_or_raise(self, identity: str) -> None:
-        if not self.forget(identity):
+    def forget_or_raise(self, identity: str, source="controller") -> None:
+        if not self.forget(identity, source):
             raise ValueError(f"{identity} is not adopted")
 
-    def forget(self, identity: str) -> bool:
+    def forget(self, identity: str, source="controller") -> bool:
         with self._lock:
             if identity not in self._adopted:
                 return False
@@ -380,7 +381,7 @@ class Controller:
                 raise ValueError(BUSY)
             if self.operations.queue.locked(identity):
                 raise ValueError(BUSY)
-            self.operations.forget(identity)
+            self.operations.forget(identity, source)
             self.radios.forget(identity)
             self._adopted.discard(identity)
             self._ap_aliases.pop(identity, None)
@@ -1209,6 +1210,20 @@ class Controller:
             record = {"id": self._event_seq, "identity": identity, "event": event, "title": title,
                       "time": stamp, "timestamp": epoch, "data": data or {}}
             self._events.append(record)
+            if event in event_history.LINK_EVENTS:
+                previous = next((x for x in reversed(self._history)
+                                 if x["identity"] == identity and x["event"] in event_history.LINK_EVENTS), None)
+                meta = dict(record["data"])
+                if previous and event != "client_connect":
+                    last = previous["data"]
+                    if last.get("bssid"):
+                        meta.setdefault("bssid" if event == "sta_disassoc" else "previous_bssid", last["bssid"])
+                    if event == "client_roam" and last.get("ap") == meta.get("previous_ap"):
+                        for name in ("radio", "ssid"):
+                            if last.get(name) is not None:
+                                meta.setdefault("previous_"+name, last[name])
+                record["data"] = meta
+                record = dict(record, _link=uuid.uuid4().hex)
             display = event_history.entry(record)
             if display:
                 self._history.append(display)
@@ -1218,6 +1233,46 @@ class Controller:
             self.on_change()
         if self.on_event is not None:
             self.on_event(record)
+
+    def observe_link(self, reading, station):
+        """Attach terminal evidence to a recent matching link without replaying it.
+
+        Called under the controller lock after checking the live session. Store
+        a random event reference instead of a usable station/session credential.
+        """
+        mac, ap, at = reading["mac"], reading["ap"], reading["timestamp"]
+        event = next((x for x in reversed(self._history)
+                      if x["identity"] == mac and x["event"] in event_history.LINK_EVENTS), None)
+        measured = "interruption_ms" in reading
+        target = event and event["data"]
+        if (not event or not event.get("_link") or event["event"] == "sta_disassoc"
+                or target.get("ap") != ap or target.get("radio") != station.get("radio")
+                or event["timestamp"] < (station.get("associated_at") or 0)
+                or self._client_ap.get(mac) != ap or at < event["timestamp"]):
+            if measured:
+                raise ValueError("Client transition not found for this session")
+            return
+        fields = {k: reading[k] for k in event_history.LINK_METRICS if k in reading}
+        # A new BSS within one AP and band is a transition of its own.
+        if measured:
+            moves = diagnostics.timeline(self._history, mac)
+            if (not moves or moves[-1]["event"] not in ("band_change", "roam", "reconnected", "network_change")
+                    or reading["transition_at"] != event["timestamp"] or at-event["timestamp"] > 120
+                    or "interruption_ms" in target):
+                raise ValueError("Client transition not found for this session")
+        if target.get("bssid") and fields.get("bssid") and target["bssid"] != fields["bssid"]:
+            if measured:
+                raise ValueError("Client transition not found for this session")
+            self.record(mac, "client_transition", "Client changed radio or WLAN",
+                        dict(fields, ap=ap, radio=target.get("radio"), ssid=target.get("ssid"),
+                             previous_ssid=target.get("ssid"), previous_radio=target.get("radio"),
+                             previous_bssid=target["bssid"]), at=at)
+            return
+        if all(target.get(k) == v for k, v in fields.items()):
+            return
+        event["data"] = dict(target, **fields)
+        evidence = {k: event["data"][k] for k in event_history.LINK_METRICS if k in event["data"]}
+        self._journal(dict(event, event="client_evidence", data=evidence))
 
     def _journal(self, record: dict) -> None:
         if self._state_path is None:
@@ -1240,6 +1295,7 @@ class Controller:
         result = []
         for row in rows:
             item = dict(row)
+            item.pop("_link", None)
             for field, key in (("ap_alias", row["identity"]), ("client_ap_alias", row["data"].get("ap")),
                                ("previous_ap_alias", row["data"].get("previous_ap"))):
                 if key in aliases:
