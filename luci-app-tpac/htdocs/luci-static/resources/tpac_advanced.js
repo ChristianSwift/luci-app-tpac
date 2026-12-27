@@ -29,8 +29,14 @@ function field(text, node) {
 function ssidField(input, caption, value) {
 	var encoding = select({ 'utf-8': 'UTF-8', gbk: 'GBK' }, value || 'utf-8');
 	var count = E('small', { 'class': 'tp-muted tp-number', 'aria-live': 'polite' });
-	var note = E('small', { 'class': 'tp-muted tp-encoding-hint', role: 'status' },
-		[_('Some devices cannot find GBK networks. Use UTF-8 unless your clients require GBK.')]);
+	var reason = E('span', { role: 'status' });
+	var convert = E('button', { type: 'button', 'class': 'btn cbi-button-action', click: function () {
+		if (encoding.value !== 'gbk' || convert.disabled) return;
+		encoding.value = 'utf-8';
+		update();
+		encoding.focus();
+	} }, _('Use UTF-8'));
+	var note = E('div', { 'class': 'tp-row tp-encoding-hint tp-muted' }, [reason, convert]);
 	var wire = E('small', { 'class': 'tp-muted tp-number', style: 'overflow-wrap:anywhere' });
 	var timer, revision = 0;
 	input.maxLength = 32;
@@ -42,10 +48,20 @@ function ssidField(input, caption, value) {
 	}
 	function update() {
 		var ssid = input.value, ticket = ++revision;
-		note.hidden = encoding.value !== 'gbk';
+		var utf8 = new TextEncoder().encode(ssid).length;
+		var differs = /[^\x00-\x7f]/.test(ssid);
+		var gbk = encoding.value === 'gbk';
+		var switching = !gbk && value === 'gbk' && differs;
+		note.hidden = !differs || (!gbk && !switching);
+		convert.hidden = convert.disabled = !gbk || !differs || utf8 > 32;
+		reason.textContent = utf8 > 32
+			? _('Shorten the network name to 32 UTF-8 bytes or fewer.')
+			: switching
+				? _('After applying, reconnect using the same name. GBK-only devices may lose access.')
+				: _('Macs may not join by name because GBK and UTF-8 broadcast different bytes.');
 		wire.hidden = true;
 		clearTimeout(timer);
-		if (!ssid || encoding.value === 'utf-8') return display(new TextEncoder().encode(ssid).length);
+		if (!ssid || encoding.value === 'utf-8') return display(utf8);
 		count.textContent = '…';
 		// TextEncoder only generates UTF-8. Ask the controller for GBK's
 		// exact byte count, ignoring answers to superseded keystrokes.
@@ -72,6 +88,11 @@ function ssidField(input, caption, value) {
 		]),
 		encoding: encoding,
 		patch: function (row, saved) {
+			if (encoding.value === 'utf-8' && new TextEncoder().encode(row.ssid == null ? input.value : row.ssid).length > 32) {
+				var err = new Error(_('Shorten the network name to 32 UTF-8 bytes or fewer.'));
+				err.general = true;
+				throw err;
+			}
 			if (encoding.value !== (saved || 'utf-8')) row.encoding = encoding.value;
 			return row;
 		}
@@ -369,7 +390,7 @@ return baseclass.extend({
 					if (editors[i].read(options.wlans)) opening = true;
 			} catch (err) {
 				pick.value = String(i);
-				active = 1;
+				active = err.general ? 0 : 1;
 				sync();
 				error.textContent = err.message;
 				return;

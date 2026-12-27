@@ -198,12 +198,12 @@ function editProfile(viewSelf, profiles, profile) {
 			var common = { password: password.value };
 			try {
 				if (vlan.value.trim()) common.vlan = cards.readVlan(vlan);
+				var wlans = {
+					'2.4GHz': firstField.patch(Object.assign({ ssid: first }, common), fields['2.4GHz']?.encoding),
+					'5GHz': (combined.checked ? firstField : secondField).patch(
+						Object.assign({ ssid: other }, common), fields['5GHz']?.encoding)
+				};
 			} catch (err) { error.textContent = err.message; return; }
-			var wlans = {
-				'2.4GHz': firstField.patch(Object.assign({ ssid: first }, common), fields['2.4GHz']?.encoding),
-				'5GHz': (combined.checked ? firstField : secondField).patch(
-					Object.assign({ ssid: other }, common), fields['5GHz']?.encoding)
-			};
 			return callProfileSave(id, wlans, !!profile, true, false).then(function (res) {
 				ensureOk(res, _('Save failed'));
 				ui.hideModal();
@@ -242,7 +242,9 @@ function bandButton(viewSelf, profile, w, label) {
 						'class': 'btn cbi-button cbi-button-save',
 						'click': ui.createHandlerFn(viewSelf, function () {
 							var wlans = {};
-							wlans[w.band] = name.patch({ ssid: ssid.value.trim(), password: pass.value }, w.encoding);
+							try {
+								wlans[w.band] = name.patch({ ssid: ssid.value.trim(), password: pass.value }, w.encoding);
+							} catch (err) { return notifyError(err); }
 							return callProfileSave(profile.name, wlans, false, true, true).then(function (res) {
 								ensureOk(res, _('Save failed'));
 								ui.hideModal();

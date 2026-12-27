@@ -467,7 +467,11 @@ def dispatch(app, action, params):
         ssid, encoding = params.get("ssid"), params.get("encoding", "utf-8")
         require(isinstance(ssid, str) and len(ssid) <= 128, INVALID)
         raw = wp.ssid_octets(ssid, encoding, enforce_limit=False)
-        return dict(ok=True, bytes=len(raw), valid=len(raw) <= 32, hex=raw.hex(), utf8_bytes=len(ssid.encode()))
+        # An association is addressed to bytes, not to the displayed label.
+        # ASCII is identical for both codecs. Never suggest mojibake as a name.
+        utf8 = ssid.encode()
+        return dict(ok=True, bytes=len(raw), valid=len(raw) <= 32, hex=raw.hex(),
+                    utf8_bytes=len(utf8), utf8_differs=raw != utf8, utf8_fits=len(utf8) <= 32)
     if action == "igmp":
         fleet.fields(params, ())
         return dict(ok=True, bridges=multicast_bridges(), writable=False)

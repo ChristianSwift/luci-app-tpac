@@ -22,6 +22,27 @@ const network = (ssid, band) => ({ssid, band, vlan:0, enabled:true, security:'ps
 const input = name => fields.find(n => n.name === name);
 const save = () => fields.find(n => n.children === 'Save and apply').click();
 (async () => {
+    const name = E('input', {value:'访客验证04'});
+    const editor = moduleUI.ssidField(name, 'SSID', 'gbk');
+    const convert = fields.find(n=>n.children==='Use UTF-8');
+    editor.encoding.focus = () => {};
+    assert.equal(convert.disabled, false);
+    convert.click();
+    assert.deepEqual(editor.patch({}, 'gbk'), {encoding:'utf-8'});
+    assert.equal(name.value,'访客验证04');
+    assert.equal(calls.length,0);
+    editor.encoding.value = 'gbk';
+    for (const label of ['Guest','中'.repeat(11)]) {
+        name.value = label;
+        name.input();
+        assert.equal(convert.disabled,true);
+        convert.click();
+        assert.deepEqual(editor.patch({}, 'gbk'), {});
+    }
+    editor.encoding.value='utf-8';
+    editor.encoding.change();
+    assert.throws(()=>editor.patch({}, 'gbk'),/32 UTF-8/);
+    fields.length=0;
     moduleUI.open({}, {name:'Lab',wlans:{radio1_wlan2:network('Low','2.4GHz'),radio2_wlan1:network('High','5GHz')}}, [], () => {}, 'radio2_wlan1');
     assert.equal(fields.find(n=>n['aria-label']==='Wireless network').value,'1');
     assert.equal(fields.find(n=>n.role==='tab')['aria-selected'],'true');

@@ -220,6 +220,13 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.api("diagnostics", action="ssid_size",
                                   payload=dict(ssid="中"*16, encoding="gbk"))["bytes"], 32)
         preview = self.api("diagnostics", action="ssid_size", payload=dict(ssid="访客", encoding="gbk"))
+        for name, differs, fits in (("Guest-5", False, True), ("访客验证04", True, True),
+                                    ("小学", True, True), ("中"*10+"AB", True, True),
+                                    ("中"*11, True, False), ("中"*16, True, False)):
+            info = self.api("diagnostics", action="ssid_size", payload=dict(ssid=name, encoding="gbk"))
+            self.assertEqual((info["utf8_differs"], info["utf8_fits"]), (differs, fits))
+            self.assertEqual(bytes.fromhex(info["hex"]), name.encode("gbk"))
+        self.assertEqual("小学".encode("gbk"), "Сѧ".encode("utf-8"))
         self.assertEqual((preview["hex"], preview["utf8_bytes"]), ("b7c3bfcd", 6))
         self.assertFalse(self.api("diagnostics", action="ssid_size",
                                   payload=dict(ssid="中"*17, encoding="gbk"))["valid"])

@@ -175,7 +175,9 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac .tp-ssid-row[hidden] { display: none; }
 .tpac .tp-ssid-row select { min-width: 0; width: 100%; }
 .tpac .tp-encoding-hint { grid-column: 1/-1; line-height: 1.5; }
-.tpac .tp-encoding-hint[hidden] { display: none; }
+.tpac .tp-encoding-hint span { flex: 1 1 16em; min-width: 0; font-size: .9em; }
+.tpac .tp-encoding-hint { flex-wrap: wrap; }
+.tpac .tp-encoding-hint button[hidden], .tpac .tp-encoding-hint[hidden] { display: none; }
 .tpac .tp-ssid-row small { font-size: .86em; font-weight: 400; }
 .tpac .tp-access { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--edge); }
 .tpac .tp-access summary { cursor: pointer; padding: 12px 0 4px; font-weight: 600; }
