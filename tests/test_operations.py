@@ -981,7 +981,8 @@ class Fleet(unittest.TestCase):
         x.readback()
         x.answer()
         self.ops.tick()
-        self.assertEqual(self.call("job", job=job["id"])["rows"][0]["state"], "rolled_back")
+        row = self.call("job", job=job["id"])["rows"][0]
+        self.assertEqual((row["state"], row["reason"]), ("rolled_back", "Client connected"))
         self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
 
     def test_legacy_gates(self):

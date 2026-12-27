@@ -386,11 +386,13 @@ class Queue:
                         and phase in ("applying", "verifying", "confirming")):
                     device = self.ops.devices().get(key, {})
                     n = step["number"]
-                    if (self.ops.state["paused"] or job.get("cancel")
-                            or any(s.get("radio") in (None, n) for s in device.get("stations", ()))
+                    if job.get("cancel") or self.ops.state["paused"]:
+                        self._restore(job, row, "Cancelled by operator" if job.get("cancel") else "Optimization paused")
+                        return
+                    if (any(s.get("radio") in (None, n) for s in device.get("stations", ()))
                             or any(r["radio_id"] == n and r.get("reported_clients")
                                    for r in device.get("radio_status", ()))):
-                        self._restore(job, row, UNAVAILABLE)
+                        self._restore(job, row, "Client connected")
                         return
                 if (job["private"].get("unattended") and not restoring
                         and phase in ("applying", "verifying", "confirming")):
