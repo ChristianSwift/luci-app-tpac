@@ -438,6 +438,39 @@ class Operations:
         require(type(data.get("revision")) is int and data["revision"] == self.rev, STALE)
         return fleet.edit(self.cfg, data.get("changes", []), self.c._adopted, self.names())
 
+    def compatibility_trial(self, key, n, ref):
+        """Recompute a single opt-in estimate. Never take a proposed value from RPC."""
+        now = time.time()
+        device = self.devices().get(key, {})
+        sample = self.samples.get((key, n))
+        attempts = self.state["attempts"].get(key, {}).get(str(n), [])
+        if (not self._clock_ready() or not self.c.radios.supported(key)
+                or not jobs.idle_band(device, n) or self.state["paused"]
+                or (sample and now-sample["at"] < tuning.MAX_AGE)
+                or tuning.rate_limits(now, attempts)):
+            return
+        group = fleet.member_of(self.cfg, key)
+        active = next((p for p in self.state["floorplans"].values() if p["scheduled"]), None)
+        if ref and (not active or ref != dict(id=active["id"], revision=active["revision"])):
+            return
+        for d in self.measurements()["devices"]:
+            if d["identity"] != key or d["advertised"].get("rrm") is not False:
+                continue
+            for row in d["radios"]:
+                a = row.get("compatibility", {})
+                if row["number"] != n or a.get("state") != "estimate" or a.get("clients") != 0:
+                    continue
+                # Never silently ignore a stale / unavailable scheduled map.
+                if active and not ref and any(p["identity"] == key for p in active["matrix"]):
+                    return
+                if a["source"] == "floorplan":
+                    if not ref:
+                        return
+                elif (ref or not group or not a["peers"] or a["field"] != "channel"
+                      or a["source"] != "inventory"):
+                    return
+                return dict(number=n, **a)
+
     def preview(self, data, mode="apply", undo=None, retain=True, due=None):
         cfg = self._candidate(data)
         require(mode in ("apply", "rollback", "optimize", "timer"))
@@ -479,6 +512,9 @@ class Operations:
             if predictions is not None:
                 public["floorplan"] = private["floorplan"] = copy.deepcopy(ref)
             policies = planning.policy_map(cfg, devices)
+            legacy = data.get("compatibility") is True
+            if legacy:
+                require(data.get("automatic") is True)
             if data.get("automatic") is True:
                 # One fresh trial per preview. Never change saved policy or
                 # combine changes based on an outdated neighbor inventory.
@@ -491,13 +527,31 @@ class Operations:
                 if policy is not None:
                     effective, _ = fleet.resolved(cfg, key, devices[key])
                     for field in ("channel", "power"):
-                        if "radio/%d/%s" % (n, field) not in effective:
+                        if not legacy and "radio/%d/%s" % (n, field) not in effective:
                             policy.setdefault(field, "auto")
                     policy["allow_width"] = False
                     if not jobs.idle_band(devices[key], n):
                         policy["frozen"] = True
             solutions = tuning.solve(devices, policies, self.samples, targets, now,
                                      predictions, due)
+            if legacy:
+                # Dedicated one-shot mode. Do not fall through to ordinary
+                # optimization on a different radio or an implicit auto field.
+                advice = self.compatibility_trial(key, n, private.get("floorplan"))
+                for s in solutions[key]:
+                    s["patch"] = {}
+                    s["proposal"] = dict(s["current"])
+                    s["candidates"] = []
+                    if not advice or not policy or policy.get("frozen") or not (
+                            {"missing_measurement", "expired"} & set(s["reasons"])):
+                        continue
+                    field, value = advice["field"], advice["proposed"]
+                    if policy.get(field) != "auto" or s["current"][field] != advice["current"]:
+                        continue
+                    private["compatibility"] = advice
+                    s.update(patch={field: value}, evidence="compatibility", expires=int(now)+30,
+                             reasons=["external_unknown"], source=advice["source"])
+                    s["proposal"][field] = value
         if mode == "timer":
             require(self._clock_ready(), "Waiting for clock synchronization")
             sid = fleet.identifier(data.get("schedule"))

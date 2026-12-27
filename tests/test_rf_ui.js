@@ -73,3 +73,33 @@ const suggestion = text(render.legacyAdvice({radios:[{number:1,compatibility:{
 }}]}));
 assert.match(suggestion,/Channel 6 → 11.*Clients 0.*Estimated from group channels.*No changes are applied/);
 assert.doesNotMatch(suggestion,/dBm|Measured/);
+
+// Exercise the actual one-click loop with two eligible radios. A legacy
+// request consumes the checkbox and stops after its first successful job.
+(async function () {
+	const calls = [], trial = {input:{checked:true}}, hint = {hidden:false};
+	const service = {
+		load:async () => ({revision:3,devices:[{identity:'lab',connected:true,
+			radios:[1,2].map(radio_id => ({radio_id,can_apply:true}))}]}),
+		action:async (kind,args) => {
+			calls.push([kind,args]);
+			return kind === 'optimize' ? {counts:{ready:1},id:'test'} : {state:'completed'};
+		},
+		id:() => 'key', checked:v => v
+	};
+	const run = new Function('f','trial','trialHint','_',`
+		const status = {}, root = {isConnected:true}, allLocal = () => false;
+		const measures = async () => ({devices:[]}), draw = () => {};
+		let data, sensors;
+		${source.slice(source.indexOf('async function automatic()'),source.indexOf('var go = btn('))}
+		return automatic;
+	`)(service,trial,hint,v => v);
+	await run();
+	assert.equal(trial.input.checked,false);
+	assert.equal(hint.hidden,true);
+	assert.equal(calls.length,2);
+	assert.equal(calls[0][1].compatibility,true);
+	await run();
+	assert.equal(calls.length,6);
+	assert.equal(calls[2][1].compatibility,undefined);
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -372,6 +372,15 @@ def observe(history, sample, result, revision):
     return [(end, signature)]
 
 
+def rate_limits(now, attempts):
+    reasons = []
+    if attempts and max(attempts)+21600 > now:
+        reasons.append("cooldown")
+    if sum(1 for at in attempts if at+86400 > now) >= 2:
+        reasons.append("daily_limit")
+    return reasons
+
+
 def guard(now, attempts, windows, enabled=False, in_window=False, probes=None, verified=False):
     """Shared time, observation, firmware and independent-probe gates."""
     reasons = []
@@ -385,10 +394,7 @@ def guard(now, attempts, windows, enabled=False, in_window=False, probes=None, v
         reasons.append("more_windows_needed")
     if any(not (probes or {}).get(f) for f in NEEDS_PROBE):
         reasons.append("missing_probes")
-    if attempts and max(attempts)+21600 > now:
-        reasons.append("cooldown")
-    if sum(1 for at in attempts if at+86400 > now) >= 2:
-        reasons.append("daily_limit")
+    reasons.extend(rate_limits(now, attempts))
     return dict(eligible=not reasons, reasons=reasons, windows=len(set(windows)), required=MIN_WINDOWS,
                 cooldown=max(0, int(max(attempts)+21600-now))
                 if attempts else 0, attempts_24h=sum(at+86400 > now for at in attempts), limit=2)

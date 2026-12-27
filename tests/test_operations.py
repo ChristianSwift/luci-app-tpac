@@ -900,6 +900,106 @@ class Fleet(unittest.TestCase):
         self.assertEqual(known["patch"], {})
         self.assertIn("survey_disagrees", known["reasons"])
 
+    def legacy_setup(self):
+        self.save(self.group(policies={"1": dict(channel="auto", power="manual", interval=30)}))
+        devices = self.ops.devices()
+        devices[self.key]["radio_status"][0].update(reported_clients=0, reported_wlans=1, counts_stable=True)
+        advice = dict(state="estimate", field="channel", current=1, proposed=6, peers=1,
+                      source="inventory", clients=0, writable=False)
+        data = dict(devices=[dict(identity=self.key, advertised=dict(rrm=False),
+                                  radios=[dict(number=1, compatibility=advice)])])
+        for name, value in (("devices", devices), ("measurements", data)):
+            patch = mock.patch.object(self.ops, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return dict(automatic=True, compatibility=True, revision=self.ops.rev, number=1,
+                    targets=[self.key]), devices[self.key], advice
+
+    def test_legacy_measured_or_expired(self):
+        opts, device, advice = self.legacy_setup()
+        plan = self.call("optimize", **opts)
+        with mock.patch("time.monotonic", return_value=time.monotonic()+31):
+            with self.assertRaises(ValueError):
+                self.start(plan)
+        self.call("ingest", source="survey", at=int(time.time()), identity=self.key, number=1,
+                  window=30, count=5, neighbors=[], busy={"1": 5, "6": 95})
+        self.assertFalse(self.call("optimize", **opts)["counts"].get("ready"))
+        self.assertFalse(self.fixture.s._push_queue)
+
+    @mock.patch("tpac.floorplans.installed", return_value=True)
+    def test_legacy_power_from_active_plan(self, installed):
+        x = self.fixture
+        self.c.radios.good[self.key] = {2: {"power": 17}}
+        x.s._answer_control(test_radio.report(2, 9, 36, 17))
+        self.c.radios.tick()
+        self.save(self.single(policies={"2": dict(channel="manual", power="auto")}))
+        value = self.wireless_map(scheduled=True, matrix=[
+            dict(identity=self.key, number=2, power=17, channel=36, width=80,
+                 points=1400, priority=False, minimum=-77, edge=-79.1, neighbors=[])])
+        saved = self.call("floorplan_update", id="sample", revision=0, value=value)
+        devices = self.ops.devices()
+        devices[self.key]["radio_status"][1].update(reported_clients=0, reported_wlans=1,
+                                                    counts_stable=True, slots_at=int(time.time()))
+        x.s.radio.rf.advertised["rrm"] = False
+        with mock.patch.object(self.ops, "devices", return_value=devices):
+            plan = self.api("POST", "optimization/preview", automatic=True, compatibility=True,
+                            revision=self.ops.rev, targets=[self.key], number=2,
+                            floorplan=dict(id="sample", revision=saved["revision"]))
+            self.assertEqual(plan["counts"], {"ready": 1}, plan)
+            self.assertEqual(plan["rows"][0]["steps"][0]["patch"], {"power": 20})
+            job = self.start(plan)
+            x.answer()
+            x.readback()
+            self.ops.tick()
+            x.answer()
+            self.ops.tick()
+            self.assertEqual(self.call("job", job=job["id"])["state"], "completed")
+
+    def test_legacy_trial(self):
+        opts, device, advice = self.legacy_setup()
+        self.assertFalse(self.call("optimize", **dict(opts, compatibility=False))["counts"].get("ready"))
+        plan = self.call("optimize", **opts)
+        self.assertEqual(plan["rows"][0]["steps"][0]["diff"], {"channel": [1, 6]})
+        job = self.start(plan)
+        self.fixture.answer()
+        self.fixture.readback(ch=6)
+        self.ops.tick()
+        self.fixture.answer()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["state"], "completed")
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 6)
+
+    def test_legacy_join_restores(self):
+        opts, device, advice = self.legacy_setup()
+        job = self.start(self.call("optimize", **opts))
+        x = self.fixture
+        x.answer()
+        x.readback(ch=6)
+        device["stations"] = [dict(radio=1)]
+        self.ops.tick()
+        x.answer()
+        x.readback()
+        x.answer()
+        self.ops.tick()
+        self.assertEqual(self.call("job", job=job["id"])["rows"][0]["state"], "rolled_back")
+        self.assertEqual(self.c.radios.config(self.key)[1]["channel"], 1)
+
+    def test_legacy_gates(self):
+        opts, device, advice = self.legacy_setup()
+        for change in (dict(peers=0), dict(clients=1), dict(source="floorplan"), dict(field="power")):
+            with mock.patch.dict(advice, change):
+                self.assertFalse(self.call("optimize", **opts)["counts"].get("ready"))
+        self.ops.attempt(self.key, 1)
+        self.assertFalse(self.call("optimize", **opts)["counts"].get("ready"))
+        now = int(time.time())
+        self.ops.state["attempts"][self.key]["1"] = [now-50000, now-23000]
+        self.assertFalse(self.call("optimize", **opts)["counts"].get("ready"))
+        self.ops.state["attempts"].clear()
+        plan = self.call("optimize", **opts)
+        advice["state"] = "hold"
+        self.start(plan)
+        self.assertFalse(self.fixture.s._push_queue)
+
     def start_idle_trial(self):
         opts = dict(automatic=True, revision=self.ops.rev, number=1, targets=[self.key])
         self.call("ingest", source="survey", at=int(time.time())-1, identity=self.key, number=1,

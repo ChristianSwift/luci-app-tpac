@@ -423,7 +423,15 @@ return baseclass.extend({
 		var localStatus = _('The AP selects channels locally. AC power settings stay unchanged.');
 		var status = E('div',{'class':'tp-muted',role:'status'},[
 			data.paused ? _('Optimization paused') : allLocal(data) ? localStatus : _('Automatically select channel and power for idle radios')]);
+		var trial = f.check(_('Try one legacy AP adjustment'),false);
+		trial.input.disabled = !f.writable() || data.paused;
+		var trialHint = box('muted',[_('Idle radios in AC auto mode only. Group channels or floor plan estimates cannot verify Internet access.')]);
+		trialHint.hidden = true;
+		trial.input.addEventListener('change',function () { trialHint.hidden = !trial.input.checked; });
 		async function automatic() {
+			var legacy = trial.input.checked;
+			trial.input.checked = false;
+			trialHint.hidden = true;
 			var changed = 0, missing = false;
 			status.textContent = _('Analyzing wireless conditions…');
 			try {
@@ -438,11 +446,12 @@ return baseclass.extend({
 					status.textContent = _('Waiting for current AP radio reports');
 					return;
 				}
-				for (var d of snapshot.devices.filter(function (dev) { return dev.connected; })) {
+				devicesLoop: for (var d of snapshot.devices.filter(function (dev) { return dev.connected; })) {
 					for (var radio of d.radios) {
 						if (!root.isConnected) return;
 						if (!radio.can_apply || ![1,2].includes(radio.radio_id)) continue;
 						var args = {automatic:true,revision:snapshot.revision,targets:[d.identity],number:radio.radio_id};
+						if (legacy) args.compatibility = true;
 						var project = (snapshot.floorplans || []).find(function (m) {
 							return m.scheduled && m.members.includes(d.identity);
 						});
@@ -473,6 +482,7 @@ return baseclass.extend({
 						data = await f.load();
 						sensors = (await measures().then(f.checked)).devices;
 						draw();
+						if (legacy) break devicesLoop;
 					}
 				}
 				status.textContent = changed ? _('Optimized radios: %d').format(changed) :
@@ -486,7 +496,9 @@ return baseclass.extend({
 		go.disabled = !f.writable() || data.paused;
 		root.append(box('row tp-between',[box('title',[_('Radio optimization')]),f.link('logs',_('Task history'),'tasks')]),
 			box('card tp-quick',[box('row',[box('quick-icon tp-lime',[cards.icon('ap')]),
-				box('stack',[box('name',[_('Automatic optimization')]),status])]),
+				box('stack',[box('name',[_('Automatic optimization')]),status,
+					!allLocal(data) && sensors.some(function (s) { return s.connected && s.advertised?.rrm === false; })
+						? box('stack',[trial,trialHint]) : ''])]),
 				data.paused ? btn(_('Resume calculations'),function () {
 					return f.action('pause',{paused:false}).then(function () { location.reload(); });
 				}) : allLocal(data) ? f.link('aps',_('Radio settings')) : go]));

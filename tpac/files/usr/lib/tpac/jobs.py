@@ -193,6 +193,10 @@ class Queue:
         if job["mode"] == "optimize":
             if job["private"].get("automatic"):
                 require(len(row["steps"]) == 1 and idle_band(self.ops.devices()[key], row["steps"][0]["number"]), STALE)
+            estimate = job["private"].get("compatibility")
+            if estimate:
+                require(estimate == self.ops.compatibility_trial(key, estimate["number"],
+                                                                 job["private"].get("floorplan")), STALE)
             if "floorplan" in job["private"]:
                 from .floorplans import installed, UNAVAILABLE
                 require(installed(), UNAVAILABLE)
@@ -378,6 +382,16 @@ class Queue:
             trial = c.radios.active.get(key)
             if trial:
                 phase = trial["phase"]
+                if (job["private"].get("compatibility") and not restoring
+                        and phase in ("applying", "verifying", "confirming")):
+                    device = self.ops.devices().get(key, {})
+                    n = step["number"]
+                    if (self.ops.state["paused"] or job.get("cancel")
+                            or any(s.get("radio") in (None, n) for s in device.get("stations", ()))
+                            or any(r["radio_id"] == n and r.get("reported_clients")
+                                   for r in device.get("radio_status", ()))):
+                        self._restore(job, row, UNAVAILABLE)
+                        return
                 if (job["private"].get("unattended") and not restoring
                         and phase in ("applying", "verifying", "confirming")):
                     try:

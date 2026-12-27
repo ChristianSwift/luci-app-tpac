@@ -61,7 +61,7 @@ python3 -B tpac/files/usr/lib/tpac/migration.py /path/to/backup/etc/tpac
 | `GET /radio/measurements`、`GET /radio/capabilities` | 逐台列出来源、方向、窗口、观测时间、有效期和各字段的本地、上传、解析、实测状态。缺值为未知 |
 | `POST /radio/measurements` | 导入单台、单频段的完整测量窗口。同一份样本重复导入无副作用，旧样本不能覆盖新样本 |
 | `GET /radio/policies/{identity}`、`PUT /radio/policies/{identity}` | 查询单台和合并后的自动策略，替换单台 `policies` 的预览 |
-| `POST /optimization/preview` | 传 `revision,targets`，仅读取已保存的策略并求解。通过相同的试点任务流程执行。每次试用后重新测量并计算剩余方案 |
+| `POST /optimization/preview` | 传 `revision,targets`，仅读取已保存的策略并求解。通过相同的试点任务流程执行。每次试用后重新测量并计算剩余方案。单次[旧 AP 兼容试用](mobility-evidence.md#如何使用估算)另传 `{"automatic":true,"compatibility":true,"number":1}`，仅限单台目标，使用已启用的图纸时需传 `floorplan` |
 | `GET /optimization/history`、`POST /optimization/pause` | 查看最近 12 轮定时建议，或提交 `{"paused":true}` 暂停新增调优操作。回退仍会执行 |
 
 预览返回 `id,expires,counts,rows`。每行的 `state` 取 `ready`、`unchanged`、`offline`、`unsupported` 或 `conflict`。服务端最多保留 16 次预览，最长有效期 300 秒，测量到期时可能更短。配置、能力、成员或相关测量变化后需重新预览。确认任务前保留同一幂等键，遇到网络超时先查询状态。
