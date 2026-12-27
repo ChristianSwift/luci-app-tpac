@@ -214,6 +214,30 @@ function spectrum(r, survey) {
 	return box('stack',[lane,box('row tp-between',[box('muted',[detail]),sample ?
 		box('muted',[sensorName(sample.source)+' · '+f.when(sample.at)]) : ''])]);
 }
+function legacyAdvice(info) {
+	var radios = (info?.radios || []).filter(function (r) { return r.compatibility; });
+	if (!radios.length) return '';
+	var labels = {
+		waiting:_('Waiting for current radio and client counts'),
+		local:_('Automatic (AP)'), manual:_('Manual or frozen'),
+		width:_('Secondary channel unknown'), single:_('No comparable peer on this band'),
+		hold:_('Keep current settings')
+	};
+	return f.more(_('Compatibility tuning'),radios.map(function (r) {
+		var a = r.compatibility, notes = [];
+		if (a.clients != null) notes.push(_('Clients')+' '+a.clients);
+		if (a.weakest != null) notes.push(_('Weakest uplink')+' '+a.weakest+' dBm');
+		if (a.peers != null) notes.push(_('Comparable APs')+' '+a.peers);
+		var title = labels[a.state] || _('Unknown');
+		if (a.state === 'estimate') {
+			title = (a.field === 'power' ? _('Transmit power') : _('Channel'))+' '+a.current+' → '+a.proposed+
+				(a.field === 'power' ? ' dBm' : '');
+			notes.push(a.source === 'floorplan' ? _('Floor plan estimate') : _('Estimated from group channels'));
+		}
+		return box('stack',[box('row tp-between',[cards.badge(f.band(r.number),r.number === 1 ? 'good' : 'blue'),
+			box('name',[title])]),box('muted',[notes.join(' · ')])]);
+	}).concat([box('muted',[_('Estimates only. External interference is unknown. No changes are applied here.')])]));
+}
 function localReports(d,info) {
 	var flags = info?.advertised;
 	if (!flags || !Object.keys(flags).length) return '';
@@ -228,7 +252,7 @@ function localReports(d,info) {
 		details.push(box('row tp-between',[_('Coordinated neighbor measurement'),
 			box('muted',[flags.rrm ? _('Advertised by AP') : _('Not advertised by AP')])]));
 		if (!flags.rrm) details.push(box('row tp-between',[_('Coordinated power (TPC)'),
-			box('muted',[_('Skipped. This AP cannot report peer measurements.')])]));
+			box('muted',[_('No peer measurements advertised. See compatibility tuning.')])]));
 		else (info.radios || []).forEach(function (r) {
 			var t = r.native?.tpc, state = t?.state;
 			var value = state === 'estimate' ? _('Estimated power')+' · '+t.power+' dBm' :
@@ -379,7 +403,7 @@ return baseclass.extend({
 					box('row',[box('muted',[_('Last contact')+' · '+f.when(info?.last_contact)]),
 					cards.badge(d.connected ? _('Online') : _('Offline'),d.connected ? 'good' : 'neutral')])]),
 					box('op-bands',d.radios.map(function (r) { return radioCard(data,d,r,info); })),
-					localReports(d,info),info ? matrix(info) : '',guardPanel(d,info)]);
+					legacyAdvice(info),localReports(d,info),info ? matrix(info) : '',guardPanel(d,info)]);
 				card.dataset.rfId = d.identity;
 				card.querySelectorAll('.tp-op-band').forEach(function (band,i) { band.dataset.rfBand = d.radios[i].radio_id; });
 				return card;

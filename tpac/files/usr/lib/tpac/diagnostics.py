@@ -14,7 +14,7 @@ import statistics
 import time
 from pathlib import Path
 
-from . import event_history, fleet, slot_limits, wifi_profile as wp
+from . import event_history, fleet, rrm, slot_limits, wifi_profile as wp
 from .client_disconnect import STALE_CLIENT, UNAVAILABLE, BUSY
 from .fleet import require
 from .tuning import number
@@ -349,8 +349,8 @@ def capabilities(c):
                 features[name] = dict(writable=True)
         link = c.radios._link(key)
         monitor = getattr(getattr(link, "radio", None), "rf", None)
-        advertised = monitor.advertised.get("roaming") if monitor else None
-        devices.append(dict(roaming_control=advertised, identity=key, model=d.get("model"), firmware=d.get("firmware"), alias=d.get("alias"),
+        profile = rrm.mobility(d, monitor.advertised if monitor else {})
+        devices.append(dict(roaming_control=profile["roaming"], mobility=profile, identity=key, model=d.get("model"), firmware=d.get("firmware"), alias=d.get("alias"),
                             slots=slots, verified=c.radios.supported(key), connected=d.get("connected"),
                             features=features))
     return dict(ok=True, devices=devices)

@@ -187,6 +187,71 @@ class Reports(unittest.TestCase):
         self.assertEqual(scanned, [dict(channel=6, width=20, rssi=-51)])
 
 
+class LegacyAdvice(unittest.TestCase):
+    def setUp(self):
+        self.rows, self.devices, self.rules = [], {}, {}
+        for k in ("a", "b"):
+            self.rows.append(dict(identity=k, connected=True, advertised=dict(rrm=False),
+                                  radios=[dict(number=1, native={})]))
+            config = radio.defaults(1)
+            config.update(channel=6, power=20, width=20, enabled=True)
+            row = dict(radio_id=1, desired=config, observed=config.copy(), can_apply=True,
+                       slots_at=99, observed_at=99, reported_clients=0, allowed=radio.VERIFIED[1])
+            self.devices[k] = dict(radio_status=[row], stations=[])
+            self.rules[k, 1] = dict(channel="auto", channels=[6, 11])
+        self.a = self.devices["a"]["radio_status"][0]
+
+    def advice(self, plans=None):
+        rows = copy.deepcopy(self.rows)
+        rrm.compatibility(rows, self.devices, self.rules, 100, plans or {})
+        self.assertTrue(all(not r["radios"][0]["native"] for r in rows))
+        return [d["radios"][0].get("compatibility") for d in rows]
+
+    def test_static_capabilities_do_not_enable_control(self):
+        d = dict(zip(("model", "hardware", "firmware"), radio.MODEL))
+        m = rrm.mobility(d, {"roaming": False})
+        self.assertEqual(m["local_kv"], "firmware")
+        self.assertIsNone(m["measurement"])
+        self.assertFalse(m["kv_writable"])
+        self.assertEqual(rrm.mobility(dict(d, firmware="new"), {})["local_kv"], "unknown")
+
+    def test_one_move_and_freshness(self):
+        a, b = self.advice()
+        self.assertEqual((a["proposed"], a["writable"], b["state"]), (11, False, "hold"))
+        self.a["reported_clients"] = 1
+        self.assertEqual(self.advice()[1]["proposed"], 11)
+        self.a["slots_at"] = 101
+        self.assertEqual([x["state"] for x in self.advice()], ["waiting", "single"])
+        self.rows[1]["advertised"] = {}
+        self.assertIsNone(self.advice()[1])
+
+    def test_weak_client_and_group_boundary(self):
+        for k, dbm in (("a", -84), ("b", -59)):
+            self.devices[k]["stations"].append(dict(radio=1, signal_at=99, rssi=dbm))
+            self.devices[k]["radio_status"][0]["reported_clients"] = 1
+        a, b = self.advice()
+        self.assertEqual((a["weakest"], b["proposed"]), (-84, 11))
+        self.devices["b"]["group"] = "other"
+        self.assertEqual([x["state"] for x in self.advice()], ["single", "single"])
+
+    def test_limits_and_freeze(self):
+        self.rules["a", 1]["frozen"] = True
+        self.rules["b", 1]["channels"] = [6]
+        self.assertEqual([x["state"] for x in self.advice()], ["manual", "hold"])
+        self.a["desired"]["width"] = 40
+        self.assertEqual(self.advice()[0]["state"], "width")
+
+    def test_coverage_is_required_for_power(self):
+        self.rules["a", 1] = dict(power="auto")
+        self.rules["b", 1] = {}
+        self.assertNotIn("proposed", self.advice()[0])
+        plans = {("a", 1): dict(points=2, minimum=-68, edge=-55, channel=6, power=20,
+                                neighbors=[dict(identity="b", rssi=-53)])}
+        self.assertEqual(self.advice(plans)[0]["proposed"], 17)
+        self.a["reported_clients"] = 1
+        self.assertNotIn("proposed", self.advice(plans)[0])
+
+
 class NativePower(unittest.TestCase):
     def test_ten_levels_and_threshold_edges(self):
         self.assertEqual(rrm.limits(5, 22), (11, 22))

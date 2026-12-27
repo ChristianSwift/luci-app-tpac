@@ -19,7 +19,7 @@ const fleet = {
 String.prototype.format = function(...args) { return this.replace(/%d/g, () => args.shift()); };
 const render = new Function('rpc','cards','f','E','_',source.slice(0,source.indexOf('function policyFor')) +
 	source.slice(source.indexOf('function readMetric'),source.indexOf('function matrix')) +
-	'return {guardPanel,neighborList,measurements,remainingTime,spectrum,localReports};')({declare() {}},cards,fleet,E,v => v);
+	'return {guardPanel,neighborList,measurements,remainingTime,spectrum,localReports,legacyAdvice};')({declare() {}},cards,fleet,E,v => v);
 
 const measurement = (origin, state = 'fresh', count = 2) => ({
 	survey: {anonymous: true}, metrics: [{source:origin, state, field:'neighbors', at:123,
@@ -51,7 +51,7 @@ const d = {identity:'ap',radios:[channel]};
 const info = {advertised:{rrm:false,dcs:true}};
 const stats = text(render.localReports(d,info));
 assert.match(stats,/Automatic \(AP\).*Not advertised by AP/);
-assert.match(stats,/Coordinated power \(TPC\).*Skipped/);
+assert.match(stats,/Coordinated power \(TPC\).*No peer measurements advertised/);
 assert.doesNotMatch(stats,/%|Channel utilization/);
 const tpc = state => text(render.localReports(d,{advertised:{rrm:true},radios:[
 	{number:1,native:{tpc:{state,power:17}}}
@@ -66,3 +66,10 @@ assert.match(standalone,/Automatic \(AP\).*inactive/);
 assert.doesNotMatch(standalone,/Pair a probe|missing_probes|No paired probe|probe\.py/);
 assert.equal(render.localReports(d,null),'');
 console.log('Survey sources, expiry, trial allowance, local channels and TPC status passed');
+
+assert.equal(render.legacyAdvice(info),'');
+const suggestion = text(render.legacyAdvice({radios:[{number:1,compatibility:{
+	state:'estimate',clients:0,peers:1,field:'channel',current:6,proposed:11,source:'inventory'
+}}]}));
+assert.match(suggestion,/Channel 6 → 11.*Clients 0.*Estimated from group channels.*No changes are applied/);
+assert.doesNotMatch(suggestion,/dBm|Measured/);

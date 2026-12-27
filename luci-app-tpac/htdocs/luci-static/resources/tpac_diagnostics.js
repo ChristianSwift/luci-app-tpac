@@ -105,6 +105,7 @@ function features(result) {
 	return result.devices.map(function (d) {
 		var available = [], blocked = [];
 		Object.keys(d.features).forEach(function (k) {
+			if (d.mobility && ['802.11k','802.11v','802.11r'].includes(k) && !d.features[k].writable) return;
 			var enabled = d.features[k].writable;
 			(enabled ? available : blocked).push(cards.badge(featureNames[k] || k, enabled ? 'good' : 'neutral'));
 		});
@@ -113,9 +114,24 @@ function features(result) {
 			if (slot.limit && slot.reserved?.length) text += ' · '+_('Reserved slots')+' '+slot.reserved.join(', ');
 			return cards.badge(text,'blue');
 		}))];
-		if (d.roaming_control != null) rows.push(box('row tp-between',[
-			_('Roaming control'),d.roaming_control ? _('Advertised by AP') : _('Not advertised by AP')]));
-		rows.push(box('muted',[_('802.11k reports neighbors. 802.11v suggests a transition. 802.11r requires compatible APs and clients.')]));
+		var m = d.mobility;
+		if (m) {
+			var local = m.local_kv === 'firmware';
+			function report(v) {
+				return v == null ? _('Unknown') : v ? _('Advertised by AP') : _('Not advertised by AP');
+			}
+			[
+				[_('Local 802.11k/v'),local ? _('In firmware · runtime unverified') : _('Unknown')],
+				[_('Central roaming control'),report(m.roaming)],
+				[_('Coordinated neighbor measurement'),report(m.measurement)],
+				[_('Automatic (AP)'),report(m.local_channel)],
+				[_('Controller channel scan'),report(m.scan)],
+				['802.11r',d.features['802.11r']?.writable ? _('Yes') : _('Unknown')]
+			].forEach(function (pair) {
+				rows.push(box('row tp-between',[pair[0],box('muted',[pair[1]])]));
+			});
+			if (local) rows.push(box('muted',[_('The AP maintains its neighbor list. Local roaming thresholds cannot be set independently by the controller.')]));
+		}
 		if (available.length) rows.push(box('row',available));
 		if (blocked.length) rows.push(box('muted',[_('Not verified for this AP and firmware')]),box('row',blocked));
 		return f.more((d.alias || d.model || _('Access point'))+' · '+d.identity,rows,result.devices.length === 1);

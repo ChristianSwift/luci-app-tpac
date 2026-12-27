@@ -393,6 +393,15 @@ class Operations:
         for key, device in devices.items():
             device["group"] = fleet.member_of(self.cfg, key)
         rrm.coordinate(rows, devices, policies)
+        predictions = {}
+        active = next((p for p in self.state["floorplans"].values() if p["scheduled"]), None)
+        if active and floorplans.installed():
+            try:
+                ref = dict(id=active["id"], revision=active["revision"])
+                predictions = floorplans.predictions(self, ref, devices)
+            except ValueError:
+                pass  # Mismatched plans must never supply coverage evidence.
+        rrm.compatibility(rows, devices, policies, now, predictions)
         return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
 
     def ingest(self, data, witness=None):

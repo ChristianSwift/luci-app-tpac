@@ -204,3 +204,92 @@ def coordinate(rows, devices, policies):
             _, _, key, field, value = min(moves)
             group[key]["coordination"] = dict(field=field, current=radios[key]["observed"][field],
                                               proposed=value, peers=len(edges[key]), writable=False)
+
+
+def mobility(device, flags):
+    """Static sample evidence is independent of a live Join or over-air success."""
+    known = tuple(device.get(k) for k in ("model", "hardware", "firmware")) == radio.MODEL
+    return dict(local_kv="firmware" if known else "unknown", kv_writable=False,
+                roaming=flags.get("roaming"), measurement=flags.get("rrm"),
+                local_channel=flags.get("dcs"), scan=flags.get("scan"))
+
+
+def compatibility(rows, devices, policies, now, predictions):
+    """Offer one read-only estimate per group/band. Never populate survey or job data."""
+    from . import tuning
+    groups = {}
+    for device in rows:
+        key = device["identity"]
+        if not device["connected"] or device["advertised"].get("rrm") is not False:
+            continue
+        d = devices[key]
+        radios = {r["radio_id"]: r for r in d.get("radio_status", ())}
+        for item in device["radios"]:
+            n = item["number"]
+            row = radios[n]
+            result = item["compatibility"] = dict(state="waiting", writable=False)
+            if not _radio_state(row, now):
+                continue
+            wanted = row["desired"]
+            if not wanted.get("channel"):
+                result["state"] = "local"
+                continue
+            if (wanted["channel"] != row["observed"]["channel"] or
+                    wanted.get("width") not in ((20,) if n == 1 else (20, 40, 80))):
+                result["state"] = "width" if n == 1 and wanted.get("width") == 40 else "waiting"
+                continue
+            count, stamp = row.get("reported_clients"), row.get("slots_at")
+            if type(count) is not int or count < 0 or not stamp or not 0 <= now-stamp < radio.MAX_AGE:
+                continue
+            levels = [s["rssi"] for s in d.get("stations", ()) if s.get("radio") == n
+                      and type(s.get("signal_at")) is int and 0 <= now-s["signal_at"] < radio.MAX_AGE
+                      and type(s.get("rssi")) is int and -127 <= s["rssi"] < 0]
+            result.update(clients=count, weakest=min(levels, default=None),
+                          vulnerable=bool(count and (len(levels) != count or min(levels) < -75)))
+            groups.setdefault((d.get("group"), n), {})[key] = (row, result)
+
+    for (_, n), group in groups.items():
+        blocks = {k: tuning.block(n, r["desired"]["channel"], r["desired"]["width"])
+                  for k, (r, _) in group.items()}
+        moves = []
+        for k, (row, result) in group.items():
+            policy = policies.get((k, n), {})
+            pred = predictions.get((k, n))
+            current = row["desired"]
+            peers = {peer: dict(current=(r["desired"]["channel"], r["desired"]["width"]))
+                     for peer, (r, _) in group.items() if peer != k}
+            if pred and any(p["identity"] not in peers for p in pred["neighbors"]):
+                pred = None
+            result.update(state="hold", peers=len(peers), source="floorplan" if pred else "inventory")
+            if policy.get("frozen") or "auto" not in (policy.get("channel"), policy.get("power")):
+                result["state"] = "manual"
+                continue
+            for peer in peers.values():
+                peer["target"] = peer["current"]
+            if pred:
+                plan = tuning.choose(row, dict(policy, allow_width=False), None, now, peers, pred)
+                for field in ("channel", "power"):
+                    value = plan["patch"].get(field)
+                    if not value or plan["patch"].get("width"):
+                        continue
+                    if field == "power" and value < current[field] and result["clients"]:
+                        # An uplink sample cannot establish downlink margin for all clients.
+                        continue
+                    moves.append((field != "channel", result["vulnerable"], result["clients"], 0, k, field, value))
+                    break
+            elif peers and policy.get("channel") == "auto":
+                # Same group is a planning assumption, never a measured RF edge.
+                def cost(block):
+                    return sum(tuning.overlap(n, block, blocks[p]) for p in peers)
+                for ch in tuning.candidate_pool(row)["channel"]:
+                    if not ch or policy.get("channels") and ch not in policy["channels"]:
+                        continue
+                    gain = cost(blocks[k])-cost(tuning.block(n, ch, current["width"]))
+                    if gain > 0:
+                        moves.append((False, result["vulnerable"], result["clients"], -gain, k, "channel", ch))
+            elif not peers:
+                result["state"] = "single"
+        if moves:
+            _, _, _, _, k, field, value = min(moves)
+            row, result = group[k]
+            result.update(state="estimate", field=field, current=row["observed"][field], proposed=value)

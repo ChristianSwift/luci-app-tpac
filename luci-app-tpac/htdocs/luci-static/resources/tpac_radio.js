@@ -316,7 +316,7 @@ function panel(dev) {
 		controls.append(clear,save,apply);
 		var help = {
 			reject:_('Block new connections below this signal level.'),
-			kick:_('Disconnect clients below this level. Test at the edge of coverage.'),
+			kick:_('Clients below this level may disconnect. On some APs this also affects local roaming. Test at the edge of coverage.'),
 			beacon:_('Time between beacons. One TU is 1.024 ms.'),
 			max_clients:_('Per radio. Leave blank for AP default.'),
 			wmm:_('Modes with 802.11n or 802.11ac require WMM.'),
