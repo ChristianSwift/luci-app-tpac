@@ -199,7 +199,13 @@ function igmpPanel() {
 					E('strong', { 'class': 'tp-number' }, [bridge.name]),
 					state(_('IGMP snooping'), bridge.multicast_snooping),
 					state(_('Querier'), bridge.multicast_querier),
-					state(_('VLAN filtering'), bridge.vlan_filtering)
+					state(_('VLAN filtering'), bridge.vlan_filtering),
+					E('div',{'class':'tp-muted'},[!bridge.members ? _('Multicast table unavailable') :
+						bridge.members.length ? _('IPv4 multicast forwarding') : _('No IPv4 multicast entries')]),
+					...(bridge.members || []).map(function (row) {
+						return E('div',{'class':'tp-row tp-between'},[row.group,
+							row.port+(row.vlan ? ' · VLAN '+row.vlan : '')]);
+					}), bridge.truncated ? _('Showing the first 64 entries') : ''
 				]);
 			}));
 		}).catch(function () { output.textContent = _('Unreachable'); });

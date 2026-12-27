@@ -14,6 +14,50 @@ from tpac import diagnostics as diag, stations, client_address, capwap_control a
 class Diagnostics(unittest.TestCase):
     mac = "02:00:00:00:00:01"
 
+    def test_candidate_air_identity_and_target_admission(self):
+        from dataclasses import replace
+        from types import SimpleNamespace as NS
+        from tpac import wifi_profile as wp
+        other = "02:00:00:00:00:02"
+        for same in (True, False):
+            key, n = ("a", 2) if same else ("b", 1)
+            for name, change, reason in [
+                    ("访客", dict(encoding="gbk"), "ssid_bytes_mismatch"),
+                    ("lab", dict(encoding="gbk"), None),
+                    ("lab", dict(mac_mode="deny", mac_list=(self.mac,)), "mac_denied"),
+                    ("lab", dict(mac_mode="allow", mac_list=(other,)), "mac_denied"),
+                    ("lab", dict(mac_mode="off", mac_list=(self.mac,)), None),
+                    ("lab", dict(mac_mode="allow", mac_list=(self.mac,)), None),
+                    ("lab", dict(mac_mode="deny", mac_list=(other,)), None),
+                    ("lab", dict(vlan=208), "network_mismatch")]:
+                with self.subTest(same=same, change=change):
+                    src = wp.WifiNetwork(name, "test-only")
+                    nets = {"a": {"radio1_wlan1": src}}
+                    nets.setdefault(key, {})[f"radio{n}_wlan1"] = replace(src, **change)
+                    dev = dict(connected=True, radio_status=[dict(radio_id=n, observed=dict(channel=1))], apply_status="confirmed")
+                    c = NS(history=lambda size: dict(events=[]), _links={}, _joining={}, radios=NS(active=False, _link=lambda key: None),
+                           operations=NS(devices=lambda: {k: dev for k in nets}, queue=NS(active=lambda: False)),
+                           _networks_for_identity=nets.get)
+                    row = dict(mac=self.mac, ap="a", slot="radio1_wlan1", online=True, radio=1, ssid=name)
+                    p = dict(ap=key, radio=n, mac=self.mac, rssi=-50, busy=5, retry=1, load=5,
+                             at=int(time.time()), reachable=True, capacity=32)
+                    res = diag.mobility(c, [row], dict(steering=same, balancing=not same, probes=[p]))
+                    target, = res["rows"][0]["candidates"]
+                    self.assertEqual(target["reasons"], [reason] if reason else [])
+                    self.assertEqual(target["score"], None if reason else -53.4)
+
+    def test_bridge_membership_and_vid(self):
+        import struct
+        from tpac import multicast
+        def attr(payload):
+            return struct.pack("=HH", len(payload)+4, 1) + payload
+        entry = struct.pack("=IBBH4s12x2s2x", 2, 0, 0, 208, bytes([239, 1, 2, 3]), bytes([8, 0]))
+        body = struct.pack("=II", 0, 1) + attr(attr(attr(entry)))
+        self.assertEqual(list(multicast.entries(body, str)),
+                         [("1", dict(port="2", vlan=208, group="239.1.2.3", permanent=False))])
+        with self.assertRaises(ValueError):
+            list(multicast.entries(body[:-1], str))
+
     def test_ipv6_never_crosses_vlan(self):
         rows = [dict(up=True, interface=k, l3_device=dev) for k, dev in
                 (("lan", "br-lan"), ("lan208", "eth2"), ("wan", "eth0"))]

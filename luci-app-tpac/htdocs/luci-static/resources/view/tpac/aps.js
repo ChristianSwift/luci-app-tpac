@@ -304,6 +304,22 @@ function connectionPolicy(viewSelf, dev) {
 	function field(label,input,tip) {
 		return box('row',[box('inline',[label,cards.hint(label,tip)]),input]);
 	}
+	var enabled = E('select',{'class':'cbi-input-select','aria-label':_('Band steering'),
+		change:function () { draft.steering = enabled.value; refresh(); }
+	},[E('option',{value:''},[_('Controller default')]), E('option',{value:'on'},[_('Enabled')]),
+		E('option',{value:'off'},[_('Disabled')])]);
+	var limits = {};
+	function limit(name,label,min,max) {
+		var input = limits[name] = E('input',{type:'number',min:min,max:max,step:1,required:'required',
+			'aria-label':label,input:function () { draft[name] = input.value; refresh(); }});
+		return box('row',[label,input]);
+	}
+	var thresholds = box('policy-grid',[
+		limit('threshold',_('5 GHz client threshold'),2,40),limit('difference',_('Client count difference'),1,8),
+		limit('failures',_('Maximum rejections'),0,100)]);
+	var steering = E('details',{'class':'tp-op-more'},[E('summary',{},[_('Band steering')]),
+		box('stack',[field(_('Prefer 5 GHz'),enabled,_('Use the same SSID and security on both bands. The client decides where to connect.')),
+			thresholds,box('muted',[_('Controller default: enabled · 20 / 4 / 10. An AP acknowledgement does not confirm a band change.')])])]);
 	var controls = box('policy-grid',[
 		field(keep,echo,_('20–80 seconds. Clear the field to restore 30 seconds.')),
 		field(mode,offline,_('When disconnected, the AP can manage local access. The AP does not report its current offline mode.'))
@@ -314,6 +330,12 @@ function connectionPolicy(viewSelf, dev) {
 			values.keepalive = draft.keepalive === '' ? null : Number(draft.keepalive);
 		if ('offline_selfmanage' in draft && draft.offline_selfmanage !== choice(saved.offline_selfmanage))
 			values.offline_selfmanage = draft.offline_selfmanage === '' ? null : draft.offline_selfmanage === 'on';
+		if (dev.ap_maintenance.steering_default && ('steering' in draft || Object.keys(limits).some(function (k) { return k in draft; }))) {
+			var desired = enabled.value ? {enabled:enabled.value === 'on'} : null;
+			if (desired) Object.keys(limits).forEach(function (k) { desired[k] = Number(limits[k].value); });
+			if (desired ? Object.keys(desired).some(function (k) { return desired[k] !== saved.steering?.[k]; }) : saved.steering)
+				values.steering = desired;
+		}
 		return values;
 	}
 	var apply = E('button',{type:'button','class':'btn cbi-button cbi-button-apply',
@@ -333,8 +355,8 @@ function connectionPolicy(viewSelf, dev) {
 	var cancel = E('button',{type:'button','class':'btn cbi-button',click:function () { draft = {}; refresh(); }},[_('Cancel')]);
 	var actions = box('row',[apply,cancel]);
 	var feedback = box('row tp-between',[status,actions]);
-	var root = E('details',{'class':'tp-op-more tp-policy'},[E('summary',{},[_('Control connection')]),
-		box('op-entry',[facts,controls,feedback,history])]);
+	var root = E('details',{'class':'tp-op-more tp-policy'},[E('summary',{},[_('Control connection')+' · '+_('Band steering')]),
+		box('op-entry',[facts,controls,steering,feedback,history])]);
 	function choice(value) { return value == null ? '' : (value ? 'on' : 'off'); }
 	function date(value) { return value ? new Date(value * 1000).toLocaleString() : '—'; }
 	function refresh() {
@@ -349,13 +371,26 @@ function connectionPolicy(viewSelf, dev) {
 			(echo.value !== '' && (!Number.isInteger(Number(echo.value)) || Number(echo.value) < 20 || Number(echo.value) > 80));
 		var disabled = busy || pending || !dev.connected || dev.apply_status !== 'confirmed' || L.hasViewPermission() !== true;
 		echo.setAttribute('aria-invalid',String(invalid));
-		echo.disabled = offline.disabled = disabled;
+		steering.hidden = !state.supported || !state.steering_default;
+		if (!('steering' in draft)) enabled.value = choice(current.steering?.enabled);
+		thresholds.hidden = enabled.value === 'off';
+		var badLimit = false;
+		Object.keys(limits).forEach(function (k) {
+			var input = limits[k];
+			if (!(k in draft) || enabled.value !== 'on') {
+				delete draft[k];
+				input.value = (enabled.value && current.steering || state.steering_default || {})[k] ?? '';
+			}
+			input.disabled = disabled || enabled.value !== 'on';
+			if (!input.disabled && input.validity && !input.validity.valid) badLimit = true;
+		});
+		enabled.disabled = echo.disabled = offline.disabled = disabled;
 		controls.hidden = !state.supported;
-		apply.disabled = invalid || disabled || !state.supported;
+		apply.disabled = invalid || badLimit || disabled || !state.supported;
 		cancel.disabled = busy || pending;
 		actions.hidden = !state.supported || pending || !Object.keys(changed()).length;
 		status.textContent = !state.supported ? _('Connection settings are unavailable for this AP firmware') :
-			invalid ? _('AP keepalive must be between 20 and 80 seconds') : (names[state.status] || '');
+			badLimit ? _('Invalid band steering settings') : invalid ? _('AP keepalive must be between 20 and 80 seconds') : (names[state.status] || '');
 		status.hidden = !status.textContent;
 		feedback.hidden = status.hidden && actions.hidden;
 		facts.replaceChildren(cards.fact(_('Last contact'),date(state.last_contact)),

@@ -235,6 +235,12 @@ function localReports(d,info) {
 				state === 'incomplete' ? _('Incomplete AP reports') :
 				state === 'unverified_radio' ? _('Waiting for current AP radio reports') : _('No AP measurement report');
 			details.push(box('row tp-between',[f.band(r.number)+' · TPC',box('muted',[value])]));
+			var move = r.native?.coordination;
+			if (move) details.push(box('stack',[
+				box('row tp-between',[_('Peer-based suggestion')+' · '+f.band(r.number),
+					(move.field === 'channel' ? _('Channel') : _('Power'))+' '+move.current+' → '+move.proposed+
+					(move.field === 'power' ? ' dBm' : '')]),
+				box('muted',[_('Managed APs only. External interference is unknown. Measure again after one change.')])]));
 		});
 	}
 	return details.length ? f.more(_('AP measurements'),details) : '';

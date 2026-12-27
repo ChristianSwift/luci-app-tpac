@@ -16,13 +16,32 @@ BAD_INTERVAL = "AP keepalive must be between 20 and 80 seconds"
 BAD_POLICY = "Invalid offline management setting"
 
 
+# Existing controller template, not a claim about every AP's factory state.
+STEERING = dict(enabled=True, threshold=20, difference=4, failures=10)
+BAD_STEERING = "Invalid band steering settings"
+
+
+def steering(value):
+    if value is None:
+        value = STEERING
+    require(isinstance(value, dict) and value.keys() == STEERING.keys()
+            and type(value["enabled"]) is bool, BAD_STEERING)
+    for field, lo, hi in (("threshold", 2, 40), ("difference", 1, 8), ("failures", 0, 100)):
+        require(type(value[field]) is int and lo <= value[field] <= hi, BAD_STEERING)
+    return struct.pack(">HHIHHH4B", 37, 14, 0, 0, 0x3a, 4, int(value["enabled"]),
+                       value["threshold"], value["difference"], value["failures"])
+
+
 def validate(values, *, reset=False):
-    fleet.fields(values, ("keepalive", "offline_selfmanage"))
+    fleet.fields(values, ("keepalive", "offline_selfmanage", "steering"))
     require(values)
     for key, value in values.items():
         if reset and value is None:
             continue
-        if key == "keepalive":
+        if key == "steering":
+            require(value is not None, BAD_STEERING)
+            steering(value)
+        elif key == "keepalive":
             require(type(value) is int and LIMITS[0] <= value <= LIMITS[1], BAD_INTERVAL)
         else:
             require(type(value) is bool, BAD_POLICY)
@@ -42,6 +61,8 @@ def _offline(enabled):
 def update(txid, changes):
     validate(changes, reset=True)
     payload = _offline(changes["offline_selfmanage"]) if "offline_selfmanage" in changes else b""
+    if "steering" in changes:
+        payload += steering(changes["steering"])
     if "keepalive" in changes:
         payload += _timers(changes["keepalive"])
     return cc.build(cc.CONFIG_UPDATE_REQUEST, txid, payload)
@@ -86,6 +107,8 @@ class Connection:
                 body.extend(struct.pack(">HH", kind, len(data)) + data)
         if "offline_selfmanage" in values:
             body.extend(_offline(values["offline_selfmanage"]))
+        if "steering" in values:
+            body.extend(steering(values["steering"]))
         self.result = "sent"
         return cc.build(cc.CONFIG_STATUS_RESPONSE, cc.transaction_id(reply), bytes(body))
 
@@ -141,7 +164,7 @@ def describe(ops, key, history):
     result = conn.result if conn else None
     if conn and conn.request:
         result = "pending"
-    return dict(supported=supported, settings=ops.state["ap_maintenance"].get(key, {}).copy(),
+    return dict(supported=supported, steering_default=STEERING.copy(), settings=ops.state["ap_maintenance"].get(key, {}).copy(),
                 status=result, last_contact=last, since_contact=age,
                 echo_interval=conn.interval if conn else None, history=history,
                 offline_management=None)  # A command ACK is not a mode readback.

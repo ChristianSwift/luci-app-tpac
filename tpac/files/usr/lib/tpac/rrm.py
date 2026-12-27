@@ -145,3 +145,62 @@ def assess(rows, devices, now):
                 status.update(state="estimate", listeners=len(levels), power=value, threshold=THRESHOLD,
                               reference=levels[NEIGHBORS-1] if len(levels) >= NEIGHBORS else
                               (levels[0] if levels else None))
+
+
+def coordinate(rows, devices, policies):
+    """One reversible suggestion per group and band, never a write authorization.
+
+    An NDP window has no survey of external traffic. Minimize only measured
+    in-fleet overlap. Never treat unknown channel load as zero.
+    """
+    from . import tuning
+    groups = {}
+    for device in rows:
+        key = device["identity"]
+        for item in device["radios"]:
+            n = item["number"]
+            group = devices[key].get("group")
+            groups.setdefault((group, n), {})[key] = item["native"]
+    for (_, n), group in groups.items():
+        if len(group) < 2 or any(x["tpc"]["state"] != "estimate" for x in group.values()):
+            continue
+        stamps = [x["neighbors"]["at"] for x in group.values()]
+        if max(stamps)-min(stamps) > 10:
+            continue
+        radios = {key: next(r for r in devices[key]["radio_status"] if r["radio_id"] == n) for key in group}
+        edges = {k: {} for k in group}
+        for rx, native in group.items():
+            for peer in native["neighbors"]["values"]:
+                tx = peer["identity"]
+                if tx in group:
+                    weight = max(edges[rx].get(tx, 0), max(0, peer["rssi"]+90))
+                    edges[tx][rx] = edges[rx][tx] = weight
+        if any(r["desired"].get("width") not in ((20,) if n == 1 else (20, 40, 80))
+               or r["desired"].get("channel") != r["observed"]["channel"] for r in radios.values()):
+            continue
+        blocks = {k: tuning.block(n, r["observed"]["channel"], r["desired"]["width"]) for k, r in radios.items()}
+        moves = []
+        for k, row in radios.items():
+            policy = policies.get((k, n), {})
+            if policy.get("frozen") or not any(edges[k].values()):
+                continue
+            allowed = tuning.candidate_pool(row)
+            if policy.get("channel") == "auto":
+                def cost(block):
+                    return sum(weight*tuning.overlap(n, block, blocks[peer]) for peer, weight in edges[k].items())
+                for ch in allowed["channel"]:
+                    if ch and (not policy.get("channels") or ch in policy["channels"]):
+                        gain = cost(blocks[k])-cost(tuning.block(n, ch, row["desired"]["width"]))
+                        if gain > 0:
+                            moves.append((0, -gain, k, "channel", ch))
+            if policy.get("power") == "auto":
+                tpc = group[k]["tpc"]
+                target = tpc["power"]
+                if (target != row["observed"]["power"] and target in allowed["power"]
+                        and (not policy.get("powers") or target in policy["powers"])
+                        and tpc["listeners"] == len(edges[k]) and tpc["listeners"] > 0):
+                    moves.append((1, -abs(target-row["observed"]["power"]), k, "power", target))
+        if moves:
+            _, _, key, field, value = min(moves)
+            group[key]["coordination"] = dict(field=field, current=radios[key]["observed"][field],
+                                              proposed=value, peers=len(edges[key]), writable=False)

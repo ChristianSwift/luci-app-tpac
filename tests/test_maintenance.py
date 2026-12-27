@@ -29,6 +29,30 @@ class ConnectionSettings(unittest.TestCase):
         self.s.tick()
         self.s._answer_control(test_radio.ack(txid))
 
+    def test_steering_join_live_and_reset(self):
+        value = dict(enabled=False, threshold=40, difference=8, failures=0)
+        element = bytes.fromhex("000000000000003a000400280800")
+        self.assertEqual(cc.elements(maintenance.update(123, dict(steering=value))), [(37, element)])
+        self.confirm(steering=value)
+        self.assertEqual(self.state()["settings"]["steering"], value)
+        reply = self.s.maintenance.configure(cc.CONFIG_STATUS_RESPONSE_TEMPLATE, maintenance.for_join(self.ops, self.key))
+        self.assertIn((37, element), cc.elements(reply))
+        seq = control.ConfigSequence()
+        seq.override_steering(maintenance.steering(value))
+        seq.use_legacy_radio()
+        self.assertEqual([v for m in seq._pending for t, v in cc.elements(m)
+                          if t == 37 and v[6:8].hex() == "003a"], [element])
+        self.confirm(steering=None)
+        self.assertNotIn("steering", self.state()["settings"])
+        self.assertEqual(maintenance.steering(None)[-4:], bytes([1, 20, 4, 10]))
+
+    def test_steering_bounds(self):
+        for bad in (dict(enabled=1), dict(threshold=1), dict(threshold=41), dict(difference=0),
+                    dict(difference=9), dict(failures=-1), dict(failures=101), dict(failures=True), dict(other=1)):
+            with self.assertRaises(ApiError):
+                self.change(steering={**maintenance.STEERING, **bad})
+        self.assertIsNone(self.s.maintenance.request)
+
     def test_default_and_wire_layout(self):
         reply = cc.CONFIG_STATUS_RESPONSE_TEMPLATE
         conn = self.s.maintenance

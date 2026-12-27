@@ -390,6 +390,9 @@ class Operations:
                     survey={k: meta[k] for k in ("origin", "at", "anonymous") if k in meta}))
             rows.append(row)
         rrm.assess(rows, devices, now)
+        for key, device in devices.items():
+            device["group"] = fleet.member_of(self.cfg, key)
+        rrm.coordinate(rows, devices, policies)
         return dict(ok=True, devices=rows, at=int(now), generation=self.generation)
 
     def ingest(self, data, witness=None):

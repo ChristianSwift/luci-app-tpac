@@ -113,6 +113,9 @@ function features(result) {
 			if (slot.limit && slot.reserved?.length) text += ' · '+_('Reserved slots')+' '+slot.reserved.join(', ');
 			return cards.badge(text,'blue');
 		}))];
+		if (d.roaming_control != null) rows.push(box('row tp-between',[
+			_('Roaming control'),d.roaming_control ? _('Advertised by AP') : _('Not advertised by AP')]));
+		rows.push(box('muted',[_('802.11k reports neighbors. 802.11v suggests a transition. 802.11r requires compatible APs and clients.')]));
 		if (available.length) rows.push(box('row',available));
 		if (blocked.length) rows.push(box('muted',[_('Not verified for this AP and firmware')]),box('row',blocked));
 		return f.more((d.alias || d.model || _('Access point'))+' · '+d.identity,rows,result.devices.length === 1);
@@ -193,9 +196,16 @@ function inspect(data) {
 				var rows = res.distribution.map(function (d) { return box('row tp-between',f.parts([names.get(d.ap) || d.ap,f.band(d.radio),String(d.clients)])); });
 				if (!rows.length) rows.push(box('muted',[_('No connected clients')]));
 				res.rows.forEach(function (row) {
+					(row.neighbors || []).forEach(function (peer) {
+						rows.push(box('stack',[row.mac+' · '+_('Reported neighbor'),
+							box('meta',[peer.bssid+' · '+_('Channel')+' '+peer.channel+' · RCPI '+peer.rcpi])]));
+					});
 					row.candidates.forEach(function (target) {
+						var balance = target.ap !== row.ap && target.source_clients != null ?
+							box('muted',[_('Clients')+' '+target.source_clients+' → '+target.target_clients+' · '+
+								(target.relieves_load ? _('Would reduce imbalance') : _('No load benefit'))]) : '';
 						rows.push(box('stack',[row.mac+' → '+(names.get(target.ap) || target.ap)+' · '+f.band(target.radio),
-							box('muted',[target.reasons.length ? target.reasons.map(f.reason).join(' · ') : _('Candidate score: %s').format(target.score)])]));
+							target.reasons.length ? '' : balance,box('muted',[target.reasons.length ? target.reasons.map(f.reason).join(' · ') : _('Candidate score: %s').format(target.score)])]));
 					});
 				});
 				load.replaceChildren.apply(load,rows);

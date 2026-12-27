@@ -345,9 +345,12 @@ def capabilities(c):
         if c.radios.supported(key):
             features["autonomous"] = dict(writable=True, requires=["paired_probes", "maintenance", "fresh_surveys"])
         if d.get("ap_maintenance", {}).get("supported"):
-            for name in ("keepalive", "offline_mode"):
+            for name in ("keepalive", "offline_mode", "steering"):
                 features[name] = dict(writable=True)
-        devices.append(dict(identity=key, model=d.get("model"), firmware=d.get("firmware"), alias=d.get("alias"),
+        link = c.radios._link(key)
+        monitor = getattr(getattr(link, "radio", None), "rf", None)
+        advertised = monitor.advertised.get("roaming") if monitor else None
+        devices.append(dict(roaming_control=advertised, identity=key, model=d.get("model"), firmware=d.get("firmware"), alias=d.get("alias"),
                             slots=slots, verified=c.radios.supported(key), connected=d.get("connected"),
                             features=features))
     return dict(ok=True, devices=devices)
@@ -415,6 +418,14 @@ def mobility(c, clients, opts):
         if not network:
             continue
         candidates = []
+        slot_info = wp.SLOT_BY_NAME[row["slot"]]
+        link = getattr(c.radios, "_link", lambda key: None)(source)
+        monitor = getattr(getattr(link, "radio", None), "rf", None)
+        source_channel = next(((r.get("observed") or {}).get("channel")
+                               for r in devices.get(source, {}).get("radio_status", ())
+                               if r["radio_id"] == slot_info.radio_id and not r.get("condition")), None) if monitor else None
+        neighbors = (monitor.station_neighbors(slot_info.radio_id, source_channel, row["mac"], slot_info.wlan_id)
+                     if monitor and source_channel else [])
         guard = mobility_guard(history, row["mac"], now)
         for key, device in devices.items():
             same = source == key
@@ -425,6 +436,10 @@ def mobility(c, clients, opts):
                 if not net.enabled or net.ssid != network.ssid or (same and n == row.get("radio")):
                     continue
                 reasons = []
+                if net.ssid_bytes() != network.ssid_bytes():
+                    reasons.append("ssid_bytes_mismatch")
+                if not net.permits(row["mac"]):
+                    reasons.append("mac_denied")
                 if guard["cooldown"]:
                     reasons.append("cooldown")
                 if guard["returns"]:
@@ -445,8 +460,14 @@ def mobility(c, clients, opts):
                       or totals.get((key, n), 0) >= min(net.max_clients, p["capacity"])):
                     reasons.append("no_margin")
                 value = None if reasons else round(p["rssi"] - .35*p["busy"] - .4*p["retry"] - .25*p["load"], 1)
-                candidates.append(dict(ap=key, radio=n, reasons=reasons, score=value))
-        rows.append(dict(mac=row["mac"], ap=source, guard=guard, candidates=sorted(candidates,
+                # Session balancing should only recommend a move that reduces
+                # the imbalance after this client leaves the source.
+                source_count = totals.get((source, row.get("radio")), 0)
+                target_count = totals.get((key, n), 0)
+                candidates.append(dict(ap=key, radio=n, reasons=reasons, score=value,
+                                       source_clients=source_count, target_clients=target_count,
+                                       relieves_load=not same and source_count > target_count+1))
+        rows.append(dict(mac=row["mac"], ap=source, guard=guard, neighbors=neighbors, candidates=sorted(candidates,
                          key=lambda r: (r["score"] is None, -(r["score"] or 0)))[:12]))
         if len(rows) >= 128:
             break
@@ -474,7 +495,14 @@ def dispatch(app, action, params):
                     utf8_bytes=len(utf8), utf8_differs=raw != utf8, utf8_fits=len(utf8) <= 32)
     if action == "igmp":
         fleet.fields(params, ())
-        return dict(ok=True, bridges=multicast_bridges(), writable=False)
+        from . import multicast
+        bridges = multicast_bridges()
+        groups = multicast.snapshot()
+        if groups is not None:
+            for bridge in bridges:
+                rows = groups.get(bridge["name"], [])
+                bridge.update(members=rows[:64], truncated=len(rows) > 64)
+        return dict(ok=True, bridges=bridges, writable=False)
     if action == "calibrate":
         return calibration(params.get("rows"))
     clients = app._clients(scope="all")

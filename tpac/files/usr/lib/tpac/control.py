@@ -309,6 +309,14 @@ class ConfigSequence:
         self.sent = 0
         self._answered: set[int] = set()
 
+    def override_steering(self, element):
+        # Replace the RUN template before computing the legacy configuration tag.
+        for i, msg in enumerate(self._pending):
+            if (cc.message_type(msg) == cc.CONFIG_UPDATE_REQUEST and
+                    cc.elements(msg) == [(37, bytes.fromhex("000000000000003a00040114040a"))]):
+                self._pending[i] = cc.build(cc.CONFIG_UPDATE_REQUEST, cc.transaction_id(msg), element)
+                return
+
     def filter_measurements(self, flags) -> None:
         """Send standalone survey controls only when explicitly advertised."""
         if self._started:

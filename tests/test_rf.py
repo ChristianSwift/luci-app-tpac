@@ -69,6 +69,19 @@ class Reports(unittest.TestCase):
         with patch("time.monotonic", return_value=time.monotonic()+301):
             self.assertFalse(self.monitor.snapshot(2, 36, {}))
 
+    def test_roaming_report_is_local_and_expires(self):
+        body = struct.pack(">BBbI6sBbBB6sBBB", 2, 27, -91, 1, bytes.fromhex("020000000001"), 1, -61,
+                           3, 1, bytes.fromhex("020000000002"), 95, 255, 36)
+        self.check(rf.TRIGGER, body)
+        query = self.monitor.station_neighbors
+        mac = "02:00:00:00:00:01"
+        self.assertEqual(query(2, 36, mac, 1), [dict(bssid="02:00:00:00:00:02", channel=36, rcpi=95, rsni=None)])
+        self.assertFalse(query(2, 36, mac, 2))
+        self.assertFalse(query(2, 40, mac, 1))
+        self.assertNotIn("stations", self.monitor.snapshot(2, 36, {})["current"])
+        with patch("time.monotonic", return_value=time.monotonic()+31):
+            self.assertFalse(query(2, 36, mac, 1))
+
     def test_roaming_trigger_ignores_station_list(self):
         header = struct.pack(">BBbI", 2, 27, -91, 1)
         self.check(0x58, header+bytes(9)+b"\x02"+bytes(18))
@@ -209,6 +222,28 @@ class NativePower(unittest.TestCase):
                 observed=reading, observed_at=now, can_apply=True, allowed=dict(power=list(range(5, 21))))])
         rrm.assess(rows, devices, now)
         return {d["identity"]: d["radios"][0]["native"]["tpc"] for d in rows}
+
+    def test_coordinated_single_step(self):
+        rows, devices, policies = [], {}, {}
+        for key, other in (("a", "b"), ("b", "a")):
+            native = dict(tpc=dict(state="estimate", power=20, listeners=1),
+                          neighbors=dict(at=42, values=[dict(identity=other, rssi=-59)]))
+            rows.append(dict(identity=key, radios=[dict(number=1, native=native)]))
+            config = dict(channel=6, power=20, width=20)
+            devices[key] = dict(radio_status=[dict(radio_id=1, desired=config, observed=config, allowed=radio.VERIFIED[1])])
+            policies[key, 1] = dict(channel="auto", channels=[6, 11])
+        def result():
+            snapshot = copy.deepcopy(rows)
+            rrm.coordinate(snapshot, devices, policies)
+            return [d["radios"][0]["native"].get("coordination") for d in snapshot]
+        self.assertEqual(result(), [dict(field="channel", current=6, proposed=11, peers=1, writable=False), None])
+        policies["a", 1]["frozen"] = True
+        self.assertEqual(result()[1]["proposed"], 11)
+        devices["b"]["group"] = "separate"
+        self.assertEqual(result(), [None, None])
+        devices["b"]["group"] = None
+        rows[1]["radios"][0]["native"]["neighbors"]["at"] += 11
+        self.assertEqual(result(), [None, None])
 
     def test_rssi_is_evidence_for_transmitter(self):
         results = self.survey({1: {}, 2: {1: -58}, 3: {1: -62}, 4: {1: -56}})

@@ -48,6 +48,7 @@ var reasons = {
 	width_locked:_('Turn off automatic width changes for unattended operation'),
 	incomplete_policy:_('Select automatic channel or power, a recalculation interval and a maintenance window'),
 	clock_not_ready:_('Waiting for clock synchronization'), paused:_('Optimization paused'),
+	ssid_bytes_mismatch:_('SSID bytes differ on air'), mac_denied:_('Target network denies this MAC address'),
 	ping_pong:_('Recent back-and-forth roaming'),
 	no_margin:_('Insufficient coverage or capacity'), busy:_('Busy'),
 	recalculate_after_trial:_('Recalculate after the first trial')

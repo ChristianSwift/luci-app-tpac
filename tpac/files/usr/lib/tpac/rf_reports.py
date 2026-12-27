@@ -85,12 +85,28 @@ def parse(kind, body, current):
         _check(len(body) >= 7)
         n, busy, noise, count = struct.unpack_from(">BBbI", body)
         _check(1 <= n <= 31 and count <= 200)
-        pos = 7
+        pos, stations = 7, {}
         for _ in range(count):
             _check(pos+10 <= len(body) and body[pos+9] <= 12)
-            pos += 10 + 9*body[pos+9]
+            mac, wlan, signal, band, size = struct.unpack_from(">6sBbBB", body, pos)
+            pos += 10
+            _check(pos + 9*size <= len(body))
+            neighbors = []
+            for _ in range(size):
+                bss, rcpi, rsni, channel = struct.unpack_from(">6sBBB", body, pos)
+                pos += 9
+                if any(bss) and not bss[0] & 1 and channel and rcpi <= 220:
+                    neighbors.append(dict(bssid=bss.hex(":"), rcpi=rcpi, channel=channel,
+                                          rsni=rsni if rsni != 255 else None))
+            if any(mac) and not mac[0] & 1 and wlan and -127 <= signal < 0:
+                key = (mac.hex(":"), wlan)
+                _check(key not in stations)
+                stations[key] = neighbors
         _check(pos == len(body))
-        return _load(n, busy, noise, current)
+        result = _load(n, busy, noise, current)
+        if result:
+            result[n]["stations"] = stations
+        return result
     if kind == NEIGHBORS:
         _check(len(body) >= 4)
         n, typ, count = struct.unpack_from(">BBH", body)
@@ -173,6 +189,12 @@ class Monitor:
             self.seen[code] = min(65535, self.seen.get(code, 0)+1)
             self.data[code, n] = (now, int(time.time()), values)
 
+    def station_neighbors(self, number, channel, mac, wlan):
+        record = self.data.get((TRIGGER, number))
+        if not record or record[2]["channel"] != channel or not 0 <= time.monotonic()-record[0] < 30:
+            return []
+        return record[2]["stations"].get((mac, wlan), [])
+
     def snapshot(self, number, channel, peers):
         now = time.monotonic()
         result = {}
@@ -194,5 +216,5 @@ class Monitor:
                     values.append(item)
                 result["neighbors"] = dict(row, count=data["count"], values=values)
             elif data.get("channel") == channel:
-                result["current"] = dict(row, **data)
+                result["current"] = dict(row, **{k: v for k, v in data.items() if k != "stations"})
         return result

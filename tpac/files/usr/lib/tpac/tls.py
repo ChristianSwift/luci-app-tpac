@@ -205,6 +205,9 @@ class DtlsSession:
                             self.radio.reporting_slots = True
                         settings, recover = self._radio_for(self) if self._radio_for else (None, False)
                         self._expected = radio.expected(settings) if settings else control.LEGACY_EXPECTED
+                        policy = self._maintenance_for() if self._maintenance_for else {}
+                        if "steering" in policy:
+                            self._config.override_steering(maintenance.steering(policy["steering"]))
                         self._config.use_legacy_radio(settings, force_rebuild=recover)
                     self._sync = self._config.sync
                     # Optional subscriptions belong to this link, not the persisted
