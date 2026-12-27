@@ -187,6 +187,9 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac .tp-access [aria-live] { white-space: pre-line; }
 .tpac .tp-bridge { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr)); gap: 7px 18px; align-items: center; }
 .tpac .tp-bridge strong { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.tpac .tp-bridge .tp-mdb-heading { grid-column: 1 / -1; padding-top: 6px; border-top: 1px solid var(--edge); }
+.tpac .tp-mdb-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; overflow-wrap: anywhere; }
+.tpac .tp-bridge:has(.tp-mdb-entry) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr)); }
 .tpac .tp-bridge + .tp-bridge { border-top: 1px solid var(--edge); padding-top: 8px; }
 
 /* Keep the access point identity and delivery state in view across tabs. */

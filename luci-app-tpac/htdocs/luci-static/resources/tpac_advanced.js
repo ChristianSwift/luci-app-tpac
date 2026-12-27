@@ -200,11 +200,13 @@ function igmpPanel() {
 					state(_('IGMP snooping'), bridge.multicast_snooping),
 					state(_('Querier'), bridge.multicast_querier),
 					state(_('VLAN filtering'), bridge.vlan_filtering),
-					E('div',{'class':'tp-muted'},[!bridge.members ? _('Multicast table unavailable') :
+					E('div',{'class':'tp-muted tp-mdb-heading'},[!bridge.members ? _('Multicast table unavailable') :
 						bridge.members.length ? _('IPv4 multicast forwarding') : _('No IPv4 multicast entries')]),
 					...(bridge.members || []).map(function (row) {
-						return E('div',{'class':'tp-row tp-between'},[row.group,
-							row.port+(row.vlan ? ' · VLAN '+row.vlan : '')]);
+						return E('div',{'class':'tp-mdb-entry'},[
+							E('span',{'class':'tp-number'},[row.group]),
+							E('span',{'class':'tp-muted'},[row.port+(row.vlan ? ' · VLAN '+row.vlan : '')])
+						]);
 					}), bridge.truncated ? _('Showing the first 64 entries') : ''
 				]);
 			}));
