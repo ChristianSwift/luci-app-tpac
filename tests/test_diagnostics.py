@@ -58,6 +58,26 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(multicast.entries(body[:-1], str))
 
+    def test_openwrt_mdb_dump_reply_types(self):
+        import struct
+        from unittest.mock import patch
+        from tpac import multicast
+        # One anonymized IPv4 entry including a nested timer, kernel 6.6.
+        body = bytes.fromhex("0000000005000000300001002c000100280001000500000000000000"
+                             "efff6c1b00000000000000000000000008000000080001002a650000")
+        def packet(kind, value, flags=2):
+            return struct.pack("=IHHII", len(value)+16, kind, flags, 1, 101) + value
+        for kind in (84, 86):
+            with patch.object(multicast.socket, "socket") as factory, patch.object(
+                    multicast.socket, "AF_NETLINK", 16, create=True), patch.object(
+                    multicast.socket, "NETLINK_ROUTE", 0, create=True), patch.object(
+                    multicast, "entries", side_effect=lambda data, fn=multicast.entries: fn(data, str)):
+                sock = factory.return_value.__enter__.return_value
+                sock.recvfrom.return_value = packet(kind, body)+packet(3, bytes(4)), (0, 0)
+                self.assertEqual(multicast.snapshot()["5"][0]["group"], "239.255.108.27")
+                sock.recvfrom.return_value = packet(kind, body)+packet(3, bytes(4), 18), (0, 0)
+                self.assertIsNone(multicast.snapshot())
+
     def test_ipv6_never_crosses_vlan(self):
         rows = [dict(up=True, interface=k, l3_device=dev) for k, dev in
                 (("lan", "br-lan"), ("lan208", "eth2"), ("wan", "eth0"))]

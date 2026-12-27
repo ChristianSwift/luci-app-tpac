@@ -48,7 +48,9 @@ def snapshot():
                         return None
                     if typ == 3:
                         return None if any(payload[:4]) else result
-                    if typ == 84:
+                    # Some bridge implementations echo RTM_GETMDB (86)
+                    # instead of RTM_NEWMDB (84) in multipart dumps.
+                    if typ in (84, 86):
                         for bridge, row in entries(payload):
                             bucket = result.setdefault(bridge, [])
                             if len(bucket) < 65:
