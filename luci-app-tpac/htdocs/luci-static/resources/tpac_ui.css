@@ -171,12 +171,12 @@ html[data-darkmode="true"] .tpac .tp-photo {
 .tpac.tp-options input[type=checkbox] { flex: none; width: 18px; height: 18px; }
 .tpac.tp-options .tp-check:has(:disabled) { color: var(--secondary); }
 .tpac.tp-options .tp-tabs [aria-selected=true] { font-weight: 650; color: var(--primary, #008978); }
-.tpac .tp-ssid-row { display: grid; grid-template-columns: minmax(0,1fr) 6.5em; align-items: end; gap: 8px; min-width: 0; grid-column: 1 / -1; }
+.tpac .tp-ssid-row { display: grid; grid-template-columns: minmax(0,1fr) 8em; align-items: end; gap: 8px; min-width: 0; grid-column: 1 / -1; }
 .tpac .tp-ssid-row[hidden] { display: none; }
 .tpac .tp-ssid-row select { min-width: 0; width: 100%; }
-.tpac .tp-encoding-hint { grid-column: 1/-1; line-height: 1.5; }
+.tpac .tp-encoding-hint { grid-column: 1/-1; line-height: 1.5; flex-wrap: wrap; }
 .tpac .tp-encoding-hint span { flex: 1 1 16em; min-width: 0; font-size: .9em; }
-.tpac .tp-encoding-hint { flex-wrap: wrap; }
+.tpac .tp-ssid-row > small { grid-column: 1/-1; }
 .tpac .tp-encoding-hint button[hidden], .tpac .tp-encoding-hint[hidden] { display: none; }
 .tpac .tp-ssid-row small { font-size: .86em; font-weight: 400; }
 .tpac .tp-access { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--edge); }
